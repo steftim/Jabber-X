@@ -16,18 +16,14 @@ package org.thunderdog.challegram
 
 import android.content.Context
 import androidx.work.Configuration
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
-import org.thunderdog.challegram.push.FirebaseDeviceTokenRetriever
+import org.thunderdog.challegram.push.NoDeviceTokenRetriever
 import org.thunderdog.challegram.service.PushHandler
 import org.thunderdog.challegram.telegram.TdlibManager
 import org.thunderdog.challegram.unsorted.AppContext
-import org.thunderdog.challegram.unsorted.DeviceTokenRetrieverInstance
-import org.thunderdog.challegram.unsorted.Settings
 import org.thunderdog.challegram.util.text.CodeHighlighter
 import tgx.bridge.*
-import tgx.extension.TelegramXExtension
 import tgx.flavor.TgxApplication
 
 class BaseApplication : TgxApplication(), Configuration.Provider {
@@ -47,28 +43,12 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
           PushHandler()
       },
       object : DeviceTokenRetrieverFactory {
-        override fun onCreateNewTokenRetriever(context: Context): DeviceTokenRetriever {
-          val defaultTokenRetriever = FirebaseDeviceTokenRetriever()
-          val tokenRetriever = TelegramXExtension.createNewTokenRetriever(context)
-          return tokenRetriever?.takeIf {
-            !BuildConfig.EXPERIMENTAL && (
-              Settings.instance().isExperimentEnabled(Settings.EXPERIMENT_FLAG_FORCE_ALTERNATIVE_PUSH_SERVICE) ||
-              !defaultTokenRetriever.isAvailable(applicationContext)
-            )
-          } ?: defaultTokenRetriever
-        }
+        override fun onCreateNewTokenRetriever(context: Context): DeviceTokenRetriever =
+          NoDeviceTokenRetriever()
       }
     )
 
     AppContext.init(applicationContext)
-
-    if (!BuildConfig.EXPERIMENTAL) {
-      val deviceTokenRetriever = DeviceTokenRetrieverInstance.get()
-      TelegramXExtension.configure(this, deviceTokenRetriever)
-      if (deviceTokenRetriever !is FirebaseDeviceTokenRetriever) {
-        FirebaseMessaging.getInstance().isAutoInitEnabled = false
-      }
-    }
   }
 
   override fun onTrimMemory(level: Int) {

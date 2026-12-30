@@ -40,6 +40,10 @@ include(
 
   ":app"
 )
+// Нативний TDLib замінено власним ядром; назву модуля збережено, щоб не змінювати залежності.
+// Каталог tdlib/ досі потрібен для OpenSSL.
+project(":tdlib").projectDir = settingsDir.resolve("xmpp-core")
+
 if (settingsDir.resolve("tests/.git").exists()) {
   include(
     ":tests:baseline-profile",

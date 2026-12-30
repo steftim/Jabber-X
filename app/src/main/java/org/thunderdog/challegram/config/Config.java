@@ -165,7 +165,6 @@ public class Config {
   public static final boolean SERVICES_ENABLED = true; // !BuildConfig.DEBUG;
 
   public static final boolean PIN_BITMAP_ENABLED = Build.VERSION.SDK_INT < Build.VERSION_CODES.M && Build.VERSION.SDK_INT >= Build.VERSION_CODES.HONEYCOMB;
-  public static final boolean GCM_ENABLED = true;
 
   public static final boolean ALLOW_SYSTEM_EMOJI = BuildConfig.DEBUG;
 
@@ -306,9 +305,8 @@ public class Config {
 
   public static final boolean SHOW_COPY_REPORT_DETAILS_IN_SETTINGS = BuildConfig.EXPERIMENTAL;
 
-  public static final boolean FORCE_DISABLE_NOTIFICATIONS =
-    BuildConfig.EXPERIMENTAL && !BuildConfig.DEBUG && !ENABLE_TEST_HOOKS &&
-    !BuildConfig.FIREBASE_MESSAGING_ENABLED;
+  // Сповіщення не залежать від сервісів Google, тому ніколи не вимикаються примусово
+  public static final boolean FORCE_DISABLE_NOTIFICATIONS = false;
 
   public static final int MINIMUM_CALL_CONTACTS_SUGGESTIONS = 3;
 
@@ -376,7 +374,6 @@ public class Config {
 
   public static final boolean USE_HARDWARE_PHOTO_VIEWER_CONFIG = false;
 
-  public static final boolean REQUIRE_FIREBASE_SERVICES_FOR_SAFETYNET = false;
 
   public static final boolean USE_INPUT_VIEW_CLIPPING_FIX = false;
 

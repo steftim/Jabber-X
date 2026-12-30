@@ -106,7 +106,6 @@ import org.thunderdog.challegram.ui.InstantViewController;
 import org.thunderdog.challegram.ui.ListItem;
 import org.thunderdog.challegram.ui.MainController;
 import org.thunderdog.challegram.ui.MapController;
-import org.thunderdog.challegram.ui.MapControllerFactory;
 import org.thunderdog.challegram.ui.MessagesController;
 import org.thunderdog.challegram.ui.PasscodeController;
 import org.thunderdog.challegram.ui.PasscodeSetupController;
@@ -4767,13 +4766,7 @@ public class TdlibUi extends Handler {
   // Map
 
   public boolean openMap (TdlibDelegate context, MapController.Args args) {
-    if (!U.isGooglePlayServicesAvailable(context.context())) {
-      return Intents.openMap(args.latitude, args.longitude, args.title, args.address);
-    }
-    MapController<?,?> c = MapControllerFactory.newMapController(context.context(), context.tdlib());
-    c.setArguments(args);
-    context.context().navigation().navigateTo(c);
-    return true;
+    return Intents.openMap(args.latitude, args.longitude, args.title, args.address);
   }
 
   // Calls
@@ -5223,7 +5216,6 @@ public class TdlibUi extends Handler {
       current.navigateBack();
     }
   }
-
 
   // Delete chats
 
@@ -6751,7 +6743,6 @@ public class TdlibUi extends Handler {
       textView.setPadding(0, Screen.dp(12f), 0, 0);
       arg.addView(textView);
     }, null);
-
 
    /* List<SettingItem> items = new ArrayList<>();
     items.add(new SettingItem(SettingItem.TYPE_CHECKBOX_OPTION, R.id.btn_themeExportSetAuthor, 0, R.string.ThemeExportAddAuthor, !Strings.isEmpty(originalAuthor)));

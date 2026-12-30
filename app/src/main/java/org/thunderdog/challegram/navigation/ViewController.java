@@ -1821,15 +1821,6 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
     openMissingPermissionAlert(R.string.NoCameraAccess);
   }
 
-  public void openMissingGoogleMapsAlert () {
-    AlertDialog.Builder b = new AlertDialog.Builder(context, Theme.dialogTheme());
-    b.setTitle(Lang.getString(R.string.AppName));
-    b.setMessage(Lang.getString(R.string.NoGoogleMaps));
-    b.setPositiveButton(Lang.getString(R.string.Install), (dialog, which) -> Intents.openGooglePlay("com.google.android.apps.maps"));
-    b.setNegativeButton(Lang.getString(R.string.Cancel), (dialog, which) -> dialog.dismiss());
-    showAlert(b);
-  }
-
   private AlertDialog linkWarningDialog;
   private List<RunnableBool> linkWarningCallbacks;
 
@@ -3957,7 +3948,6 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
   public final void forceFastAnimationOnce () {
     forceFadeModeOnce = true;
   }
-
 
   public interface SearchEditTextDelegate {
     @NonNull View view();

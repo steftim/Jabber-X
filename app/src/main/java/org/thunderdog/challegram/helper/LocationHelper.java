@@ -27,18 +27,7 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.google.android.gms.common.api.ApiException;
-import com.google.android.gms.common.api.GoogleApiClient;
-import com.google.android.gms.common.api.ResolvableApiException;
-import com.google.android.gms.location.FusedLocationProviderClient;
-import com.google.android.gms.location.LocationAvailability;
-import com.google.android.gms.location.LocationRequest;
-import com.google.android.gms.location.LocationResult;
-import com.google.android.gms.location.LocationServices;
-import com.google.android.gms.location.LocationSettingsRequest;
-import com.google.android.gms.location.LocationSettingsResponse;
-import com.google.android.gms.location.LocationSettingsStatusCodes;
-import com.google.android.gms.tasks.Task;
+import androidx.core.location.LocationManagerCompat;
 
 import org.thunderdog.challegram.BaseActivity;
 import org.thunderdog.challegram.BuildConfig;
@@ -141,9 +130,6 @@ public class LocationHelper implements ActivityResultHandler {
     // TODO
   }
 
-  @SuppressWarnings("deprecation")
-  private GoogleApiClient client; // TODO: rework to GoogleApi
-
   public static final int ERROR_CODE_NONE = 0;
   public static final int ERROR_CODE_PERMISSION = -1;
   public static final int ERROR_CODE_RESOLUTION = -2;
@@ -203,112 +189,34 @@ public class LocationHelper implements ActivityResultHandler {
       }
     }
 
-    try {
-      if (client == null) {
-        // TODO rework to GoogleApi
-        GoogleApiClient.Builder b = new GoogleApiClient.Builder(context);
-        b.addApi(LocationServices.API);
-        client = b.build();
-        client.connect();
-      }
-
-      final LocationSettingsRequest.Builder b = new LocationSettingsRequest.Builder()
-        .addLocationRequest(LocationRequest.create())
-        .setAlwaysShow(true);
-      final LocationSettingsRequest request = b.build();
-      Task<LocationSettingsResponse> task = LocationServices.getSettingsClient(context).checkLocationSettings(request);
-      task.addOnCompleteListener(task1 -> {
-        if (sendStatus[0]) {
-          return;
-        }
-        try {
-          LocationSettingsResponse response = task1.getResult(ApiException.class);
-          if (onlyCheck) {
-            onReceiveLocation(null);
-            return;
-          }
-          receiveCurrentLocation(sendStatus, true);
-        } catch (ApiException exception) {
-          boolean retryWithoutGoogle = false;
-          switch (exception.getStatusCode()) {
-            case LocationSettingsStatusCodes.RESOLUTION_REQUIRED: {
-              if (!allowResolution) {
-                /*if (onlyCheck) {
-                  onReceiveLocationFailure(ERROR_CODE_PERMISSION);
-                } else {
-                  receiveCurrentLocation(sendStatus, false);
-                }*/
-                onReceiveLocationFailure(ERROR_CODE_PERMISSION);
-                return;
-              }
-              try {
-                ResolvableApiException resolvable = (ResolvableApiException) exception;
-                BaseActivity activity1 = UI.getContext(context);
-                activity1.putActivityResultHandler(Intents.ACTIVITY_RESULT_RESOLUTION_INLINE, LocationHelper.this);
-                resolvable.startResolutionForResult(
-                  activity1,
-                  Intents.ACTIVITY_RESULT_RESOLUTION_INLINE);
-              } catch (Throwable t) {
-                retryWithoutGoogle = true;
-              }
-              break;
-            }
-            case LocationSettingsStatusCodes.SETTINGS_CHANGE_UNAVAILABLE:
-            default: {
-              retryWithoutGoogle = true;
-              break;
-            }
-          }
-          if (retryWithoutGoogle) {
-            if (onlyCheck) {
-              onReceiveLocationFailure(ERROR_CODE_PERMISSION);
-            } else {
-              receiveCurrentLocation(sendStatus, false);
-            }
-          }
-        }
-      });
-    } catch (Throwable t) {
-      if (onlyCheck) {
-        onReceiveLocationFailure(ERROR_CODE_UNKNOWN);
+    if (!isLocationEnabled(context)) {
+      if (!allowResolution || activity == null) {
+        onReceiveLocationFailure(ERROR_CODE_PERMISSION);
         return;
       }
-      receiveCurrentLocation(sendStatus, false);
+      try {
+        activity.putActivityResultHandler(Intents.ACTIVITY_RESULT_RESOLUTION_INLINE, this);
+        activity.startActivityForResult(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS), Intents.ACTIVITY_RESULT_RESOLUTION_INLINE);
+      } catch (Throwable t) {
+        Log.w("Unable to open location settings", t);
+        onReceiveLocationFailure(ERROR_CODE_RESOLUTION);
+      }
+      return;
+    }
+    if (onlyCheck) {
+      onReceiveLocation(null);
+    } else {
+      receiveCurrentLocation(sendStatus);
     }
   }
 
-  private void receiveCurrentLocation (boolean[] signal, boolean tryGoogleClient) {
-    if (BuildConfig.DEBUG && !Device.IS_SAMSUNG_SGS8 && false) {
-      Location location = new Location("network");
+  public static boolean isLocationEnabled (Context context) {
+    LocationManager manager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+    return manager != null && LocationManagerCompat.isLocationEnabled(manager);
+  }
 
-      //Position, decimal degrees
-      double lat = 25.2524984194875;
-      double lon = 55.35813992608936;
-
-      //Earth’s radius, sphere
-      double R=6378137;
-
-      //offsets in meters
-      double dn = Math.random() * 8000.0;
-      double de = Math.random() * 8000.0;
-
-      //Coordinate offsets in radians
-      double dLat = dn/R;
-      double dLon = de/(R*Math.cos(Math.PI*lat/180.0));
-
-      //OffsetPosition, decimal degrees
-      double latO = lat + dLat * 180.0/Math.PI;
-      double lonO = lon + dLon * 180/Math.PI;
-
-      location.setLatitude(latO);
-      location.setLongitude(lonO);
-
-      onReceiveLocation(location);
-    } else if (tryGoogleClient) {
-      receiveLocationViaGoogleClient(signal);
-    } else {
-      receiveLocationViaManager(signal);
-    }
+  private void receiveCurrentLocation (boolean[] signal) {
+    receiveLocationViaManager(signal);
   }
 
   @Override
@@ -316,100 +224,11 @@ public class LocationHelper implements ActivityResultHandler {
     if (requestCode != Intents.ACTIVITY_RESULT_RESOLUTION_INLINE || lastSignal == null || lastSignal[0]) {
       return;
     }
-    if (resultCode == Activity.RESULT_OK) {
-      receiveCurrentLocation(lastSignal, true);
+    // Екран налаштувань не повертає RESULT_OK, тому перевіряємо стан напряму
+    if (isLocationEnabled(context)) {
+      receiveCurrentLocation(lastSignal);
     } else {
       onReceiveLocationFailure(ERROR_CODE_RESOLUTION);
-    }
-  }
-
-  private void receiveLocationViaGoogleClient (final boolean[] signal) {
-    if (signal[0]) {
-      return;
-    }
-
-    if (checkLocationPermissions(context, needBackground) != PackageManager.PERMISSION_GRANTED) {
-      onReceiveLocationFailure(ERROR_CODE_PERMISSION);
-      return;
-    }
-
-    final FusedLocationProviderClient locationClient = LocationServices.getFusedLocationProviderClient(context);
-    final CancellableRunnable[] timeout = new CancellableRunnable[1];
-    /*final LocationListener listener = new LocationListener() {
-      @Override
-      public void onLocationChanged (Location location) {
-        timeout[0].cancel();
-        if (!signal[0]) {
-          signal[0] = true;
-          onReceiveLocation(location);
-        }
-      }
-    };*/
-    final com.google.android.gms.location.LocationCallback callback = new com.google.android.gms.location.LocationCallback() {
-      @Override
-      public void onLocationResult (LocationResult locationResult) {
-        timeout[0].cancel();
-        if (!signal[0]) {
-          signal[0] = true;
-          onReceiveLocation(locationResult.getLastLocation());
-        }
-        try { locationClient.removeLocationUpdates(this); } catch (Throwable ignored) { }
-      }
-
-      @Override
-      public void onLocationAvailability (LocationAvailability locationAvailability) {
-        if (!locationAvailability.isLocationAvailable()) {
-          timeout[0].cancel();
-          if (!signal[0]) {
-            signal[0] = true;
-            onReceiveLocationFailure(ERROR_CODE_PERMISSION);
-          }
-          try { locationClient.removeLocationUpdates(this); } catch (Throwable ignored) { }
-        }
-      }
-    };
-    timeout[0] = new CancellableRunnable() {
-      @Override
-      public void act () {
-        if (!signal[0]) {
-          signal[0] = true;
-          try { locationClient.removeLocationUpdates(callback); } catch (Throwable ignored) { }
-          Location location = null;
-          try {
-            location = locationClient.getLastLocation().getResult();
-          } catch (SecurityException ignored) { }
-            catch (Throwable t) {
-            Log.w("getLastLocation error", t);
-          }
-          if (location == null && allowCached) {
-            location = U.getLastKnownLocation(context, false);
-          }
-          if (location != null) {
-            onReceiveLocation(location);
-          } else {
-            onReceiveLocationFailure(ERROR_CODE_TIMEOUT);
-          }
-        }
-      }
-    };
-    timeout[0].removeOnCancel(UI.getAppHandler());
-    if (this.timeout != -1) {
-      UI.post(timeout[0], this.timeout);
-    }
-    try {
-      LocationRequest request = LocationRequest.create()
-        .setPriority(UI.isResumed() ? LocationRequest.PRIORITY_HIGH_ACCURACY : LocationRequest.PRIORITY_BALANCED_POWER_ACCURACY)
-        .setNumUpdates(1)
-        .setMaxWaitTime(5000);
-      if (this.timeout != -1) {
-        request.setExpirationDuration(this.timeout);
-      }
-      locationClient.requestLocationUpdates(request, callback, Looper.getMainLooper());
-    } catch (Throwable t) {
-      signal[0] = true;
-      boolean[] newSignal = new boolean[1];
-      this.lastSignal = newSignal;
-      receiveLocationViaManager(newSignal);
     }
   }
 
@@ -459,9 +278,14 @@ public class LocationHelper implements ActivityResultHandler {
           }
         }
       };
-      UI.post(timeout[0], this.timeout);
-      manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1, 0, listener);
-      manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1, 0, listener);
+      if (this.timeout != -1) {
+        UI.post(timeout[0], this.timeout);
+      }
+      if (!U.requestLocationUpdates(manager, listener)) {
+        timeout[0].cancel();
+        signal[0] = true;
+        onReceiveLocationFailure(ERROR_CODE_UNKNOWN);
+      }
     } catch (SecurityException ignored) {
       signal[0] = true;
       onReceiveLocationFailure(ERROR_CODE_PERMISSION);
@@ -510,10 +334,5 @@ public class LocationHelper implements ActivityResultHandler {
     return null;
   }
 
-  public void destroy () {
-    if (client != null) {
-      try { client.disconnect(); } catch (Throwable ignored) { }
-      client = null;
-    }
-  }
+  public void destroy () { }
 }

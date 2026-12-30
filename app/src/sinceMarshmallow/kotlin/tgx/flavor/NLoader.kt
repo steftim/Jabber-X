@@ -20,7 +20,6 @@ fun loadLibraries() {
   }
   loadLibrary("cryptox")
   loadLibrary("sslx")
-  loadLibrary("tdjni")
   loadLibrary("leveldbjni")
   if (BuildConfig.CALLS_AVAILABLE) {
     loadLibrary("tgcallsjni")

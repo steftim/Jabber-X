@@ -1900,33 +1900,10 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
       }
       return;
     }
-    if (!BuildConfig.FIREBASE_MESSAGING_ENABLED) {
-      setTokenState(TokenState.ERROR, EXPERIMENTAL_BUILD_ERROR, null);
-      if (after != null) {
-        after.runWithBool(false);
-      }
-      return;
+    // Push-токен не потрібен: сповіщення надходять через постійне з'єднання із сервером
+    if (after != null) {
+      after.runWithBool(false);
     }
-    setTokenState(TokenState.INITIALIZING);
-    TdlibNotificationUtils.getDeviceToken(AppContext.get(), retryCount, new TokenRetrieverListener() {
-
-      @Override
-      public void onTokenRetrievalSuccess (TdApi.@NotNull DeviceToken token) {
-        setDeviceToken(token);
-        if (after != null) {
-          after.runWithBool(true);
-        }
-      }
-
-      @Override
-      public void onTokenRetrievalError (@NotNull String errorKey, @org.jetbrains.annotations.Nullable Throwable e) {
-        TDLib.Tag.notifications("Failed to retrieve push token", e);
-        setTokenState(TokenState.ERROR, errorKey, e);
-        if (after != null) {
-          after.runWithBool(false);
-        }
-      }
-    });
   }
 
   private void dispatchDeviceToken (TdApi.DeviceToken token) {

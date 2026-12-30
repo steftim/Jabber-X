@@ -109,9 +109,6 @@ import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ExtractorInput;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.google.android.gms.common.ConnectionResult;
-import com.google.android.gms.common.GoogleApiAvailability;
-
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.config.Config;
 import org.thunderdog.challegram.config.Device;
@@ -576,7 +573,6 @@ public class U {
     return isRotated(rotation) ? bitmap.getWidth() : bitmap.getHeight();
   }
 
-
   public static boolean isRotated (int degrees) {
     return MathUtils.modulo(degrees, 180) == 90;
   }
@@ -916,15 +912,20 @@ public class U {
     return new ProgressiveMediaSource.Factory(new TdlibDataSource.Factory(accountId)).createMediaSource(newMediaItem(TdlibDataSource.UriFactory.create(accountId, fileId)));
   }
 
-  public static boolean isGooglePlayServicesAvailable (Context context) {
-    try {
-      if (context != null && Config.GCM_ENABLED) {
-        GoogleApiAvailability googleApiAvailability = GoogleApiAvailability.getInstance();
-        int resultCode = googleApiAvailability.isGooglePlayServicesAvailable(context);
-        return resultCode == ConnectionResult.SUCCESS;
+  /**
+   * Підписується на всі наявні джерела координат. Мережевого джерела може не бути на пристроях без сервісів Google.
+   * @return false, якщо жодного джерела немає
+   */
+  @SuppressWarnings("MissingPermission")
+  public static boolean requestLocationUpdates (android.location.LocationManager manager, android.location.LocationListener listener) {
+    boolean success = false;
+    for (String provider : new String[] {android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER}) {
+      if (manager.getAllProviders().contains(provider)) {
+        manager.requestLocationUpdates(provider, 1, 0, listener);
+        success = true;
       }
-    } catch (Throwable ignored) { }
-    return false;
+    }
+    return success;
   }
 
   @SuppressWarnings("deprecation")
@@ -1051,7 +1052,6 @@ public class U {
     );
     int[] vers = new int[2];
     android.opengl.EGL14.eglInitialize(dpy, vers, 0, vers, 1);
-
 
     int[] configAttr = {
       android.opengl.EGL14.EGL_COLOR_BUFFER_TYPE, android.opengl.EGL14.EGL_RGB_BUFFER,
@@ -1452,7 +1452,6 @@ public class U {
   public static String getFileTimestamp () {
     return new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
   }
-
 
   public static File generatePicturePath () {
     return generatePicturePath(false);
@@ -2510,7 +2509,6 @@ public class U {
       "TDLib: " + Td.tdlibVersion() + " (tdlib/td@" + Td.tdlibCommitHash() + ")\n" +
       "androidx-media3: " + MediaLibraryInfo.VERSION + " [" + MediaLibraryInfo.registeredModules().replaceAll("(?<=^| )media3\\.", "") + "]\n" +
       "tgcalls: TGX-Android/tgcalls@" + BuildConfig.TGCALLS_COMMIT + "\n" +
-      "Recaptcha: " + BuildConfig.RECAPTCHA_VERSION + "\n" +
       "WebRTC: TGX-Android/webrtc@" + BuildConfig.WEBRTC_COMMIT + "\n" +
       "Android: " + SdkVersion.getPrettyName() + " (" + Build.VERSION.SDK_INT + ")" + "\n" +
       "Device: " + Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL + " (" + Build.DISPLAY + ")\n" +

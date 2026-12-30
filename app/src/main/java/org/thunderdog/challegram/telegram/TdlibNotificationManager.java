@@ -628,7 +628,6 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
   public boolean hasLocalNotificationProblem () {
     return areNotificationsBlockedGlobally() || areNotificationsBlocked(scopePrivate()) ||
       areNotificationsBlocked(scopeGroup()) || areNotificationsBlocked(scopeChannel()) ||
-      !hasRemotePushService() ||
       tdlib.notifications().getNotificationBlockStatus() == TdlibNotificationManager.Status.ACCOUNT_NOT_SELECTED;
   }
 
@@ -693,27 +692,7 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
   }
 
   public boolean needSyncAlert () {
-    return isSyncDisabledGlobally() && !hasRemotePushService();
-  }
-
-  private boolean hasRemotePushService () {
-    return isHuaweiPushWorking() ||
-      DeviceTokenRetrieverInstance.get().isAvailable(AppContext.get());
-  }
-
-  private boolean isHuaweiPushWorking () {
-    TdlibManager context = tdlib.context();
-    TdApi.DeviceToken token = context.getToken();
-    return token != null && token.getConstructor() == TdApi.DeviceTokenHuaweiPush.CONSTRUCTOR &&
-      context.getTokenState() == TdlibManager.TokenState.OK;
-  }
-
-  private boolean isSyncDisabledGlobally () {
-    return !SyncAdapter.isSyncEnabledGlobally();
-  }
-
-  private boolean isSyncDisabledForApp () {
-    return !SyncAdapter.isSyncEnabled(UI.getContext());
+    return false; // постійне з'єднання не залежить від синхронізації облікових записів
   }
 
   @Retention(RetentionPolicy.SOURCE)
@@ -769,15 +748,6 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
     if (CallProblems.isBackgroundRestricted(AppContext.get())) {
       return Status.BACKGROUND_RESTRICTED;
     }
-    boolean hasPushServices = hasRemotePushService();
-    if (!hasPushServices) {
-      // Sync matters only when push service (firebase, hms, ...) unavailable
-      if (isSyncDisabledGlobally())
-        return Status.DISABLED_SYNC;
-      if (isSyncDisabledForApp())
-        return Status.DISABLED_APP_SYNC;
-      return Status.PUSH_SERVICE_MISSING;
-    }
     if (!isCall) {
       if (tdlib.settings().hasNotificationProblems()) {
         return Status.INTERNAL_ERROR;
@@ -787,8 +757,6 @@ public class TdlibNotificationManager implements UI.StateListener, Passcode.Lock
         return Status.ACCOUNT_NOT_SELECTED;
       }
     }
-    if (tdlib.context().getTokenState() == TdlibManager.TokenState.ERROR)
-      return Status.PUSH_SERVICE_ERROR;
     return Status.NOT_BLOCKED;
   }
 
