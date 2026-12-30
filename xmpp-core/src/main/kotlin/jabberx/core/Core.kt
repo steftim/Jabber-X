@@ -9,6 +9,7 @@ import org.jivesoftware.smack.android.AndroidSmackInitializer
 object Core {
   /** Для тестів підставляється інша реалізація. */
   @JvmField var transportFactory = Transport.Factory(::SmackTransport)
+  @JvmField var webFactory = Web.Factory(::HttpsWeb)
   @JvmField var vault: PasswordVault = KeystoreVault
 
   private var wakeLock: PowerManager.WakeLock? = null
@@ -91,5 +92,17 @@ class EventRelay : TransportListener {
   override fun onArchiveFailed(queryId: String, failure: ArchiveFailure) = relay { it.onArchiveFailed(queryId, failure) }
   override fun onAccepted(stanzaId: String) = relay { it.onAccepted(stanzaId) }
   override fun onRejected(stanzaId: String, error: String) = relay { it.onRejected(stanzaId, error) }
+  override fun onRoomJoined(room: String, nick: String, created: Boolean) = relay { it.onRoomJoined(room, nick, created) }
+  override fun onRoomLeft(room: String, exit: RoomExit, reason: String) = relay { it.onRoomLeft(room, exit, reason) }
+  override fun onOccupant(room: String, occupant: Occupant) = relay { it.onOccupant(room, occupant) }
+  override fun onOccupantLeft(room: String, nick: String) = relay { it.onOccupantLeft(room, nick) }
+  override fun onRoomSubject(room: String, subject: String) = relay { it.onRoomSubject(room, subject) }
+  override fun onInvitation(room: String, from: String, reason: String, password: String) {
+    Core.stayAwake(10_000)
+    relay { it.onInvitation(room, from, reason, password) }
+  }
+  override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean) = relay { it.onBookmarks(bookmarks, isAll) }
+  override fun onBookmarkRemoved(room: String) = relay { it.onBookmarkRemoved(room) }
+  override fun onAvatar(jid: String, key: String, isVCard: Boolean) = relay { it.onAvatar(jid, key, isVCard) }
   override fun onNotSent(stanzaId: String) = relay { it.onNotSent(stanzaId) }
 }

@@ -21,6 +21,7 @@ class Session(private val updates: Receiver) {
   private var hasNetwork = true
   private val options = LinkedHashMap<String, TdApi.OptionValue>()
   private var store: Store? = null
+  private var mediaDirectory: File? = null
   private var account: Account? = null
   private var login: Transport? = null
   private val reportedAsMissing = HashSet<String>()
@@ -31,6 +32,8 @@ class Session(private val updates: Receiver) {
   fun start() {
     setOption("version", TdApi.OptionValueString(VERSION))
     setOption("commit_hash", TdApi.OptionValueString(COMMIT))
+    // Кімнати XMPP не мають межі, після якої групу треба перетворювати на «супергрупу»
+    setOption("basic_group_size_max", TdApi.OptionValueInteger(100_000))
     updates.receive(TdApi.UpdateAuthorizationState(state))
   }
 
@@ -74,14 +77,20 @@ class Session(private val updates: Receiver) {
         account?.setNetwork(hasNetwork) ?: setConnection(idleConnection())
       }
 
-      is TdApi.GetChatHistory -> account?.history(query) { reply.receive(it) } ?: reply.receive(TdApi.Error(401, "Unauthorized"))
-
       is TdApi.GetApplicationConfig -> reply.receive(TdApi.JsonValueObject(emptyArray()))
       is TdApi.GetProxies -> reply.receive(TdApi.AddedProxies(emptyArray()))
       is TdApi.DisableProxy -> reply.receive(TdApi.Ok())
 
-      else -> reply.receive(accountAnswer(query) ?: SyncFunctions.executeOrNull(query) ?: notImplemented(query))
+      else -> if (!answerLater(query, reply)) reply.receive(accountAnswer(query) ?: SyncFunctions.executeOrNull(query) ?: notImplemented(query))
     }
+  }
+
+  private fun answerLater(query: TdApi.Function<*>, reply: Receiver): Boolean = try {
+    account?.handleLater(query, reply::receive) ?: false
+  } catch (e: RuntimeException) {
+    Log.e(TAG, "Помилка обробки ${query.javaClass.simpleName}", e)
+    reply.receive(TdApi.Error(500, "Internal error: ${e.javaClass.simpleName}"))
+    true
   }
 
   // Без відповіді інтерфейс чекав би вічно
@@ -104,6 +113,7 @@ class Session(private val updates: Receiver) {
     }
     val database = Store(File(directory, "jabberx.db"))
     store = database
+    mediaDirectory = File(query.filesDirectory.orEmpty().ifEmpty { query.databaseDirectory }, "media")
     reply.receive(TdApi.Ok())
     setConnection(connection, force = true)
     val saved = database.account()
@@ -116,7 +126,7 @@ class Session(private val updates: Receiver) {
 
   /** [transport]: з'єднання, через яке щойно виконано вхід, або null після перезапуску. */
   private fun open(database: Store, row: AccountRow, transport: Transport?, relay: EventRelay) {
-    val opened = Account(database, row, updates::receive, ::setConnection)
+    val opened = Account(database, row, mediaDirectory!!, updates::receive, ::setConnection)
     account = opened
     options.forEach { (name, value) -> opened.onOption(name, value) }
     options["my_id"] = TdApi.OptionValueInteger(opened.myId)
@@ -173,6 +183,7 @@ class Session(private val updates: Receiver) {
     account?.close()
     account = null
     store?.let { if (erase) it.delete() else it.close() }
+    if (erase) mediaDirectory?.deleteRecursively()
     store = null
     setState(TdApi.AuthorizationStateClosing())
     setState(TdApi.AuthorizationStateClosed())

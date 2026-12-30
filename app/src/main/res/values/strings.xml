@@ -1562,7 +1562,7 @@
   <string name="XmppCertificateText">The identity of the server could not be verified. If this is not your own server, somebody may be intercepting the connection.\n\nContinue only if this SHA-256 fingerprint matches the one of your server:\n\n%1$s</string>
   <string name="XmppCertificateTrust">Trust</string>
   <string name="XmppContactName">Name (optional)</string>
-  <string name="XmppContactHint">The contact will be asked to share the online status with you. You can write a message right away.</string>
+  <string name="XmppContactHint">The contact will be asked to share the online status with you. You can write a message right away.\n\nThe address of a group works here too: you will join it.</string>
   <string name="XmppConnectionChannel">Connection</string>
   <string name="XmppConnectionActive">Waiting for messages</string>
   <string name="YourPhone">Your Phone</string>

@@ -1,0 +1,386 @@
+package jabberx.core
+
+import android.util.Log
+import org.drinkless.tdlib.TdApi
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+
+class FileRow(
+  val id: Int,
+  /** Адреса, за якою файл доступний іншим; порожня, доки його не вивантажено. */
+  val url: String,
+  /** Готовий файл на пристрої або порожньо. */
+  val path: String,
+  val size: Long, val name: String, val mime: String,
+)
+
+/**
+ * Файли облікового запису: створення інтерфейсом, вивантаження, завантаження. Викликається в [CoreThread],
+ * самі передавання йдуть у власних потоках.
+ */
+class Files(
+  private val store: Store,
+  private val directory: File,
+  private val emit: (TdApi.Update) -> Unit,
+  private val web: Web,
+  private val owner: Owner,
+) {
+  interface Owner {
+    /** Порожній текст помилки означає тимчасовий збій. */
+    fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit)
+    /** Аватари передаються самим XMPP, а не через HTTP. */
+    fun fetchAvatar(key: String, done: (ByteArray?) -> Unit)
+    /** Файл повністю на пристрої. */
+    fun onFileReady(file: FileRow)
+    fun onUploaded(file: FileRow)
+    fun onUploadFailed(fileId: Int, error: String)
+    val isOnline: Boolean
+  }
+
+  /** Що відбувається з файлом зараз. */
+  private class Work {
+    var generation = 0L
+    var target = ""
+    var isDownloading = false
+    var isUploading = false
+    var wantsUpload = false
+    var done = 0L
+    var total = 0L
+    var attempt = 0
+    @Volatile var cancelled = false
+    val isIdle get() = generation == 0L && !isDownloading && !isUploading && !wantsUpload
+  }
+
+  private class Cancelled : IOException()
+
+  private val pool = Executors.newFixedThreadPool(4) { Thread(it, "jabberx-files").apply { isDaemon = true } }
+  private val active = HashMap<Int, Work>()
+  private val generations = HashMap<Long, Int>()
+  private var lastGeneration = 0L
+  private var isClosed = false
+
+  // Опис для інтерфейсу
+
+  fun file(id: Int): TdApi.File? = store.file(id)?.let(::describe)
+
+  private fun describe(f: FileRow): TdApi.File {
+    val w = active[f.id]
+    val isReady = f.path.isNotEmpty()
+    val size = if (f.size > 0) f.size else 0L
+    val expected = maxOf(size, w?.total ?: 0L)
+    val isUploading = w != null && (w.isUploading || w.wantsUpload)
+    val have = if (isReady) size else if (w != null && !w.isUploading) w.done else 0L
+    return TdApi.File(
+      f.id, size, expected,
+      TdApi.LocalFile(if (isReady) f.path else "", f.url.isNotEmpty(), false, w?.isDownloading == true, isReady, 0, have, have),
+      TdApi.RemoteFile(f.id.toString(), "file${f.id}", isUploading, f.url.isNotEmpty() && !isUploading, if (w?.isUploading == true) w.done else 0L),
+    )
+  }
+
+  private fun publish(id: Int) { file(id)?.let { emit(TdApi.UpdateFile(it)) } }
+
+  private fun finishIfIdle(id: Int) { if (active[id]?.isIdle == true) active.remove(id) }
+
+  // Поява файлів
+
+  /** Файл, який прислали або який опублікував сервер. */
+  fun remote(url: String, name: String, mime: String, size: Long): FileRow =
+    store.fileByUrl(url) ?: store.addFile(url, "", size, name, mime)
+
+  /** Готовий файл, створений ядром. */
+  fun local(path: String, name: String, mime: String): FileRow = store.addFile("", path, File(path).length(), name, mime)
+
+  /** Файл, вибраний в інтерфейсі; null, якщо його немає. */
+  fun input(input: TdApi.InputFile?, name: String = ""): FileRow? = when (input) {
+    is TdApi.InputFileId -> store.file(input.id)
+    is TdApi.InputFileRemote -> input.id.toIntOrNull()?.let(store::file)
+    is TdApi.InputFileLocal -> File(input.path).takeIf { it.isFile && it.length() > 0 }?.let {
+      val title = SyncFunctions.cleanFileName(name.ifEmpty { it.name }).ifEmpty { "file" }
+      store.addFile("", it.path, it.length(), title, SyncFunctions.mimeType(title))
+    }
+    is TdApi.InputFileGenerated -> generate(input, name)
+    else -> null
+  }
+
+  private fun generate(input: TdApi.InputFileGenerated, wanted: String): FileRow {
+    val conversion = input.conversion.orEmpty()
+    val original = SyncFunctions.cleanFileName(wanted.ifEmpty { input.originalPath.orEmpty().substringAfterLast('/') })
+    val name = when {
+      conversion.startsWith("voice") -> "voice-message.ogg"
+      conversion.startsWith("round") || conversion.startsWith("video") -> "video.mp4"
+      conversion.startsWith("photo") || conversion.startsWith("avatar") -> "photo.jpg"
+      conversion.contains("thumb") -> "thumbnail.jpg"
+      conversion.startsWith("gif") -> "animation.mp4"
+      else -> original.ifEmpty { "file" }
+    }
+    val row = store.addFile("", "", 0, name, SyncFunctions.mimeType(name))
+    val w = active.getOrPut(row.id, ::Work)
+    w.generation = ++lastGeneration
+    w.total = input.expectedSize
+    w.target = target(row).path
+    generations[w.generation] = row.id
+    emit(TdApi.UpdateFileGenerationStart(w.generation, input.originalPath.orEmpty(), w.target, conversion))
+    return row
+  }
+
+  private fun target(f: FileRow) = File(directory.apply { mkdirs() }, "${f.id}-${f.name}")
+  fun frameFile(id: Int) = File(directory.apply { mkdirs() }, "$id-frame.jpg")
+
+  fun onGenerationProgress(generation: Long, expected: Long, done: Long) {
+    val id = generations[generation] ?: return
+    active[id]?.let { it.total = expected; it.done = done }
+    publish(id)
+  }
+
+  fun onGenerationFinished(generation: Long, error: TdApi.Error?) {
+    val id = generations.remove(generation) ?: return
+    val w = active[id] ?: return
+    val result = File(w.target)
+    w.generation = 0
+    w.done = 0
+    if (error != null || !result.isFile || result.length() == 0L) {
+      result.delete()
+      active.remove(id)
+      publish(id)
+      owner.onUploadFailed(id, error?.message?.ifEmpty { null } ?: "The file could not be prepared")
+      return
+    }
+    retype(id, result)
+    complete(id, result)
+    if (w.wantsUpload) startUpload(id, w) else finishIfIdle(id)
+    publish(id)
+  }
+
+  /** Стиснене фото буває також PNG чи WebP: це видно лише з готового файлу. */
+  private fun retype(id: Int, file: File) {
+    val f = store.file(id)!!
+    if (!f.mime.startsWith("image/")) return
+    val head = ByteArray(12).also { b -> file.inputStream().use { it.read(b) } }
+    val type = when {
+      head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() -> "png"
+      String(head, 8, 4, Charsets.ISO_8859_1) == "WEBP" -> "webp"
+      else -> return
+    }
+    store.setFileType(id, f.name.substringBeforeLast('.') + "." + type, "image/$type")
+  }
+
+  private fun complete(id: Int, file: File) {
+    store.setFilePath(id, file.path, file.length())
+    owner.onFileReady(store.file(id)!!)
+  }
+
+  // Вивантаження
+
+  /** Готує файл до надсилання; результат приходить в [Owner.onUploaded] або [Owner.onUploadFailed]. */
+  fun upload(id: Int) {
+    val f = store.file(id) ?: return owner.onUploadFailed(id, "The file does not exist")
+    if (f.url.isNotEmpty()) return owner.onUploaded(f)
+    val w = active.getOrPut(id, ::Work)
+    if (w.wantsUpload || w.isUploading) return
+    w.wantsUpload = true
+    w.attempt = 0
+    if (w.generation != 0L) return publish(id)
+    // Після перезапуску застосунку створювати файл уже нікому
+    if (f.path.isEmpty() || !File(f.path).isFile) {
+      active.remove(id)
+      return owner.onUploadFailed(id, "The file no longer exists")
+    }
+    startUpload(id, w)
+    publish(id)
+  }
+
+  private fun startUpload(id: Int, w: Work) {
+    val f = store.file(id) ?: return
+    w.wantsUpload = false
+    w.isUploading = true
+    w.done = 0
+    w.total = f.size
+    owner.requestSlot(f.name, f.size, f.mime.ifEmpty { DEFAULT_MIME }) { slot, error ->
+      if (active[id] !== w || w.cancelled) return@requestSlot
+      if (slot == null) return@requestSlot if (error.isEmpty()) retryUpload(id, w, "The server did not respond") else uploadFailed(id, w, error)
+      work {
+        val result = try {
+          web.put(slot, File(f.path), f.mime.ifEmpty { DEFAULT_MIME }, reporter(id, w))
+          null
+        } catch (e: IOException) {
+          e
+        }
+        CoreThread.post {
+          when {
+            active[id] !== w || isClosed || w.cancelled -> {}
+            result == null -> {
+              active.remove(id)
+              store.setFileUrl(id, slot.getUrl)
+              publish(id)
+              owner.onUploaded(store.file(id)!!)
+            }
+            result !is HttpException -> retryUpload(id, w, result.message ?: "Upload failed")
+            else -> uploadFailed(id, w, result.message ?: "Upload failed")
+          }
+        }
+      }
+    }
+  }
+
+  /** Мережа могла зникнути раніше, ніж це помітило з'єднання XMPP. */
+  private fun retryUpload(id: Int, w: Work, error: String) {
+    if (!owner.isOnline || w.attempt++ >= ATTEMPTS) return uploadFailed(id, w, error)
+    CoreThread.postDelayed({ if (active[id] === w && !isClosed) startUpload(id, w) }, 5.0 * w.attempt)
+  }
+
+  private fun uploadFailed(id: Int, w: Work, error: String) {
+    if (active[id] === w) active.remove(id)
+    publish(id)
+    // Без зв'язку повідомлення лишається в черзі й спробує ще раз після з'єднання
+    if (owner.isOnline) owner.onUploadFailed(id, error)
+  }
+
+  /** Повідомлення з файлом видалено до надсилання. */
+  fun cancelUpload(id: Int) {
+    val w = active[id] ?: return
+    if (!w.isUploading && !w.wantsUpload) return
+    stop(id, w)
+    publish(id)
+  }
+
+  private fun stop(id: Int, w: Work) {
+    w.cancelled = true
+    active.remove(id)
+    if (w.generation != 0L) {
+      generations.remove(w.generation)
+      emit(TdApi.UpdateFileGenerationStop(w.generation))
+      File(w.target).delete()
+    }
+  }
+
+  // Завантаження
+
+  fun download(id: Int): TdApi.File? {
+    val f = store.file(id) ?: return null
+    // Файл могли видалити поза застосунком
+    if (f.path.isNotEmpty() && !File(f.path).isFile && f.url.isNotEmpty()) store.setFilePath(id, "", f.size)
+    else if (f.path.isNotEmpty() || f.url.isEmpty()) return describe(f)
+    val w = active.getOrPut(id, ::Work)
+    if (!w.isDownloading) {
+      w.isDownloading = true
+      w.total = f.size
+      if (f.url.startsWith(AVATAR)) {
+        owner.fetchAvatar(f.url.removePrefix(AVATAR)) { bytes ->
+          if (active[id] === w) {
+            val target = target(f)
+            if (bytes != null) target.writeBytes(bytes)
+            downloadFinished(id, w, if (bytes != null) target else null)
+          }
+        }
+      } else {
+        startDownload(f, w)
+      }
+      publish(id)
+    }
+    return file(id)
+  }
+
+  private fun startDownload(f: FileRow, w: Work): Unit = work {
+    val part = File(target(f).path + ".part")
+    val error = try {
+      web.get(f.url, part, reporter(f.id, w))
+      null
+    } catch (e: IOException) {
+      if (e !is Cancelled) Log.w(TAG, "Завантаження файлу: ${e.javaClass.simpleName}: ${e.message}")
+      e
+    }
+    CoreThread.post {
+      when {
+        active[f.id] !== w || isClosed -> {}
+        error == null -> downloadFinished(f.id, w, target(f).takeIf(part::renameTo))
+        error !is HttpException && w.attempt++ < ATTEMPTS ->
+          CoreThread.postDelayed({ if (active[f.id] === w && !isClosed) startDownload(f, w) }, 3.0 * w.attempt)
+        else -> downloadFinished(f.id, w, null)
+      }
+    }
+  }
+
+  private fun downloadFinished(id: Int, w: Work, file: File?) {
+    w.isDownloading = false
+    active.remove(id)
+    if (file != null) complete(id, file)
+    publish(id)
+  }
+
+  fun cancelDownload(id: Int) {
+    val w = active[id]?.takeIf { it.isDownloading } ?: return
+    w.cancelled = true
+    active.remove(id)
+    publish(id)
+  }
+
+  /** Більшість клієнтів надсилає саме лише посилання, а людина має бачити розмір до завантаження. */
+  fun measure(id: Int, done: () -> Unit) {
+    val f = store.file(id) ?: return
+    if (f.size > 0 || f.url.isEmpty() || f.path.isNotEmpty()) return
+    work {
+      val size = try { web.size(f.url) } catch (_: IOException) { 0L }
+      CoreThread.post {
+        if (isClosed || size <= 0 || store.file(id)?.path != "") return@post
+        store.setFilePath(id, "", size)
+        publish(id)
+        done()
+      }
+    }
+  }
+
+  /** Прибирає файл із пристрою; якщо він є на сервері, його можна завантажити знову. */
+  fun delete(id: Int) {
+    active[id]?.let { stop(id, it) }
+    val f = store.file(id) ?: return
+    // Чужі файли, вибрані користувачем, не чіпаємо
+    if (f.path.isNotEmpty() && File(f.path).parentFile == directory) File(f.path).delete()
+    if (f.url.isEmpty()) store.deleteFile(id) else { store.setFilePath(id, "", f.size); publish(id) }
+  }
+
+  private fun reporter(id: Int, w: Work): (Long, Long) -> Unit {
+    var last = 0L
+    return { done, total ->
+      if (w.cancelled) throw Cancelled()
+      val now = System.currentTimeMillis()
+      if (now - last >= 150) {
+        last = now
+        CoreThread.post {
+          if (active[id] === w) {
+            w.done = done
+            if (total > 0) w.total = total
+            publish(id)
+          }
+        }
+      }
+    }
+  }
+
+  /** Виконує [block] поза потоком ядра. */
+  fun work(block: () -> Unit) {
+    try {
+      pool.execute {
+        try {
+          block()
+        } catch (e: Exception) {
+          Log.e(TAG, "Помилка обробки файлу", e)
+        }
+      }
+    } catch (_: RejectedExecutionException) { }
+  }
+
+  fun close() {
+    isClosed = true
+    active.values.forEach { it.cancelled = true }
+    active.clear()
+    pool.shutdown()
+  }
+
+  companion object {
+    const val AVATAR = "avatar:"
+    private const val DEFAULT_MIME = "application/octet-stream"
+    private const val ATTEMPTS = 3
+  }
+}

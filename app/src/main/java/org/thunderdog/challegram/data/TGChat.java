@@ -447,8 +447,8 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     if (getChatId() == chatId) {
       TdApi.Message oldMessage = chat.lastMessage;
       chat.lastMessage = message;
-      if ((oldMessage == null && message == null) || (oldMessage != null && message != null && oldMessage.id == message.id))
-        return false;
+      if ((oldMessage == null && message == null) || (oldMessage != null && message != null && oldMessage.id == message.id && !TD.isFailed(message)))
+        return false; // Наше ядро, на відміну від TDLib, не дає невдалому повідомленню нового номера
       postChanges(CHANGE_COUNTER | CHANGE_TIME | CHANGE_TEXT | CHANGE_TITLE);
       return true;
     }

@@ -32,10 +32,38 @@ class ChatMessage(
   val deliveredId: String = "",
   /** Прочитано все до повідомлення з цим stanzaId включно. */
   val displayedId: String = "",
+  /** Повідомлення кімнати: [peer] є її адресою, а [outgoing] завжди false, бо автора визначає ядро. */
+  val isRoom: Boolean = false,
+  /** Автор у кімнаті. */
+  val nick: String = "",
+  /** Справжня адреса автора, якщо кімната її показує. */
+  val author: String = "",
+  val attachment: Attachment? = null,
 )
 
+/** Становище в кімнаті, від найвищого. */
+enum class Rank { OWNER, ADMIN, MEMBER, NONE, OUTCAST }
+
+/** Учасник, який зараз у кімнаті. */
+class Occupant(val nick: String, val jid: String, val rank: Rank, val canSpeak: Boolean)
+
+class RoomInfo(val name: String, val description: String, val hasArchive: Boolean, val isMembersOnly: Boolean, val hasPassword: Boolean)
+
+data class Bookmark(val room: String, val name: String, val nick: String, val password: String, val autojoin: Boolean)
+
+enum class RoomExit {
+  /** Повернутися можна й варто: сервер перезапускається або втратив нас. */
+  LOST,
+  /** Нік зайнятий. */
+  CONFLICT,
+  /** Потрібен пароль, запрошення або дозвіл. */
+  DENIED,
+  KICKED,
+  DESTROYED,
+}
+
 /** Запит сторінки архіву. Порожній [before] означає найновішу сторінку, null означає рух уперед. */
-class ArchiveQuery(val id: String, val with: String?, val after: String?, val before: String?, val startMillis: Long, val limit: Int)
+class ArchiveQuery(val id: String, val with: String?, val after: String?, val before: String?, val startMillis: Long, val limit: Int, val room: String? = null)
 
 /** Повідомлення завжди від старих до нових. [complete]: далі в напрямку запиту нічого немає. */
 class ArchivePage(val messages: List<ChatMessage>, val first: String, val last: String, val complete: Boolean)
@@ -61,6 +89,18 @@ interface TransportListener {
   /** Сервер підтвердив, що прийняв станзу. */
   fun onAccepted(stanzaId: String)
   fun onRejected(stanzaId: String, error: String)
+  /** Ми в кімнаті. Перед цим надходять усі присутні. [created]: кімнати не було, вона чекає на налаштування. */
+  fun onRoomJoined(room: String, nick: String, created: Boolean)
+  fun onRoomLeft(room: String, exit: RoomExit, reason: String)
+  fun onOccupant(room: String, occupant: Occupant)
+  fun onOccupantLeft(room: String, nick: String)
+  fun onRoomSubject(room: String, subject: String)
+  fun onInvitation(room: String, from: String, reason: String, password: String)
+  /** [isAll]: повний список після входу, а не одна зміна. */
+  fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean)
+  fun onBookmarkRemoved(room: String)
+  /** Новий аватар; порожній [key]: його прибрано. */
+  fun onAvatar(jid: String, key: String, isVCard: Boolean)
   /** Станза не потрапила до черги з'єднання, її треба надіслати знову. */
   fun onNotSent(stanzaId: String)
 }
@@ -68,7 +108,7 @@ interface TransportListener {
 /** З'єднання з XMPP-сервером. Методи не блокують. */
 interface Transport {
   fun connect()
-  fun sendMessage(to: String, stanzaId: String, body: String)
+  fun sendMessage(to: String, stanzaId: String, body: String, attachment: Attachment?, isRoom: Boolean)
   fun sendDelivered(to: String, stanzaId: String)
   fun sendDisplayed(to: String, stanzaId: String)
   /** Відповідь приходить у [TransportListener.onArchivePage] або onArchiveFailed. */
@@ -77,6 +117,33 @@ interface Transport {
   fun removeContact(jid: String)
   fun approveSubscription(jid: String)
   fun setActive(active: Boolean)
+
+  // Методи з [done] відповідають у довільному потоці; null замість тексту помилки означає успіх
+
+  fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit)
+  /** null: за адресою немає кімнати або сервер не відповів. */
+  fun roomInfo(room: String, done: (RoomInfo?) -> Unit)
+  /** Адреса служби кімнат власного сервера. */
+  fun roomService(done: (String?) -> Unit)
+  /** [sinceMillis]: з якого часу прислати історію, якщо кімната не має архіву; 0: не присилати. */
+  fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long)
+  fun leaveRoom(room: String, nick: String)
+  /** Чи кімната ще вважає нас присутніми (XEP-0410). */
+  fun checkRoom(room: String, nick: String, done: (Boolean) -> Unit)
+  /** Змінює лише [values], решта налаштувань лишається. */
+  fun configureRoom(room: String, values: Map<String, String>, done: (String?) -> Unit)
+  fun setSubject(room: String, subject: String)
+  fun roomMembers(room: String, done: (Map<String, Rank>) -> Unit)
+  fun setRank(room: String, jid: String, rank: Rank, done: (String?) -> Unit)
+  fun kick(room: String, nick: String, done: (String?) -> Unit)
+  fun destroyRoom(room: String, done: (String?) -> Unit)
+  fun invite(room: String, jid: String, password: String)
+  fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit)
+  fun removeBookmark(room: String)
+  fun fetchAvatar(key: String, done: (ByteArray?) -> Unit)
+  /** null прибирає аватар. */
+  fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit)
+  fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit)
   /** Перевіряє, чи з'єднання живе; якщо ні, розриває його. */
   fun ping()
   /** Мережа змінилась: старе з'єднання вважається мертвим. */

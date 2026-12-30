@@ -67,7 +67,7 @@ object SyncFunctions {
     "apk" to "application/vnd.android.package-archive", "json" to "application/json"
   )
 
-  private fun mimeType(fileName: String): String {
+  fun mimeType(fileName: String): String {
     val extension = fileName.substringAfterLast('.', "").lowercase()
     return MIME[extension] ?: MimeTypeMap.getSingleton()?.getMimeTypeFromExtension(extension) ?: ""
   }
@@ -78,7 +78,7 @@ object SyncFunctions {
       ?: MimeTypeMap.getSingleton()?.getExtensionFromMimeType(type) ?: ""
   }
 
-  private fun cleanFileName(name: String): String =
+  fun cleanFileName(name: String): String =
     name.replace(Regex("[\\p{Cntrl}/\\\\:*?\"<>|]+"), " ").replace(Regex("\\s+"), " ").trim(' ', '.').take(120)
 
   private fun countryFlag(code: String): String {

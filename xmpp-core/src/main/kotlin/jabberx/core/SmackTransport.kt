@@ -1,7 +1,7 @@
 package jabberx.core
 
-import android.net.http.X509TrustManagerExtensions
 import android.util.Log
+import org.jivesoftware.smack.XMPPException
 import org.jivesoftware.smack.ConnectionConfiguration
 import org.jivesoftware.smack.ConnectionListener
 import org.jivesoftware.smack.SmackException
@@ -10,6 +10,7 @@ import org.jivesoftware.smack.filter.StanzaTypeFilter
 import org.jivesoftware.smack.packet.IQ
 import org.jivesoftware.smack.packet.Message
 import org.jivesoftware.smack.packet.Presence
+import org.jivesoftware.smack.packet.StandardExtensionElement
 import org.jivesoftware.smack.packet.Stanza
 import org.jivesoftware.smack.packet.StanzaBuilder
 import org.jivesoftware.smack.packet.StanzaError
@@ -29,16 +30,19 @@ import org.jivesoftware.smackx.csi.ClientStateIndicationManager
 import org.jivesoftware.smackx.delay.packet.DelayInformation
 import org.jivesoftware.smackx.disco.ServiceDiscoveryManager
 import org.jivesoftware.smackx.hints.element.StoreHint
+import org.jivesoftware.smackx.httpfileupload.HttpFileUploadManager
 import org.jivesoftware.smackx.mam.element.MamElements
 import org.jivesoftware.smackx.mam.element.MamFinIQ
 import org.jivesoftware.smackx.mam.element.MamQueryIQ
 import org.jivesoftware.smackx.mam.element.MamVersion
+import org.jivesoftware.smackx.muc.packet.MUCUser
 import org.jivesoftware.smackx.ping.PingManager
 import org.jivesoftware.smackx.ping.packet.Ping
 import org.jivesoftware.smackx.receipts.DeliveryReceipt
 import org.jivesoftware.smackx.receipts.DeliveryReceiptManager
 import org.jivesoftware.smackx.receipts.DeliveryReceiptRequest
 import org.jivesoftware.smackx.rsm.packet.RSMSet
+import org.jivesoftware.smackx.sid.element.OriginIdElement
 import org.jivesoftware.smackx.sid.element.StanzaIdElement
 import org.jivesoftware.smackx.xdata.FormField
 import org.jivesoftware.smackx.xdata.packet.DataForm
@@ -46,19 +50,11 @@ import org.jxmpp.jid.BareJid
 import org.jxmpp.jid.Jid
 import org.jxmpp.jid.impl.JidCreate
 import org.jxmpp.util.XmppDateTime
-import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 
 /** З'єднання на бібліотеці Smack. TLS обов'язковий, відкритого тексту не буває. */
 class SmackTransport(private val credentials: Credentials, private val listener: TransportListener) : Transport {
@@ -66,31 +62,58 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   @Volatile private var closed = false
   /** Про невдачу з'єднання повідомляє сам [connect]: лише він знає її причину. */
   @Volatile private var connecting = false
-  /** Відбиток сертифіката, який не пройшов перевірку під час останнього з'єднання. */
-  @Volatile private var rejectedCertificate: String? = null
+  private val trust = Trust(credentials.certificate)
 
   private val ownJid = JidCreate.entityBareFrom(credentials.jid)
   /** Відповіді архіву, які ще надходять: за номером запиту. */
-  private val archived = ConcurrentHashMap<String, MutableList<MamElements.MamResultExtension>>()
+  private val archived = ConcurrentHashMap<String, Archive>()
+
+  /** [room]: чий це архів; null: власний. Відповіді від інших адрес відкидаються. */
+  private inner class Archive(val room: BareJid?) {
+    val results: MutableList<MamElements.MamResultExtension> = Collections.synchronizedList(ArrayList())
+    fun isFrom(jid: Jid?) = if (room != null) jid?.equals(room) == true else isOwnAccount(jid)
+  }
 
   private val connection: XMPPTCPConnection by lazy(::createConnection)
+  private val rooms by lazy { Rooms(connection, credentials.jid, listener) }
+  /** Для запитів, які чекають на відповідь: вони не повинні затримувати надсилання. */
+  private val slow = Executors.newCachedThreadPool { Thread(it, "jabberx-ask").apply { isDaemon = true } }
   private val roster: Roster by lazy { Roster.getInstanceFor(connection) }
 
-  private fun run(name: String, block: () -> Unit) {
+  /** [failed] отримує причину, якщо [block] не вдалося виконати. */
+  private fun run(name: String, failed: (String) -> Unit = {}, block: () -> Unit) {
     try {
       io.execute {
         try {
           block()
         } catch (e: Exception) {
           Log.w(TAG, "$name: ${e.javaClass.simpleName}: ${e.message}")
+          failed(e.message ?: e.javaClass.simpleName)
         }
       }
-    } catch (_: RejectedExecutionException) { }
+    } catch (_: RejectedExecutionException) {
+      failed("closed")
+    }
+  }
+
+  private inline fun ask(crossinline block: () -> Unit, crossinline failed: (String) -> Unit) {
+    try {
+      slow.execute {
+        try {
+          block()
+        } catch (e: Exception) {
+          Log.w(TAG, "${e.javaClass.simpleName}: ${e.message}")
+          failed(e.message ?: e.javaClass.simpleName)
+        }
+      }
+    } catch (_: RejectedExecutionException) {
+      failed("closed")
+    }
   }
 
   override fun connect() = run("connect") {
     if (closed || connection.isAuthenticated) return@run
-    rejectedCertificate = null
+    trust.rejected = null
     connecting = true
     try {
       if (!connection.isConnected) connection.connect()
@@ -98,7 +121,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     } catch (e: Exception) {
       connection.instantShutdown()
       Log.w(TAG, "З'єднання не вдалося: ${e.javaClass.simpleName}: ${e.message}")
-      val certificate = rejectedCertificate
+      val certificate = trust.rejected
       if (!closed) listener.onOffline(
         when {
           certificate != null -> ConnectFailure.UntrustedCertificate(certificate)
@@ -122,13 +145,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       .setUsernameAndPassword(jid.localpart.asUnescapedString(), credentials.password)
       .setResource(credentials.resource)
       .setSecurityMode(ConnectionConfiguration.SecurityMode.required)
-      .setCustomX509TrustManager(trustManager(jid.domain.toString()))
-      .setHostnameVerifier(HostnameVerifier { host, session ->
-        val leaf = session.peerCertificates.firstOrNull() as? X509Certificate
-        isPinned(leaf) || HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session).also {
-          if (!it) rejectedCertificate = leaf?.let(::fingerprint)
-        }
-      })
+      .setCustomX509TrustManager(trust.manager(jid.domain.toString()))
+      .setHostnameVerifier(trust.hostnameVerifier)
       .setConnectTimeout(20_000)
       .setSendPresence(false)
       .apply {
@@ -165,11 +183,21 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     })
 
     c.addSyncStanzaListener({ stanza -> onMessage(stanza as Message) }, StanzaTypeFilter.MESSAGE)
+    c.addSyncStanzaListener({ stanza ->
+      val p = stanza as Presence
+      if (!rooms.onPresence(p)) rooms.onVCardHash(p)
+    }, StanzaTypeFilter.PRESENCE)
     // Кінець сторінки архіву має оброблятися після її повідомлень, тому той самий впорядкований шлях
     c.addSyncStanzaListener({ stanza -> onIq(stanza as IQ) }, StanzaTypeFilter.IQ)
     // Підтвердження надсилає ядро: лише контактам і лише для збережених повідомлень
     DeliveryReceiptManager.getInstanceFor(c).autoReceiptMode = DeliveryReceiptManager.AutoReceiptMode.disabled
-    ServiceDiscoveryManager.getInstanceFor(c).addFeature(ChatMarkersElements.NAMESPACE)
+    ServiceDiscoveryManager.getInstanceFor(c).apply {
+      addFeature(ChatMarkersElements.NAMESPACE)
+      addFeature("jabber:x:conference")
+      // «+notify» просить сервер надсилати зміни цих вузлів
+      addFeature("${Rooms.METADATA}+notify")
+      addFeature("${Rooms.BOOKMARKS}+notify")
+    }
     c.addConnectionListener(object : ConnectionListener {
       override fun authenticated(connection: XMPPConnection, resumed: Boolean) {
         Log.i(TAG, if (resumed) "З'єднання відновлено" else "Нове з'єднання")
@@ -178,6 +206,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
         if (!resumed) connection.sendIqRequestAsync(Carbon.Enable())
         // Присутність надсилається останньою: після неї сервер віддає накопичені повідомлення
         if (!resumed) connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().ofType(Presence.Type.available).build())
+        if (!resumed) rooms.loadBookmarks()
         listener.onOnline(resumed)
       }
       override fun connectionClosed() { if (!closed && !connecting) listener.onOffline(null) }
@@ -199,16 +228,20 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     // Копії та архів приймаються лише від власного сервера, інакше будь-хто міг би підробити чужі повідомлення
     val result = MamElements.MamResultExtension.from(message)
     if (result != null) {
-      if (isOwnAccount(message.from)) archived[result.queryId.orEmpty()]?.add(result)
+      val archive = archived[result.queryId.orEmpty()] ?: return
+      if (archive.isFrom(message.from)) archive.results.add(result)
       return
     }
     val carbon = CarbonExtension.from(message)
     if (carbon != null) {
       if (message.from?.equals(ownJid) != true) return
       val copy = carbon.forwarded.forwardedStanza
+      // Кімната надсилає повідомлення кожному пристрою сама
+      if (copy.type == Message.Type.groupchat) return
       parse(copy, carbon.forwarded.delayInformation, "", isCarbon = true)?.let(listener::onMessage)
       return
     }
+    if (rooms.onMessage(message)) return
     if (message.type == Message.Type.error) {
       listener.onRejected(message.stanzaId.orEmpty(), message.error?.let { it.descriptiveText ?: it.condition.toString() } ?: "error")
       return
@@ -216,13 +249,16 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     parse(message, null, "")?.let(listener::onMessage)
   }
 
-  /** Повертає null, якщо станза не стосується особистого чату. */
+  /** Повертає null, якщо у станзі немає нічого для чату. */
   private fun parse(message: Message, forwardDelay: DelayInformation?, archiveId: String, isCarbon: Boolean = false): ChatMessage? {
-    // Кімнати з'являться на етапі 4
+    if (message.type == Message.Type.groupchat) return parseRoom(message, forwardDelay, archiveId)
     if (message.type != Message.Type.chat && message.type != Message.Type.normal) return null
     val outgoing = message.from == null || message.from.asBareJid().equals(ownJid)
-    val peer = (if (outgoing) message.to else message.from)?.asBareJid() ?: ownJid
-    val body = message.body.orEmpty()
+    val other = (if (outgoing) message.to else message.from) ?: ownJid
+    // Особисте повідомлення учасникові кімнати адресують на його нік
+    val peer = if (MUCUser.from(message) != null) other else other.asBareJid()
+    val attachment = attachment(message)
+    val body = attachment?.url ?: message.body.orEmpty()
     val delivered = DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
     val displayed = ChatMarkersElements.DisplayedExtension.from(message)?.id
     if (body.isEmpty() && delivered == null && displayed == null) return null
@@ -237,7 +273,47 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       wantsReceipt = !isCarbon && DeliveryReceiptRequest.from(message) != null,
       markable = ChatMarkersElements.MarkableExtension.from(message) != null,
       deliveredId = delivered.orEmpty(), displayedId = displayed.orEmpty(),
+      attachment = attachment,
     )
+  }
+
+  private fun parseRoom(message: Message, forwardDelay: DelayInformation?, archiveId: String): ChatMessage? {
+    val room = message.from.asBareJid().toString()
+    val attachment = attachment(message)
+    val body = attachment?.url ?: message.body.orEmpty()
+    if (body.isEmpty()) return null
+    val sid = archiveId.ifEmpty {
+      message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == room }?.id.orEmpty()
+    }
+    val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
+    return ChatMessage(room, false, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
+      delayed = stamp != null, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
+      author = MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty(), attachment = attachment)
+  }
+
+  /** Файл описують двома способами: простим посиланням, рівним тексту (XEP-0066), або докладно (XEP-0447). */
+  private fun attachment(message: Message): Attachment? {
+    val sharing = message.getExtensionElement("file-sharing", SFS) as? StandardExtensionElement
+    val url = sharing?.getFirstElement("sources", SFS)?.getElements("url-data", URL_DATA)?.firstNotNullOfOrNull { it.getAttributeValue("target") }
+      ?: (message.getExtensionElement("x", OOB) as? StandardExtensionElement)?.getFirstElement("url", OOB)?.text?.trim()?.takeIf { it == message.body?.trim() }
+      ?: return null
+    if (!url.startsWith("https://", true)) return null
+    val file = sharing?.getFirstElement("file", FILE)
+    fun text(name: String) = file?.getFirstElement(name, FILE)?.text?.trim().orEmpty()
+    val name = SyncFunctions.cleanFileName(text("name")).ifEmpty { Media.nameOf(url) }
+    return Attachment(url, name, text("media-type").lowercase().ifEmpty { SyncFunctions.mimeType(name) }, text("size").toLongOrNull()?.coerceAtLeast(0) ?: 0L,
+      text("width").toIntOrNull() ?: 0, text("height").toIntOrNull() ?: 0, text("length").toLongOrNull() ?: 0L)
+  }
+
+  private fun describe(a: Attachment): XmlElement {
+    fun child(name: String, value: Any) = StandardExtensionElement.builder(name, FILE).setText(value.toString()).build()
+    val file = StandardExtensionElement.builder("file", FILE)
+      .addElement(child("media-type", a.mime)).addElement(child("name", a.name)).addElement(child("size", a.size))
+    if (a.width > 0 && a.height > 0) file.addElement(child("width", a.width)).addElement(child("height", a.height))
+    if (a.millis > 0) file.addElement(child("length", a.millis))
+    val source = StandardExtensionElement.builder("url-data", URL_DATA).addAttribute("target", a.url).build()
+    return StandardExtensionElement.builder("file-sharing", SFS).addAttribute("disposition", "inline").addElement(file.build())
+      .addElement(StandardExtensionElement.builder("sources", SFS).addElement(source).build()).build()
   }
 
   override fun queryArchive(query: ArchiveQuery) = run("queryArchive") {
@@ -251,7 +327,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     iq.type = IQ.Type.set
     iq.stanzaId = query.id
     iq.addExtension(RSMSet(query.after, query.before, -1, -1, null, query.limit, null, -1))
-    archived[query.id] = Collections.synchronizedList(ArrayList())
+    query.room?.let { iq.to = bare(it) }
+    archived[query.id] = Archive(query.room?.let(::bare))
     try {
       connection.sendStanza(iq)
     } catch (e: Exception) {
@@ -262,18 +339,19 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   }
 
   private fun onIq(iq: IQ) {
-    if (iq.type != IQ.Type.result && iq.type != IQ.Type.error || !isOwnAccount(iq.from)) return
-    val id = iq.stanzaId ?: return
-    val results = archived.remove(id) ?: return
+    if (iq.type != IQ.Type.result && iq.type != IQ.Type.error || iq.stanzaId == null) return
+    val id = iq.stanzaId
+    val archive = archived[id]?.takeIf { it.isFrom(iq.from) } ?: return
+    archived.remove(id)
     if (iq !is MamFinIQ) {
       val expired = iq.error?.condition == StanzaError.Condition.item_not_found
       Log.w(TAG, "Архів: ${iq.error?.condition}")
       listener.onArchiveFailed(id, if (expired) ArchiveFailure.EXPIRED else ArchiveFailure.REFUSED)
       return
     }
-    val messages = results.mapNotNull { r ->
+    val messages = archive.results.toList().mapNotNull { r ->
       try {
-        parse(r.forwarded.forwardedStanza, r.forwarded.delayInformation, r.id)
+        parse(r.forwarded.forwardedStanza, r.forwarded.delayInformation, r.id)?.takeIf { it.isRoom == (archive.room != null) && (archive.room == null || it.peer == archive.room.toString()) }
       } catch (e: RuntimeException) {
         Log.w(TAG, "Архів, запис ${r.id}: ${e.message}")
         null
@@ -282,10 +360,17 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     listener.onArchivePage(id, ArchivePage(messages, iq.rsmSet?.first.orEmpty(), iq.rsmSet?.last.orEmpty(), iq.isComplete))
   }
 
-  override fun sendMessage(to: String, stanzaId: String, body: String) = run("sendMessage") {
+  override fun sendMessage(to: String, stanzaId: String, body: String, attachment: Attachment?, isRoom: Boolean) = run("sendMessage") {
     val message = StanzaBuilder.buildMessage(stanzaId)
-      .to(JidCreate.bareFrom(to)).ofType(Message.Type.chat).setBody(body)
-    if (to != credentials.jid) {
+      .to(JidCreate.from(to)).ofType(if (isRoom) Message.Type.groupchat else Message.Type.chat).setBody(body)
+    if (attachment != null) {
+      // Це читають усі клієнти, а докладний опис лише нові
+      message.addExtension(StandardExtensionElement.builder("x", OOB).addElement("url", attachment.url).build())
+      message.addExtension(describe(attachment))
+    }
+    if (isRoom) {
+      message.addExtension(OriginIdElement(stanzaId))
+    } else if (to != credentials.jid) {
       message.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
     }
     try {
@@ -304,7 +389,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   // Позначка має потрапити в архів, щоб про неї дізналися й інші пристрої
   private fun sendMark(name: String, to: String, mark: XmlElement) = run(name) {
     connection.sendStanza(
-      connection.stanzaFactory.buildMessageStanza().to(bare(to)).ofType(Message.Type.chat)
+      connection.stanzaFactory.buildMessageStanza().to(JidCreate.from(to)).ofType(Message.Type.chat)
         .addExtension(mark).addExtension(StoreHint.INSTANCE).build()
     )
   }
@@ -322,6 +407,52 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun approveSubscription(jid: String) = run("approve") {
     connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().to(bare(jid)).ofType(Presence.Type.subscribed).build())
   }
+
+  override fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit) = ask({
+    val manager = HttpFileUploadManager.getInstanceFor(connection)
+    if (!manager.isUploadServiceDiscovered && !manager.discoverUploadService()) {
+      done(null, "The server does not support file sharing")
+    } else {
+      val limit = manager.defaultUploadService.takeIf { it.hasMaxFileSizeLimit() }?.maxFileSize ?: Long.MAX_VALUE
+      if (size > limit) {
+        done(null, "The file is too large: the server allows ${limit / 1024 / 1024} MB")
+      } else {
+        val slot = try {
+          manager.requestSlot(name, size, mime)
+        } catch (e: XMPPException.XMPPErrorException) {
+          // Відмова самого сервера; решта винятків означає, що відповіді не було
+          return@ask done(null, e.stanzaError?.descriptiveText?.ifEmpty { null } ?: e.message ?: "Upload refused")
+        }
+        done(Slot(slot.putUrl.toString(), slot.getUrl.toString(), slot.headers.orEmpty()), "")
+      }
+    }
+  }, { done(null, "") })
+
+  override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
+    ask({ done(rooms.info(ServiceDiscoveryManager.getInstanceFor(connection).discoverInfo(bare(room)))) }, { done(null) })
+
+  override fun roomService(done: (String?) -> Unit) = ask({
+    val found = ServiceDiscoveryManager.getInstanceFor(connection).findServicesDiscoverInfo(Rooms.MUC, false, true)
+    done(found.firstOrNull { it.getIdentities("conference", "text").isNotEmpty() }?.from?.toString())
+  }, { done(null) })
+
+  override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) = run("joinRoom") { rooms.join(room, nick, password, sinceMillis) }
+  override fun leaveRoom(room: String, nick: String) = run("leaveRoom") { rooms.leave(room, nick) }
+  override fun checkRoom(room: String, nick: String, done: (Boolean) -> Unit) = run("checkRoom", { done(true) }) { rooms.check(room, nick, done) }
+  override fun configureRoom(room: String, values: Map<String, String>, done: (String?) -> Unit) = run("configureRoom", { done(it) }) { rooms.configure(room, values, done) }
+  override fun setSubject(room: String, subject: String) = run("setSubject") { rooms.setSubject(room, subject) }
+  override fun roomMembers(room: String, done: (Map<String, Rank>) -> Unit) = run("roomMembers", { done(emptyMap()) }) { rooms.members(room, done) }
+  override fun setRank(room: String, jid: String, rank: Rank, done: (String?) -> Unit) = run("setRank", { done(it) }) { rooms.setRank(room, jid, rank, done) }
+  override fun kick(room: String, nick: String, done: (String?) -> Unit) = run("kick", { done(it) }) { rooms.kick(room, nick, done) }
+  override fun destroyRoom(room: String, done: (String?) -> Unit) = run("destroyRoom", { done(it) }) { rooms.destroy(room, done) }
+  override fun invite(room: String, jid: String, password: String) = run("invite") { rooms.invite(room, jid, password) }
+  override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) = run("saveBookmark", { done(it) }) { rooms.saveBookmark(bookmark, done) }
+  override fun removeBookmark(room: String) = run("removeBookmark") { rooms.removeBookmark(room) }
+  override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = run("fetchAvatar", { done(null) }) { rooms.fetchAvatar(key, done) }
+  override fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit) =
+    run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, done) }
+  override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) =
+    run("publishRoomAvatar", { done(it) }) { rooms.publishRoomAvatar(room, image, done) }
 
   override fun setActive(active: Boolean) = run("setActive") {
     if (connection.isAuthenticated && ClientStateIndicationManager.isSupported(connection)) {
@@ -352,33 +483,13 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     closed = true
     run("close") { if (connection.isConnected) connection.disconnect() }
     io.shutdown()
+    slow.shutdown()
   }
 
-  // Сертифікати
-
-  private fun fingerprint(certificate: X509Certificate) =
-    MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { "%02x".format(it) }
-
-  private fun isPinned(leaf: X509Certificate?) =
-    leaf != null && credentials.certificate.isNotEmpty() && fingerprint(leaf) == credentials.certificate
-
-  @Suppress("CustomX509TrustManager")
-  private fun trustManager(domain: String): X509TrustManager {
-    val system = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-      .apply { init(null as KeyStore?) }.trustManagers.filterIsInstance<X509TrustManager>().first()
-    val check = X509TrustManagerExtensions(system)
-    return object : X509TrustManager {
-      override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
-      override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = system.checkClientTrusted(chain, authType)
-      override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-        if (isPinned(chain.firstOrNull())) return
-        try {
-          check.checkServerTrusted(chain, authType, domain)
-        } catch (e: CertificateException) {
-          rejectedCertificate = chain.firstOrNull()?.let(::fingerprint)
-          throw e
-        }
-      }
-    }
+  companion object {
+    private const val OOB = "jabber:x:oob"
+    private const val SFS = "urn:xmpp:sfs:0"
+    private const val FILE = "urn:xmpp:file:metadata:0"
+    private const val URL_DATA = "http://jabber.org/protocol/url-data"
   }
 }

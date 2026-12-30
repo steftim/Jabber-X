@@ -1,7 +1,12 @@
 package jabberx.core
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import org.drinkless.tdlib.TdApi
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 
 /**
@@ -11,12 +16,13 @@ import java.util.UUID
  * Інтерфейс зберігає отримані об'єкти і змінює їх, тому кожен раз створюється новий.
  */
 class Account(
-  private val store: Store,
+  internal val store: Store,
   private val row: AccountRow,
-  private val emit: (TdApi.Update) -> Unit,
+  directory: File,
+  internal val emit: (TdApi.Update) -> Unit,
   private val onConnection: (TdApi.ConnectionState) -> Unit,
-) : TransportListener {
-  private val me = store.ensurePeer(row.jid)
+) : TransportListener, Files.Owner {
+  internal val me = store.ensurePeer(row.jid)
   val myId: Long get() = me.id
 
   private val onlinePeers = HashSet<Long>()
@@ -25,11 +31,14 @@ class Account(
   private val openChats = HashSet<Long>()
   private var isAppOnline = false
 
-  private var transport: Transport? = null
-  private var isConnected = false
+  internal var transport: Transport? = null
+    private set
+  internal var isConnected = false
+    private set
   private var isConnecting = false
   private var hasNetwork = true
-  private var isClosed = false
+  internal var isClosed = false
+    private set
   private var attempt = 0
   private var timer = 0
   private var reportedProblem: String? = null
@@ -47,10 +56,18 @@ class Account(
   private val afterSync = ArrayList<() -> Unit>()
   private val loading = HashMap<Long, ArrayList<() -> Unit>>()
 
+  private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate), this)
+  private val groups = Groups(this)
+  /** Хто чекає, доки інтерфейс підготує файл; null: не вдалося. */
+  private val waitingFiles = HashMap<Int, (FileRow?) -> Unit>()
+
   private var groupSizeMax = 7
   private var notificationsEnabled = true
 
   // Запуск
+
+  /** Обгортка для відповідей транспорту: переносить їх у [CoreThread]. */
+  internal fun <T> later(block: (T) -> Unit): (T) -> Unit = { value -> CoreThread.post { if (!isClosed) block(value) } }
 
   /** Перед AuthorizationStateReady: інтерфейс має знати власного користувача. */
   fun announceSelf() {
@@ -62,7 +79,7 @@ class Account(
   fun announceData() {
     for (scope in SCOPES) emit(TdApi.UpdateScopeNotificationSettings(scope, scopeSettings(scope)))
     emit(TdApi.UpdateChatFolders(emptyArray(), 0, false))
-    store.peers().forEach(::announceUser)
+    store.peers().filterNot { it.isRoom }.forEach(::announceUser)
     store.chats().forEach { announceChat(it.id) }
     updateCounters()
     val groups = if (notificationsEnabled) store.notifiedChats().map(::notificationGroup) else emptyList()
@@ -85,6 +102,8 @@ class Account(
     syncId++
     Core.unregister(this)
     transport?.close()
+    files.close()
+    groups.disconnected()
     failQueries()
     afterSync.toList().also { afterSync.clear() }.forEach { it() }
   }
@@ -128,7 +147,7 @@ class Account(
   }
 
   fun checkConnection() {
-    if (isConnected) transport?.ping() else { attempt = 0; connect() }
+    if (isConnected) { transport?.ping(); groups.checkAll() } else { attempt = 0; connect() }
   }
 
   override fun onOnline(resumed: Boolean) {
@@ -144,6 +163,7 @@ class Account(
       flushPending()
       store.chats().forEach(::sendRead)
     }
+    groups.connected(resumed)
   }
 
   override fun onOffline(failure: ConnectFailure?) {
@@ -151,6 +171,7 @@ class Account(
     isConnecting = false
     syncId++
     failQueries()
+    groups.disconnected()
     // Без зв'язку історія віддається з того, що є
     afterSync.toList().also { afterSync.clear() }.forEach { it() }
     publishConnection()
@@ -175,7 +196,7 @@ class Account(
 
   // Контакти
 
-  private fun displayName(p: PeerRow) = p.name.ifEmpty { Address.local(p.jid) }
+  internal fun displayName(p: PeerRow) = p.name.ifEmpty { p.nick }.ifEmpty { Address.local(p.jid) }
 
   private fun user(p: PeerRow) = TdApi.User().apply {
     id = p.id
@@ -189,6 +210,7 @@ class Account(
     }
     accentColorId = (p.id % 7).toInt()
     profileAccentColorId = -1
+    profilePhoto = avatarFile(p)?.let { TdApi.ProfilePhoto(it.id.toLong(), it, files.file(it.id), null, false, false) }
     isContact = p.inRoster
     isMutualContact = p.inRoster && p.subscribed
     haveAccess = true
@@ -196,19 +218,45 @@ class Account(
     languageCode = ""
   }
 
-  private fun announceUser(p: PeerRow) {
+  // Аватари: файл з'являється, коли інтерфейс захоче його показати
+
+  private fun avatarFile(p: PeerRow): TdApi.File? =
+    if (p.avatar.isEmpty()) null else files.file(files.remote(Files.AVATAR + p.avatar, "avatar.jpg", "image/jpeg", 0).id)
+
+  private fun photoInfo(p: PeerRow) = avatarFile(p)?.let { TdApi.ChatPhotoInfo(it, files.file(it.id), null, false, false) }
+
+  internal fun chatPhoto(p: PeerRow) = avatarFile(p)?.let {
+    TdApi.ChatPhoto(it.id.toLong(), 0, null, arrayOf(TdApi.PhotoSize("a", it, AVATAR_SIZE, AVATAR_SIZE, IntArray(0))), null, null, null)
+  }
+
+  override fun onAvatar(jid: String, key: String, isVCard: Boolean) {
+    val p = store.peer(jid) ?: return
+    // Той самий знімок часто оголошують двома способами
+    if (p.avatar == key || (key.isNotEmpty() && p.avatar.substringAfterLast(':') == key.substringAfterLast(':'))) return
+    // Порожній vCard не означає, що людина прибрала аватар, опублікований новим способом
+    if (key.isEmpty() && isVCard && p.avatar.startsWith("pep:")) return
+    store.setAvatar(p.id, key)
+    val now = store.peer(p.id)!!
+    if (!p.isRoom) {
+      announceUser(now)
+      emit(TdApi.UpdateUserFullInfo(p.id, fullInfo(now)))
+    }
+    if (p.id in knownChats) emit(TdApi.UpdateChatPhoto(p.id, photoInfo(now)))
+  }
+
+  internal fun announceUser(p: PeerRow) {
     knownUsers.add(p.id)
     emit(TdApi.UpdateUser(user(p)))
   }
 
-  private fun peerFor(jid: String): PeerRow {
+  internal fun peerFor(jid: String): PeerRow {
     val peer = store.ensurePeer(jid)
     if (peer.id !in knownUsers) announceUser(peer)
     return peer
   }
 
   private fun setOnline(id: Long, online: Boolean) {
-    if (id == me.id || !(if (online) onlinePeers.add(id) else onlinePeers.remove(id))) return
+    if (id == me.id || id < 0 || !(if (online) onlinePeers.add(id) else onlinePeers.remove(id))) return
     val now = (System.currentTimeMillis() / 1000).toInt()
     if (!online) store.setLastSeen(id, now)
     emit(TdApi.UpdateUserStatus(id, if (online) TdApi.UserStatusOnline(now + ONLINE_SECONDS) else TdApi.UserStatusOffline(now)))
@@ -243,7 +291,11 @@ class Account(
     announceUser(peer)
     if (peer.id in knownChats) {
       if (displayName(peer) != displayName(old)) emit(TdApi.UpdateChatTitle(peer.id, displayName(peer)))
-      if (peer.inRoster != old.inRoster) emit(TdApi.UpdateChatActionBar(peer.id, actionBar(peer)))
+      if (peer.inRoster != old.inRoster) {
+        emit(TdApi.UpdateChatActionBar(peer.id, actionBar(peer)))
+        // Файли від незнайомців показуються посиланнями
+        store.mediaMessages(peer.id).filterNot { it.outgoing }.forEach { emit(TdApi.UpdateMessageContent(it.chatId, it.id, content(it))) }
+      }
     }
   }
 
@@ -274,7 +326,7 @@ class Account(
 
   // Чати
 
-  private fun actionBar(p: PeerRow) = if (p.inRoster || p.id == me.id) null else TdApi.ChatActionBarAddContact()
+  private fun actionBar(p: PeerRow) = if (p.inRoster || p.id == me.id || p.kind != Store.PERSON) null else TdApi.ChatActionBarAddContact()
 
   private fun position(c: ChatRow, last: MessageRow? = store.lastMessage(c.id)): TdApi.ChatPosition {
     val order = when {
@@ -290,14 +342,12 @@ class Account(
     val last = store.lastMessage(c.id)
     return TdApi.Chat().apply {
       id = c.id
-      type = TdApi.ChatTypePrivate(c.id)
+      type = if (peer.isRoom) TdApi.ChatTypeBasicGroup(-c.id) else TdApi.ChatTypePrivate(c.id)
+      photo = photoInfo(peer)
       title = displayName(peer)
-      accentColorId = (c.id % 7).toInt()
+      accentColorId = Math.floorMod(c.id, 7L).toInt()
       profileAccentColorId = -1
-      permissions = TdApi.ChatPermissions().apply {
-        canSendBasicMessages = true
-        canAddLinkPreviews = true
-      }
+      permissions = groups.permissions(c.id)
       lastMessage = last?.let(::message)
       positions = arrayOf(position(c, last))
       chatLists = if (c.listed) arrayOf(TdApi.ChatListMain()) else emptyArray()
@@ -315,13 +365,24 @@ class Account(
     }
   }
 
+  internal fun isKnownChat(id: Long) = id in knownChats
+
+  internal fun setListed(id: Long) {
+    if (store.chat(id)!!.listed) return
+    store.setListed(id, true)
+    emitPosition(id)
+    updateCounters()
+  }
+
   private fun announceChat(id: Long) {
+    if (id in knownChats) return
+    if (id < 0) groups.announce(id)
     if (knownChats.add(id)) emit(TdApi.UpdateNewChat(chat(store.chat(id)!!)))
   }
 
-  private fun ensureChat(id: Long) {
+  internal fun ensureChat(id: Long) {
     if (id in knownChats) return
-    store.peer(id)?.let { if (id !in knownUsers) announceUser(it) }
+    store.peer(id)?.let { if (id !in knownUsers && !it.isRoom) announceUser(it) }
     store.createChat(id)
     announceChat(id)
   }
@@ -359,7 +420,12 @@ class Account(
   private fun message(m: MessageRow) = TdApi.Message().apply {
     id = m.id
     chatId = m.chatId
-    senderId = TdApi.MessageSenderUser(if (m.outgoing) me.id else m.chatId)
+    senderId = when {
+      m.outgoing -> TdApi.MessageSenderUser(me.id)
+      m.sender != 0L -> TdApi.MessageSenderUser(m.sender)
+      m.chatId < 0 -> TdApi.MessageSenderChat(m.chatId)
+      else -> TdApi.MessageSenderUser(m.chatId)
+    }
     isOutgoing = m.outgoing
     sendingState = when (m.state) {
       Store.PENDING -> TdApi.MessageSendingStatePending(0)
@@ -373,23 +439,198 @@ class Account(
     authorSignature = ""
     summaryLanguageCode = ""
     isDelivered = m.delivered
-    content = TdApi.MessageText(TdApi.FormattedText(m.text, Markup.findEntities(m.text)), null, null)
+    content = content(m)
+  }
+
+  private fun content(m: MessageRow): TdApi.MessageContent {
+    if (m.service) return TdApi.MessageCustomServiceAction(m.text)
+    val media = m.media
+    // Завантаження відкриває нашу IP-адресу власникові сервера, тому від незнайомців показується саме посилання
+    val f = if (media != null && (m.outgoing || m.chatId < 0 || m.chatId == me.id || store.peer(m.chatId)?.inRoster == true)) files.file(media.file) else null
+    if (media == null || f == null) return TdApi.MessageText(TdApi.FormattedText(m.text, Markup.findEntities(m.text)), null, null)
+    val row = store.file(media.file)!!
+    val none = plain("")
+    // Нульовий розмір ламає розмітку, а справжній стане відомий після завантаження
+    val w = if (media.width > 0) media.width else 1280
+    val h = if (media.height > 0) media.height else 960
+    val thumbnail = if (media.thumbnail == 0) null else files.file(media.thumbnail)?.let {
+      val scale = 320f / maxOf(w, h)
+      TdApi.Thumbnail(TdApi.ThumbnailFormatJpeg(), maxOf(1, (w * scale).toInt()), maxOf(1, (h * scale).toInt()), it)
+    }
+    return when (media.kind) {
+      Media.Kind.PHOTO -> TdApi.MessagePhoto(TdApi.Photo(false, null, arrayOf(TdApi.PhotoSize("x", f, w, h, IntArray(0)))), null, none, false, false, false)
+      Media.Kind.VIDEO -> TdApi.MessageVideo(TdApi.Video(media.seconds, w, h, row.name, row.mime, false, false, null, thumbnail, f), emptyArray(), emptyArray(), null, 0, none, false, false, false)
+      Media.Kind.ANIMATION -> TdApi.MessageAnimation(TdApi.Animation(media.seconds, w, h, row.name, row.mime, false, null, thumbnail, f), none, false, false, false)
+      Media.Kind.VOICE -> TdApi.MessageVoiceNote(TdApi.VoiceNote(media.seconds, media.waveformBytes, row.mime, null, f), none, false)
+      Media.Kind.AUDIO -> TdApi.MessageAudio(TdApi.Audio(media.seconds, media.title, media.performer, row.name, row.mime, null, null, emptyArray(), f), none)
+      Media.Kind.FILE -> TdApi.MessageDocument(TdApi.Document(row.name, row.mime, null, null, f), none)
+    }
   }
 
   private fun messages(rows: List<MessageRow>, total: Int = rows.size) =
     TdApi.Messages(total, rows.map(::message).toTypedArray())
 
-  private fun send(chatId: Long, text: String): TdApi.Message {
+  private fun send(chatId: Long, text: String, media: Media? = null): TdApi.Message {
     ensureChat(chatId)
-    val m = store.addMessage(chatId, nextTime(chatId), UUID.randomUUID().toString(), true, Store.PENDING, text)
+    val m = store.addMessage(chatId, nextTime(chatId), UUID.randomUUID().toString(), true, Store.PENDING, text, media = media)
     store.setListed(chatId, true)
-    emit(TdApi.UpdateNewMessage(message(m)))
-    setDraft(chatId, "")
-    emitLastMessage(chatId)
-    readInbox(chatId, m.id)
+    if (media == null) setDraft(chatId, "")
+    // Спершу запит на файл: тоді повідомлення з'являється вже зі станом «надсилається»
     flushPending()
-    return message(m)
+    val now = store.message(chatId, m.id) ?: store.outgoing(m.stanzaId)!!
+    emit(TdApi.UpdateNewMessage(message(now)))
+    emitLastMessage(chatId)
+    readInbox(chatId, now.id)
+    return message(now)
   }
+
+  /** null, якщо такий вміст не підтримується або файлу немає. */
+  private fun send(chatId: Long, content: TdApi.InputMessageContent?): TdApi.Message? {
+    if (content is TdApi.InputMessageText) return content.text.text.trim().ifEmpty { null }?.let { send(chatId, it) }
+    val caption: TdApi.FormattedText?
+    val media: Media
+    when (content) {
+      is TdApi.InputMessagePhoto -> {
+        val f = files.input(content.photo.photo) ?: return null
+        media = Media(Media.Kind.PHOTO, f.id, content.photo.width, content.photo.height)
+        caption = content.caption
+      }
+      is TdApi.InputMessageVideo -> {
+        val v = content.video
+        val f = files.input(v.video) ?: return null
+        media = Media(Media.Kind.VIDEO, f.id, v.width, v.height, v.duration)
+        caption = content.caption
+      }
+      is TdApi.InputMessageVideoNote -> {
+        val f = files.input(content.videoNote.videoNote) ?: return null
+        media = Media(Media.Kind.VIDEO, f.id, content.videoNote.length, content.videoNote.length, content.videoNote.duration)
+        caption = null
+      }
+      is TdApi.InputMessageAnimation -> {
+        val v = content.animation
+        val f = files.input(v.animation) ?: return null
+        media = Media(Media.Kind.ANIMATION, f.id, v.width, v.height, v.duration)
+        caption = content.caption
+      }
+      is TdApi.InputMessageVoiceNote -> {
+        val v = content.voiceNote
+        val f = files.input(v.voiceNote) ?: return null
+        media = Media(Media.Kind.VOICE, f.id, seconds = v.duration, waveform = v.waveform?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty())
+        caption = content.caption
+      }
+      is TdApi.InputMessageAudio -> {
+        val v = content.audio
+        val f = files.input(v.audio) ?: return null
+        media = Media(Media.Kind.AUDIO, f.id, seconds = v.duration, title = v.title.orEmpty(), performer = v.performer.orEmpty())
+        caption = content.caption
+      }
+      is TdApi.InputMessageDocument -> {
+        val f = files.input(content.document.document) ?: return null
+        media = Media(Media.Kind.FILE, f.id)
+        caption = content.caption
+      }
+      else -> return null
+    }
+    val sent = send(chatId, store.file(media.file)?.url.orEmpty(), media)
+    store.file(media.file)?.takeIf { it.path.isNotEmpty() }?.let { examine(it) }
+    // У XMPP файл із підписом інші клієнти показали б як голе посилання, тому підпис іде окремим повідомленням
+    caption?.text?.trim()?.ifEmpty { null }?.let { send(chatId, it) }
+    return sent
+  }
+
+  // Файли
+
+  override fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit) {
+    transport?.requestSlot(name, size, mime) { slot, error -> CoreThread.post { if (!isClosed) done(slot, error) } }
+  }
+
+  override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) { transport?.fetchAvatar(key, later(done)) }
+
+  override val isOnline get() = isConnected
+
+  override fun onUploaded(file: FileRow) {
+    for (m in store.messagesWithFile(file.id)) if (m.state == Store.PENDING) store.setText(m, file.url)
+    flushPending()
+  }
+
+  override fun onUploadFailed(fileId: Int, error: String) {
+    waitingFiles.remove(fileId)?.invoke(null)
+    store.messagesWithFile(fileId).filter { it.state == Store.PENDING }.forEach { onRejected(it.stanzaId, error) }
+  }
+
+  override fun onFileReady(file: FileRow) {
+    waitingFiles.remove(file.id)?.invoke(file)
+    examine(file)
+  }
+
+  /** Дізнається з самого файлу те, чого не повідомив відправник, і оновлює повідомлення. */
+  private fun examine(file: FileRow) {
+    val rows = store.messagesWithFile(file.id)
+    val media = rows.firstOrNull()?.media ?: return
+    val isKnown = when (media.kind) {
+      Media.Kind.PHOTO, Media.Kind.ANIMATION -> media.width > 0 && media.height > 0
+      Media.Kind.VIDEO -> media.thumbnail != 0
+      Media.Kind.VOICE, Media.Kind.AUDIO -> media.seconds > 0
+      Media.Kind.FILE -> true
+    }
+    if (isKnown) return
+    val frame = files.frameFile(file.id)
+    files.work {
+      val probe = Probe.read(File(file.path), media.kind, frame) ?: return@work
+      CoreThread.post {
+        if (isClosed) return@post
+        val thumbnail = probe.frame?.let { files.local(it.path, it.name, "image/jpeg").id } ?: media.thumbnail
+        for (old in store.messagesWithFile(file.id)) {
+          val m = old.media ?: continue
+          store.setMedia(old, m.copy(
+            width = if (probe.width > 0) probe.width else m.width, height = if (probe.height > 0) probe.height else m.height,
+            seconds = if (probe.seconds > 0) probe.seconds else m.seconds, thumbnail = thumbnail,
+            title = m.title.ifEmpty { probe.title }, performer = m.performer.ifEmpty { probe.performer },
+          ))
+          emit(TdApi.UpdateMessageContent(old.chatId, old.id, content(store.message(old.chatId, old.id)!!)))
+        }
+      }
+    }
+  }
+
+  /** Знімок для аватара: квадратний і малий, бо подорожує всередині станзи, а сервери обмежують її розмір. */
+  private fun prepareAvatar(input: TdApi.InputFile?, done: (ByteArray?) -> Unit) {
+    val f = files.input(input) ?: return done(null)
+    val shrink = { ready: FileRow? ->
+      if (ready == null) done(null) else files.work {
+        val bytes = BitmapFactory.decodeFile(ready.path)?.let { source ->
+          val side = minOf(source.width, source.height)
+          val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
+          val small = Bitmap.createScaledBitmap(square, AVATAR_SIZE, AVATAR_SIZE, true)
+          generateSequence(85) { it - 15 }.takeWhile { it > 0 }
+            .map { quality -> ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray() }
+            .firstOrNull { it.size <= AVATAR_BYTES }
+        }
+        CoreThread.post { if (!isClosed) { files.delete(ready.id); done(bytes) } }
+      }
+    }
+    if (f.path.isNotEmpty()) shrink(f) else waitingFiles[f.id] = shrink
+  }
+
+  // Події, про які повідомляє сам застосунок
+
+  internal fun addService(chatId: Long, text: String, notify: Boolean = false) {
+    ensureChat(chatId)
+    val isNew = notify && notificationsEnabled && !isMuted(store.chat(chatId)!!)
+    val m = store.addMessage(chatId, nextTime(chatId), "", false, Store.DONE, text, if (isNew) store.nextNotificationId() else 0, service = true)
+    store.setListed(chatId, true)
+    if (!notify) store.setReadSilently(chatId, m.id)
+    emit(TdApi.UpdateNewMessage(message(m)))
+    emitLastMessage(chatId)
+    updateCounters()
+    if (isNew) notifyAbout(chatId, listOf(m))
+  }
+
+  internal fun addIncomingText(jid: String, text: String) =
+    ingest(listOf(ChatMessage(jid, false, "", "", text, System.currentTimeMillis())), Origin.LIVE)
+
+  internal fun failPending(chatId: Long, error: String) =
+    store.pending().filter { it.chatId == chatId }.forEach { onRejected(it.stanzaId, error) }
 
   /** Час нового повідомлення: пізніше за все прочитане, навіть якщо годинник відстає. */
   private fun nextTime(chatId: Long, wanted: Long = System.currentTimeMillis()): Long {
@@ -397,20 +638,31 @@ class Account(
     return maxOf(wanted, (last shr 20) + 1)
   }
 
-  private fun flushPending() {
+  internal fun flushPending() {
     // До синхронізації невідомо, чи сервер не прийняв їх ще до розриву
     if (!isConnected || !isSynced) return
     for (m in store.pending()) {
-      if (handed.add(m.stanzaId)) transport?.sendMessage(store.peer(m.chatId)!!.jid, m.stanzaId, m.text)
+      if (m.stanzaId in handed) continue
+      val peer = store.peer(m.chatId)!!
+      if (peer.isRoom && !groups.isJoined(peer.id)) continue
+      val file = m.media?.let { store.file(it.file) }
+      if (m.media != null && (file == null || file.url.isEmpty() || m.text.isEmpty())) {
+        if (file == null || file.url.isEmpty()) { files.upload(m.media.file); continue }
+        store.setText(m, file.url)
+      }
+      handed.add(m.stanzaId)
+      val attachment = file?.let { Attachment(it.url, it.name, it.mime, it.size, m.media.width, m.media.height, m.media.seconds * 1000L) }
+      transport?.sendMessage(peer.jid, m.stanzaId, attachment?.url ?: m.text, attachment, peer.isRoom)
     }
   }
 
   override fun onMessage(message: ChatMessage) {
+    if (message.isRoom) return groups.onMessage(message)
     ingest(listOf(message), Origin.LIVE)
     if (isCaughtUp && message.archiveId.isNotEmpty()) rememberArchive(message.archiveId)
   }
 
-  private enum class Origin {
+  internal enum class Origin {
     /** Щойно надійшло через з'єднання. */
     LIVE,
     /** Пропущене, поки не було зв'язку: про нього треба сповістити. */
@@ -426,7 +678,7 @@ class Account(
    * сусіднє повідомлення архіву: [neighbors] містить номер відомого сусіда для чату. Історія додається від нових
    * до старих, кожне перед сусідом; пропущене від старих до нових, кожне після сусіда.
    */
-  private fun ingest(list: List<ChatMessage>, origin: Origin, neighbors: MutableMap<Long, Long> = HashMap()) {
+  internal fun ingest(list: List<ChatMessage>, origin: Origin, neighbors: MutableMap<Long, Long> = HashMap()) {
     val isHistory = origin == Origin.HISTORY
     val fresh = ArrayList<MessageRow>()
     val oldLast = HashMap<Long, Long?>()
@@ -434,7 +686,9 @@ class Account(
     store.transaction {
       for (m in if (isHistory) list.asReversed() else list) {
         if (m.body.isEmpty()) continue
-        val peer = peerFor(m.peer)
+        val peer = if (m.isRoom) store.peer(m.peer)?.takeIf { it.isRoom } ?: continue else peerFor(m.peer)
+        // Особисту станзу з адреси самої кімнати нема куди віднести
+        if (peer.isRoom != m.isRoom) continue
         ensureChat(peer.id)
         if (peer.id !in oldLast) {
           oldLast[peer.id] = store.lastMessage(peer.id)?.id
@@ -460,13 +714,20 @@ class Account(
     list.forEach { applyMarks(it, isHistory) }
     if (fresh.isEmpty()) return
     updateCounters()
+    // Лише для нового: стара історія не повинна породжувати сотні запитів
+    if (!isHistory) fresh.filter { it.media != null && !it.outgoing && content(it) !is TdApi.MessageText }.forEach { m ->
+      files.measure(m.media!!.file) {
+        store.message(m.chatId, m.id)?.let { emit(TdApi.UpdateMessageContent(it.chatId, it.id, content(it))) }
+      }
+    }
     fresh.filter { it.notificationId != 0 }.groupBy { it.chatId }.forEach { (chatId, rows) -> notifyAbout(chatId, rows) }
   }
 
   private fun insert(peer: PeerRow, m: ChatMessage, origin: Origin, neighbors: MutableMap<Long, Long>): MessageRow? {
     val isHistory = origin == Origin.HISTORY
     val neighbor = neighbors[peer.id]
-    val outgoing = m.outgoing || peer.id == me.id
+    val author = if (m.isRoom && m.nick.isNotEmpty()) groups.author(peer.id, m) else null
+    val outgoing = m.outgoing || peer.id == me.id || author?.id == me.id
     store.same(peer.id, outgoing, m)?.let { known ->
       if (known.archiveId.isEmpty() && m.archiveId.isNotEmpty()) store.setArchiveId(known, m.archiveId)
       // В архіві воно лише тому, що сервер його прийняв
@@ -494,13 +755,19 @@ class Account(
       transport?.sendDelivered(peer.jid, m.stanzaId)
     }
     return store.addMessage(peer.id, time, m.stanzaId, outgoing, Store.DONE, m.body,
-      if (notify) store.nextNotificationId() else 0, (sent / 1000).toInt(), m.archiveId, m.markable, isHistory).also { neighbors[peer.id] = it.id }
+      if (notify) store.nextNotificationId() else 0, (sent / 1000).toInt(), m.archiveId, m.markable, isHistory,
+      sender = if (outgoing) 0 else author?.id ?: 0, media = m.attachment?.let(::mediaOf)).also { neighbors[peer.id] = it.id }
+  }
+
+  private fun mediaOf(a: Attachment): Media {
+    val file = files.remote(a.url, a.name, a.mime, a.size)
+    return Media(Media.kindOf(a.mime, a.name), file.id, a.width, a.height, ((a.millis + 500) / 1000).toInt())
   }
 
   // Позначки доставки й прочитання
 
   private fun applyMarks(m: ChatMessage, isHistory: Boolean) {
-    if (m.deliveredId.isEmpty() && m.displayedId.isEmpty()) return
+    if (m.isRoom || (m.deliveredId.isEmpty() && m.displayedId.isEmpty())) return
     val chatId = store.peer(m.peer)?.id ?: return
     if (store.chat(chatId) == null) return
     if (m.outgoing) {
@@ -545,7 +812,7 @@ class Account(
 
   /** Повідомляє співрозмовникові, що прочитано. Без зв'язку це відкладається до з'єднання. */
   private fun sendRead(c: ChatRow) {
-    if (!isConnected || c.readInbox <= c.readSent) return
+    if (!isConnected || c.id < 0 || c.readInbox <= c.readSent) return
     val row = store.lastMarkable(c.id, c.readSent, c.readInbox)
     store.setReadSent(c.id, c.readInbox)
     val peer = store.peer(c.id)!!
@@ -554,10 +821,10 @@ class Account(
 
   // Архів сервера (XEP-0313)
 
-  private fun queryArchive(with: String? = null, after: String? = null, before: String? = null, startMillis: Long = 0, limit: Int = PAGE, done: (ArchivePage?, ArchiveFailure?) -> Unit) {
+  internal fun queryArchive(room: String? = null, with: String? = null, after: String? = null, before: String? = null, startMillis: Long = 0, limit: Int = PAGE, done: (ArchivePage?, ArchiveFailure?) -> Unit) {
     val id = "archive-" + UUID.randomUUID()
     queries[id] = done
-    transport?.queryArchive(ArchiveQuery(id, with, after, before, startMillis, limit))
+    transport?.queryArchive(ArchiveQuery(id, with, after, before, startMillis, limit, room))
     CoreThread.postDelayed({
       if (id in queries) {
         onArchiveFailed(id, ArchiveFailure.NO_ANSWER)
@@ -652,10 +919,10 @@ class Account(
   }
 
   /** Сторінка, старіша за все відоме з архіву. */
-  private fun ingestOlder(messages: List<ChatMessage>) {
+  internal fun ingestOlder(messages: List<ChatMessage>, room: Long? = null) {
     val neighbors = HashMap<Long, Long>()
     for (jid in messages.map { it.peer }.distinct()) {
-      val id = store.peer(jid)?.id ?: continue
+      val id = room ?: store.peer(jid)?.id ?: continue
       store.oldestArchived(id)?.let { neighbors[id] = it }
     }
     ingest(messages, Origin.HISTORY, neighbors)
@@ -691,7 +958,8 @@ class Account(
     }
   }
 
-  private fun canLoadOlder(chatId: Long) = isConnected && hasArchive && store.chat(chatId)?.archiveDone == false
+  private fun canLoadOlder(chatId: Long) = isConnected && store.chat(chatId)?.archiveDone == false &&
+    if (chatId < 0) groups.isJoined(chatId) && store.room(chatId)!!.hasArchive else hasArchive
 
   private fun loadOlder(chatId: Long, depth: Int, isEnough: () -> Boolean, done: () -> Unit) {
     if (isClosed || isEnough() || depth >= MAX_DEPTH || !canLoadOlder(chatId)) return done()
@@ -701,11 +969,12 @@ class Account(
     loading[chatId]?.let { it.add(again); return }
     loading[chatId] = arrayListOf(again)
     val first = store.chat(chatId)!!.archiveFirst
-    queryArchive(with = store.peer(chatId)!!.jid, before = first) { page, failure ->
+    val jid = store.peer(chatId)!!.jid
+    queryArchive(room = jid.takeIf { chatId < 0 }, with = jid.takeIf { chatId > 0 }, before = first) { page, failure ->
       val waiting = loading.remove(chatId).orEmpty()
       if (isClosed) return@queryArchive waiting.forEach { it() }
       if (page != null) {
-        ingestOlder(page.messages)
+        ingestOlder(page.messages, chatId.takeIf { it < 0 })
         if (page.first.isNotEmpty()) store.setArchiveFirst(chatId, page.first)
         if (page.complete || page.first.isEmpty()) store.setArchiveDone(chatId)
         waiting.forEach { it() }
@@ -735,6 +1004,15 @@ class Account(
     if (store.lastMessage(m.chatId)?.id == m.id) emitLastMessage(m.chatId)
   }
 
+  override fun onRoomJoined(room: String, nick: String, created: Boolean) = groups.onJoined(room, nick, created)
+  override fun onRoomLeft(room: String, exit: RoomExit, reason: String) = groups.onLeft(room, exit, reason)
+  override fun onOccupant(room: String, occupant: Occupant) = groups.onOccupant(room, occupant)
+  override fun onOccupantLeft(room: String, nick: String) = groups.onOccupantLeft(room, nick)
+  override fun onRoomSubject(room: String, subject: String) = groups.onSubject(room, subject)
+  override fun onInvitation(room: String, from: String, reason: String, password: String) = groups.onInvitation(room, from, reason, password)
+  override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean) = groups.onBookmarks(bookmarks, isAll)
+  override fun onBookmarkRemoved(room: String) = groups.onBookmarkRemoved(room)
+
   override fun onNotSent(stanzaId: String) {
     handed.remove(stanzaId)
   }
@@ -755,9 +1033,14 @@ class Account(
 
   private fun deleteMessages(chatId: Long, ids: LongArray) {
     val removed = store.notified(chatId).filter { it.id in ids }.map { it.notificationId }.toIntArray()
+    val media = ids.toList().mapNotNull { store.message(chatId, it)?.media?.file }.distinct()
     store.transaction { ids.forEach { store.deleteMessage(chatId, it) } }
+    dropFiles(media)
     afterDeletion(chatId, ids, removed)
   }
+
+  /** Прибирає з пристрою файли, на які більше не посилається жодне повідомлення. */
+  private fun dropFiles(ids: List<Int>) = ids.filter { store.messagesWithFile(it).isEmpty() }.forEach(files::delete)
 
   private fun afterDeletion(chatId: Long, ids: LongArray, notifications: IntArray) {
     if (ids.isNotEmpty()) emit(TdApi.UpdateDeleteMessages(chatId, ids, true, false))
@@ -798,14 +1081,19 @@ class Account(
     useDefaultDisableMentionNotifications = true
   }
 
-  private fun isMuted(c: ChatRow) =
-    if (c.useDefaultMute) scopeSettings(PRIVATE_SCOPE).muteFor > 0 else muteFor(c.muteUntil) > 0
+  private fun scopeOf(chatId: Long) = if (chatId < 0) GROUP_SCOPE else PRIVATE_SCOPE
 
-  private fun groupId(chatId: Long) = (chatId and 0xfffff).toInt()
-  private fun chatOfGroup(groupId: Int) = (me.id and 0xfffffL.inv()) or groupId.toLong()
+  private fun isMuted(c: ChatRow) =
+    if (c.useDefaultMute) scopeSettings(scopeOf(c.id)).muteFor > 0 else muteFor(c.muteUntil) > 0
+
+  private fun groupId(chatId: Long) = (Math.abs(chatId) and 0xfffff).toInt()
+  private fun chatOfGroup(groupId: Int): Long {
+    val person = (me.id and 0xfffffL.inv()) or groupId.toLong()
+    return if (store.peer(person) != null) person else Store.PEOPLE - person
+  }
 
   private fun notification(m: MessageRow) = TdApi.Notification(
-    m.notificationId, m.date, false, TdApi.NotificationTypeNewMessage(message(m), scopeSettings(PRIVATE_SCOPE).showPreview)
+    m.notificationId, m.date, false, TdApi.NotificationTypeNewMessage(message(m), scopeSettings(scopeOf(m.chatId)).showPreview)
   )
 
   private fun notificationGroup(chatId: Long): TdApi.NotificationGroup {
@@ -827,7 +1115,7 @@ class Account(
 
   private fun emitGroup(chatId: Long, added: Array<TdApi.Notification>, removed: IntArray, total: Int = store.notified(chatId).size) =
     emit(TdApi.UpdateNotificationGroup(groupId(chatId), TdApi.NotificationGroupTypeMessages(), chatId, chatId,
-      scopeSettings(PRIVATE_SCOPE).soundId, total, added, removed))
+      scopeSettings(scopeOf(chatId)).soundId, total, added, removed))
 
   private fun clearNotifications(chatId: Long, upTo: Int) {
     val removed = store.clearNotifications(chatId, upTo)
@@ -849,13 +1137,63 @@ class Account(
 
   // Запити
 
+  /** Запити, відповідь на які потребує сервера. false: запит не з таких. */
+  fun handleLater(q: TdApi.Function<*>, reply: (TdApi.Object) -> Unit): Boolean {
+    val done = { error: String? -> reply(if (error.isNullOrEmpty()) TdApi.Ok() else invalid(error)) }
+    fun room(id: Long): Long? {
+      if (store.room(id) == null) reply(notFound) else if (!isConnected) reply(invalid("No connection")) else return id
+      return null
+    }
+    when (q) {
+      is TdApi.GetChatHistory -> history(q, reply)
+      is OpenJid -> openJid(q, reply)
+      is TdApi.CreateNewBasicGroupChat -> groups.create(q.title.trim(), q.userIds) { id, error ->
+        reply(if (error.isEmpty()) TdApi.CreatedBasicGroupChat(id, TdApi.FailedToAddMembers(emptyArray())) else invalid(error))
+      }
+      // Так інтерфейс повертається до групи, з якої вийшли
+      is TdApi.AddChatMember -> if (q.userId == me.id) groups.rejoin(room(q.chatId) ?: return true) { error ->
+        reply(if (error.isEmpty()) TdApi.FailedToAddMembers(emptyArray()) else invalid(error))
+      } else addMembers(room(q.chatId) ?: return true, longArrayOf(q.userId), reply)
+      is TdApi.AddChatMembers -> addMembers(room(q.chatId) ?: return true, q.userIds, reply)
+      is TdApi.SetChatMemberStatus -> groups.setStatus(room(q.chatId) ?: return true, (q.memberId as? TdApi.MessageSenderUser)?.userId ?: 0, q.status, done)
+      is TdApi.DeleteChat -> groups.destroy(room(q.chatId) ?: return true) { error ->
+        if (error == null) handle(TdApi.DeleteChatHistory(q.chatId, true, true))
+        done(error)
+      }
+      is TdApi.SetChatTitle -> groups.setTitle(room(q.chatId) ?: return true, q.title.trim(), done)
+      is TdApi.SetProfilePhoto -> prepareAvatar((q.photo as? TdApi.InputChatPhotoStatic)?.photo) { image ->
+        if (image == null) reply(invalid("The photo can’t be used")) else publishAvatar(image, done)
+      }
+      is TdApi.DeleteProfilePhoto -> publishAvatar(null, done)
+      is TdApi.SetChatPhoto -> {
+        val jid = store.peer(room(q.chatId) ?: return true)!!.jid
+        if (q.photo == null) transport?.publishRoomAvatar(jid, null, later(done))
+        else prepareAvatar((q.photo as? TdApi.InputChatPhotoStatic)?.photo) { image ->
+          if (image == null) reply(invalid("The photo can’t be used")) else transport?.publishRoomAvatar(jid, image, later(done))
+        }
+      }
+      else -> return false
+    }
+    return true
+  }
+
+  private fun publishAvatar(image: ByteArray?, done: (String?) -> Unit) {
+    if (!isConnected) return done("No connection")
+    transport?.publishAvatar(image, AVATAR_SIZE, AVATAR_SIZE, later(done))
+  }
+
+  private fun addMembers(id: Long, users: LongArray, reply: (TdApi.Object) -> Unit) {
+    val peers = users.toList().mapNotNull(store::peer)
+    var left = peers.size
+    if (left == 0) return reply(notFound)
+    for (p in peers) groups.add(id, p) { if (--left == 0) reply(TdApi.FailedToAddMembers(emptyArray())) }
+  }
+
   private val notFound = TdApi.Error(404, "Not Found")
   private fun invalid(text: String) = TdApi.Error(400, text)
 
   /** Повертає null, якщо запит невідомий. */
   fun handle(q: TdApi.Function<*>): TdApi.Object? = when (q) {
-    is OpenJid -> openJid(q)
-
     is TdApi.GetMe -> user(me)
     is TdApi.GetUser -> store.peer(q.userId)?.let(::user) ?: notFound
     is TdApi.GetUserFullInfo -> store.peer(q.userId)?.let {
@@ -873,6 +1211,31 @@ class Account(
       q.userIds.toList().mapNotNull(store::peer).forEach { transport?.removeContact(it.jid) }
       TdApi.Ok()
     }
+
+    is TdApi.GetInstalledStickerSets -> TdApi.StickerSets(0, emptyArray())
+    is TdApi.GetFile -> files.file(q.fileId) ?: notFound
+    is TdApi.GetRemoteFile -> q.remoteFileId.toIntOrNull()?.let(files::file) ?: notFound
+    is TdApi.DownloadFile -> files.download(q.fileId) ?: notFound
+    is TdApi.CancelDownloadFile -> { files.cancelDownload(q.fileId); TdApi.Ok() }
+    is TdApi.DeleteFile -> { files.delete(q.fileId); TdApi.Ok() }
+    // Вивантажувати ще не надіслане зарано: досить, щоб інтерфейс міг створити файл
+    is TdApi.PreliminaryUploadFile -> files.input(q.file)?.let { files.file(it.id) } ?: invalid("The file can’t be read")
+    is TdApi.CancelPreliminaryUploadFile -> { files.cancelUpload(q.fileId); TdApi.Ok() }
+    is TdApi.SetFileGenerationProgress -> { files.onGenerationProgress(q.generationId, q.expectedSize, q.localPrefixSize); TdApi.Ok() }
+    is TdApi.FinishFileGeneration -> { files.onGenerationFinished(q.generationId, q.error); TdApi.Ok() }
+    is TdApi.GetUserProfilePhotos -> store.peer(q.userId)?.let(::chatPhoto).let { TdApi.ChatPhotos(if (it == null) 0 else 1, if (it == null || q.offset > 0) emptyArray() else arrayOf(it)) }
+
+    is TdApi.GetBasicGroup -> if (store.room(-q.basicGroupId) != null) groups.group(-q.basicGroupId) else notFound
+    is TdApi.GetBasicGroupFullInfo -> if (store.room(-q.basicGroupId) == null) notFound else {
+      emit(TdApi.UpdateBasicGroupFullInfo(q.basicGroupId, groups.fullInfo(-q.basicGroupId)))
+      groups.fullInfo(-q.basicGroupId)
+    }
+    is TdApi.CreateBasicGroupChat -> store.chat(-q.basicGroupId)?.let(::chat) ?: notFound
+    is TdApi.GetChatMember -> if (store.room(q.chatId) == null) notFound else (q.memberId as? TdApi.MessageSenderUser)?.let { groups.member(q.chatId, it.userId) } ?: notFound
+    is TdApi.SearchChatMembers -> if (store.room(q.chatId) == null) notFound else groups.search(q.chatId, q.query.orEmpty(), q.filter, q.limit.coerceIn(1, 200))
+    is TdApi.GetChatAdministrators -> if (store.room(q.chatId) == null) notFound else groups.administrators(q.chatId)
+    is TdApi.LeaveChat -> { groups.quit(q.chatId); TdApi.Ok() }
+    is TdApi.SetChatDescription -> { if (store.room(q.chatId) != null) groups.setDescription(q.chatId, q.description.orEmpty()); TdApi.Ok() }
 
     is TdApi.LoadChats -> notFound // усі чати вже надіслано оновленнями
     is TdApi.GetChats -> if (q.chatList is TdApi.ChatListMain) chats(orderedChats(), q.limit) else TdApi.Chats(0, LongArray(0))
@@ -910,7 +1273,9 @@ class Account(
     }
     is TdApi.DeleteChatHistory -> withChat(q.chatId) {
       val notifications = store.notified(it.id).map { m -> m.notificationId }.toIntArray()
+      val media = store.mediaMessages(it.id).mapNotNull { m -> m.media?.file }.distinct()
       val ids = store.clearHistory(it.id)
+      dropFiles(media)
       if (q.removeFromChatList) { store.setListed(it.id, false); store.setPinned(it.id, 0) }
       afterDeletion(it.id, ids, notifications)
     }
@@ -928,19 +1293,22 @@ class Account(
         customEmojiIds = LongArray(0)
       }
     } ?: notFound
-    is TdApi.SendMessage -> {
-      val text = (q.inputMessageContent as? TdApi.InputMessageText)?.text?.text?.trim()
-      when {
-        store.peer(q.chatId) == null -> notFound
-        text == null -> invalid("Only text messages are supported yet")
-        text.isEmpty() -> invalid("Message text is empty")
-        else -> send(q.chatId, text)
-      }
+    is TdApi.SendMessage -> when {
+      store.peer(q.chatId) == null -> notFound
+      store.room(q.chatId)?.wanted == false -> invalid("You are not in the group")
+      else -> send(q.chatId, q.inputMessageContent) ?: invalid("This message can’t be sent")
+    }
+    is TdApi.SendMessageAlbum -> when {
+      store.peer(q.chatId) == null -> notFound
+      store.room(q.chatId)?.wanted == false -> invalid("You are not in the group")
+      else -> q.inputMessageContents.map { send(q.chatId, it) }.let { TdApi.Messages(it.size, it.toTypedArray()) }
     }
     is TdApi.ResendMessages -> {
       val failed = q.messageIds.toList().mapNotNull { store.message(q.chatId, it) }.filter { it.state == Store.FAILED }
+      // Нові спершу: інакше видалення старого прибрало б і файл
+      val sent = failed.map { send(q.chatId, it.text, it.media) }
       if (failed.isNotEmpty()) deleteMessages(q.chatId, failed.map { it.id }.toLongArray())
-      TdApi.Messages(failed.size, failed.map { send(q.chatId, it.text) }.toTypedArray())
+      TdApi.Messages(sent.size, sent.toTypedArray())
     }
     is TdApi.DeleteMessages -> withChat(q.chatId) { deleteMessages(it.id, q.messageIds) }
     is TdApi.ViewMessages -> withChat(q.chatId) {
@@ -976,7 +1344,7 @@ class Account(
 
     // У XMPP цього немає, але інтерфейс питає для кожного чату
     is TdApi.SendChatAction -> TdApi.Ok()
-    is TdApi.GetChatMessageCount -> TdApi.Count(if (q.filter is TdApi.SearchMessagesFilterEmpty) store.countMessages(q.chatId) else 0)
+    is TdApi.GetChatMessageCount -> TdApi.Count(if (q.filter is TdApi.SearchMessagesFilterEmpty) store.countMessages(q.chatId) else kindsOf(q.filter)?.let { store.countMedia(q.chatId, it) } ?: 0)
     is TdApi.GetTopChats, is TdApi.SearchRecentlyFoundChats -> TdApi.Chats(0, LongArray(0))
     is TdApi.SearchCallMessages -> TdApi.FoundMessages(0, emptyArray(), "")
     is TdApi.GetChatSponsoredMessages -> TdApi.SponsoredMessages(emptyArray(), 0)
@@ -991,20 +1359,30 @@ class Account(
     return TdApi.Ok()
   }
 
-  private fun openJid(q: OpenJid): TdApi.Object {
-    val jid = Address.normalize(q.jid) ?: return invalid("Invalid address")
+  private fun openJid(q: OpenJid, reply: (TdApi.Object) -> Unit) {
+    val jid = Address.normalize(q.jid) ?: return reply(invalid("Invalid address"))
+    val known = store.peer(jid)
+    val answer = { error: String -> reply(if (error.isEmpty()) chat(store.chat(store.peer(jid)!!.id)!!) else invalid(error)) }
+    if (known?.isRoom == true) return groups.rejoin(known.id, answer)
+    if (!isConnected || jid == me.jid || known != null && (known.inRoster || known.id in knownChats)) return openPerson(jid, q, reply)
+    // Людину від кімнати за самою адресою не відрізнити
+    transport?.roomInfo(jid, later { info -> if (info != null) groups.open(jid, info, answer) else openPerson(jid, q, reply) })
+  }
+
+  private fun openPerson(jid: String, q: OpenJid, reply: (TdApi.Object) -> Unit) {
     val peer = peerFor(jid)
     if (q.addToContacts && peer.id != me.id) addContact(peer, q.name.trim())
     ensureChat(peer.id)
-    return chat(store.chat(peer.id)!!)
+    reply(chat(store.chat(peer.id)!!))
   }
 
   private fun fullInfo(p: PeerRow) = TdApi.UserFullInfo().apply {
     bio = plain(p.jid)
+    photo = chatPhoto(p)
     giftSettings = TdApi.GiftSettings(false, TdApi.AcceptedGiftTypes(false, false, false, false, false))
   }
 
-  private fun matches(p: PeerRow, query: String) =
+  internal fun matches(p: PeerRow, query: String) =
     query.isBlank() || p.jid.contains(query.trim(), true) || displayName(p).contains(query.trim(), true)
 
   private fun contacts(query: String) =
@@ -1021,11 +1399,24 @@ class Account(
 
   private fun search(q: TdApi.SearchChatMessages): TdApi.Object {
     val isTextSearch = q.filter == null || q.filter is TdApi.SearchMessagesFilterEmpty
-    // Файлів, фото та закріплених повідомлень ще немає
-    if (!isTextSearch) return TdApi.FoundChatMessages(0, emptyArray(), 0)
+    val kinds = if (isTextSearch) emptyList() else kindsOf(q.filter)
+    // Наприклад, закріплених повідомлень ще немає
+    if (kinds == null) return TdApi.FoundChatMessages(0, emptyArray(), 0)
     val limit = q.limit.coerceIn(1, 100)
-    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, q.query.orEmpty())
+    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, q.query.orEmpty(), kinds)
     return TdApi.FoundChatMessages(rows.size, rows.map(::message).toTypedArray(), if (rows.size < limit) 0 else rows.last().id)
+  }
+
+  /** null: такого вмісту в нас не буває. */
+  private fun kindsOf(filter: TdApi.SearchMessagesFilter?): List<Media.Kind>? = when (filter) {
+    is TdApi.SearchMessagesFilterPhoto -> listOf(Media.Kind.PHOTO)
+    is TdApi.SearchMessagesFilterVideo -> listOf(Media.Kind.VIDEO)
+    is TdApi.SearchMessagesFilterPhotoAndVideo -> listOf(Media.Kind.PHOTO, Media.Kind.VIDEO)
+    is TdApi.SearchMessagesFilterAnimation -> listOf(Media.Kind.ANIMATION)
+    is TdApi.SearchMessagesFilterAudio -> listOf(Media.Kind.AUDIO)
+    is TdApi.SearchMessagesFilterDocument -> listOf(Media.Kind.FILE)
+    is TdApi.SearchMessagesFilterVoiceNote, is TdApi.SearchMessagesFilterVoiceAndVideoNote -> listOf(Media.Kind.VOICE)
+    else -> null
   }
 
   private fun searchAll(q: TdApi.SearchMessages): TdApi.Object {
@@ -1059,6 +1450,10 @@ class Account(
     /** У TDLib -1 означає звук застосунку, а 0 вимикає звук. */
     private const val DEFAULT_SOUND = -1L
     private val PRIVATE_SCOPE = TdApi.NotificationSettingsScopePrivateChats()
-    private val SCOPES = arrayOf(PRIVATE_SCOPE, TdApi.NotificationSettingsScopeGroupChats(), TdApi.NotificationSettingsScopeChannelChats())
+    private val GROUP_SCOPE = TdApi.NotificationSettingsScopeGroupChats()
+    /** Більше не дозволяє типове обмеження станзи: знімок ще кодується в base64. */
+    private const val AVATAR_BYTES = 70_000
+    private const val AVATAR_SIZE = 480
+    private val SCOPES = arrayOf(PRIVATE_SCOPE, GROUP_SCOPE, TdApi.NotificationSettingsScopeChannelChats())
   }
 }

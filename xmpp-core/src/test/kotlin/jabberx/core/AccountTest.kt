@@ -32,7 +32,7 @@ class AccountTest {
     override fun queryArchive(query: ArchiveQuery) {
       queries.add(query)
       if (isSilent) return
-      val all = archive.drop(oldest).filter { (query.with == null || it.peer == query.with) && it.millis >= query.startMillis }
+      val all = archive.drop(oldest).filter { it.isRoom == (query.room != null) && (query.room == null || it.peer == query.room) && (query.with == null || it.peer == query.with) && it.millis >= query.startMillis }
       val anchor = query.after ?: query.before?.ifEmpty { null }
       if (anchor != null && archive.drop(oldest).none { it.archiveId == anchor }) {
         return listener.onArchiveFailed(query.id, ArchiveFailure.EXPIRED)
@@ -50,7 +50,52 @@ class AccountTest {
       credentials.certificate != "good" -> listener.onOffline(ConnectFailure.UntrustedCertificate("good"))
       else -> listener.onOnline(false)
     }
-    override fun sendMessage(to: String, stanzaId: String, body: String) { sent.add(Triple(to, stanzaId, body)) }
+    val attachments = CopyOnWriteArrayList<Attachment?>()
+    override fun sendMessage(to: String, stanzaId: String, body: String, attachment: Attachment?, isRoom: Boolean) {
+      sent.add(Triple(to, stanzaId, body)); attachments.add(attachment)
+    }
+    /** Скільки наступних запитів лишити без відповіді. */
+    var silent = 0
+    override fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit) =
+      if (silent > 0) { silent--; done(null, "") } else if (size > 1000) done(null, "too large") else done(Slot("put:$name", "https://files.example.org/$size/$name", emptyMap()), "")
+    val joins = CopyOnWriteArrayList<String>()
+    val left = CopyOnWriteArrayList<String>()
+    val bookmarked = CopyOnWriteArrayList<Bookmark>()
+    val unbookmarked = CopyOnWriteArrayList<String>()
+    val configured = CopyOnWriteArrayList<Map<String, String>>()
+    val invited = CopyOnWriteArrayList<String>()
+    val ranks = CopyOnWriteArrayList<Pair<String, Rank>>()
+    override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
+      done(if ("@rooms." in room) RoomInfo("Кімната", "", true, false, false) else null)
+    override fun roomService(done: (String?) -> Unit) = done("rooms.example.org")
+    override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) {
+      joins.add("$room/$nick")
+      when {
+        "closed" in room -> listener.onRoomLeft(room, RoomExit.DENIED, "members only")
+        "busy" in room && nick == "alice" -> listener.onRoomLeft(room, RoomExit.CONFLICT, "")
+        else -> {
+          listener.onOccupant(room, Occupant("bob", "bob@example.org", Rank.OWNER, true))
+          listener.onOccupant(room, Occupant("хтось", "", Rank.NONE, true))
+          listener.onOccupant(room, Occupant(nick, "alice@example.org", Rank.MEMBER, true))
+          listener.onRoomJoined(room, nick, "@rooms." in room && room.substringBefore('@').length == 16)
+        }
+      }
+    }
+    override fun leaveRoom(room: String, nick: String) { left.add(room) }
+    var isInside = true
+    override fun checkRoom(room: String, nick: String, done: (Boolean) -> Unit) = done(isInside)
+    override fun configureRoom(room: String, values: Map<String, String>, done: (String?) -> Unit) { configured.add(values); done(null) }
+    override fun setSubject(room: String, subject: String) = listener.onRoomSubject(room, subject)
+    override fun roomMembers(room: String, done: (Map<String, Rank>) -> Unit) = done(mapOf("bob@example.org" to Rank.OWNER, "alice@example.org" to Rank.MEMBER))
+    override fun setRank(room: String, jid: String, rank: Rank, done: (String?) -> Unit) { ranks.add(jid to rank); done(null) }
+    override fun kick(room: String, nick: String, done: (String?) -> Unit) = done(null)
+    override fun destroyRoom(room: String, done: (String?) -> Unit) = done(null)
+    override fun invite(room: String, jid: String, password: String) { invited.add(jid) }
+    override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) { bookmarked.add(bookmark); done(null) }
+    override fun removeBookmark(room: String) { unbookmarked.add(room) }
+    override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = done(key.toByteArray())
+    override fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit) = done(null)
+    override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) = done(null)
     override fun addContact(jid: String, name: String) { added.add(jid) }
     override fun removeContact(jid: String) {}
     override fun approveSubscription(jid: String) { approved.add(jid) }
@@ -58,6 +103,23 @@ class AccountTest {
     override fun ping() {}
     override fun drop() {}
     override fun close() {}
+  }
+
+  /** Файловий сервер: адреса завантаження повертає те, що вивантажили. */
+  private object FakeWeb : Web {
+    val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    val downloads = CopyOnWriteArrayList<String>()
+    /** Скільки наступних передавань обірвати. */
+    @Volatile var broken = 0
+    override fun put(slot: Slot, file: File, mime: String, progress: (Long, Long) -> Unit) {
+      if (broken > 0) { broken--; throw java.io.IOException("reset") }
+      progress(0, file.length()); files[slot.getUrl] = file.readBytes()
+    }
+    override fun size(url: String) = files[url]?.size?.toLong() ?: 0L
+    override fun get(url: String, file: File, progress: (Long, Long) -> Unit) {
+      downloads.add(url)
+      progress(0, 0); file.writeBytes(files[url] ?: throw HttpException(404))
+    }
   }
 
   // Перше відкриття SQLite в Robolectric на холодному диску триває понад 5 с
@@ -77,6 +139,8 @@ class AccountTest {
   @Before fun setUp() {
     directory = File.createTempFile("jabberx", "").apply { delete(); mkdirs() }
     Core.vault = PlainVault
+    FakeWeb.files.clear(); FakeWeb.downloads.clear(); FakeWeb.broken = 0
+    Core.webFactory = Web.Factory { FakeWeb }
     Core.transportFactory = Transport.Factory { c, l -> FakeTransport(c, l).also(transports::add) }
     open()
   }
@@ -110,6 +174,12 @@ class AccountTest {
     return result!!
   }
 
+  /** Передавання файлів ідуть у власних потоках. */
+  private fun eventually(what: String, check: () -> Boolean) {
+    val end = System.currentTimeMillis() + WAIT_SECONDS * 1000
+    while (!check()) { assertTrue("Не дочекалися: $what", System.currentTimeMillis() < end); Thread.sleep(20); settle() }
+  }
+
   private inline fun <reified T> seen() = updates.filterIsInstance<T>()
   private fun signIn(password: String = "secret", certificate: String = "good") =
     request(SignIn("Alice@Example.org", password, "", 0, certificate))
@@ -120,7 +190,7 @@ class AccountTest {
   }
 
   private fun history(chatId: Long, from: Long = 0, offset: Int = 0, limit: Int = 50) =
-    (request(TdApi.GetChatHistory(chatId, from, offset, limit, false)) as TdApi.Messages).messages.map { (it.content as TdApi.MessageText).text.text }
+    (request(TdApi.GetChatHistory(chatId, from, offset, limit, false)) as TdApi.Messages).messages.mapNotNull { (it.content as? TdApi.MessageText)?.text?.text }
 
   private fun send(chatId: Long, text: String) =
     request(TdApi.SendMessage().apply { this.chatId = chatId; inputMessageContent = TdApi.InputMessageText(TdApi.FormattedText(text, emptyArray()), null, true) }) as TdApi.Message
@@ -142,6 +212,278 @@ class AccountTest {
   }
   private fun chat(jid: String) = (request(OpenJid(jid, "", false)) as TdApi.Chat)
   private fun roster(vararg jids: String) { transport.listener.onRoster(jids.map { RosterItem(it, "", true) }); settle() }
+
+  // Файли
+
+  private fun sourceFile(name: String, size: Int = 10) = File(directory, name).apply { writeBytes(ByteArray(size) { 7 }) }
+  private fun sendFile(chatId: Long, content: TdApi.InputMessageContent) =
+    request(TdApi.SendMessage().apply { this.chatId = chatId; inputMessageContent = content }) as TdApi.Message
+  private fun document(file: TdApi.InputFile, caption: String = "") =
+    TdApi.InputMessageDocument(TdApi.InputDocument(file, null, false), TdApi.FormattedText(caption, emptyArray()))
+
+  @Test fun documentIsUploadedThenSentWithCaption() {
+    signIn(); val c = chat("bob@example.org")
+    val m = sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("звіт.pdf").path), "підпис"))
+    assertTrue((m.content as TdApi.MessageDocument).document.document.remote.isUploadingActive)
+    eventually("надсилання") { transport.sent.size == 2 }
+    assertEquals(setOf("https://files.example.org/10/звіт.pdf", "підпис"), transport.sent.map { it.third }.toSet())
+    val a = transport.attachments.filterNotNull().single()
+    assertEquals("application/pdf", a.mime); assertEquals(10L, a.size)
+    transport.sent.forEach { transport.listener.onAccepted(it.second) }; settle()
+    val done = seen<TdApi.UpdateMessageSendSucceeded>().map { it.message.content }.filterIsInstance<TdApi.MessageDocument>().single()
+    assertTrue(done.document.document.remote.isUploadingCompleted)
+    assertEquals("звіт.pdf", done.document.fileName)
+    assertTrue("Чужий файл не видаляється", File(directory, "звіт.pdf").exists())
+  }
+
+  @Test fun generatedPhotoWaitsForInterface() {
+    signIn(); val c = chat("bob@example.org")
+    val m = sendFile(c.id, TdApi.InputMessagePhoto().apply { photo = TdApi.InputPhoto().apply { photo = TdApi.InputFileGenerated("/x/a.png", "photo0,,,1", 0); width = 40; height = 30 } })
+    assertEquals(40, (m.content as TdApi.MessagePhoto).photo.sizes.single().width)
+    assertEquals(0, transport.sent.size)
+    val g = seen<TdApi.UpdateFileGenerationStart>().single()
+    File(g.destinationPath).writeBytes(ByteArray(20) { 1 })
+    request(TdApi.FinishFileGeneration(g.generationId, null))
+    eventually("надсилання") { transport.sent.size == 1 }
+    assertEquals(40, transport.attachments.single()!!.width)
+  }
+
+  @Test fun failedGenerationAndRefusalFailTheMessage() {
+    signIn(); val c = chat("bob@example.org")
+    sendFile(c.id, document(TdApi.InputFileGenerated("a.txt", "content://x", 0)))
+    request(TdApi.FinishFileGeneration(seen<TdApi.UpdateFileGenerationStart>().single().generationId, TdApi.Error(1, "зламалося")))
+    assertEquals("зламалося", seen<TdApi.UpdateMessageSendFailed>().single().error.message)
+    sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("big.bin", 2000).path)))
+    assertEquals("too large", seen<TdApi.UpdateMessageSendFailed>().last().error.message)
+    assertEquals(0, transport.sent.size)
+  }
+
+  @Test fun uploadSurvivesOfflineAndRestart() {
+    signIn(); val c = chat("bob@example.org")
+    transport.listener.onOffline(null); settle()
+    sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("a.txt").path)))
+    request(TdApi.Close()); open()
+    eventually("надсилання") { transport.sent.size == 1 }
+    assertEquals("https://files.example.org/10/a.txt", transport.sent.single().third)
+  }
+
+  @Test fun brokenUploadIsRetried() {
+    signIn(); val c = chat("bob@example.org")
+    FakeWeb.broken = 1
+    sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("a.txt").path)))
+    eventually("надсилання") { transport.sent.size == 1 }
+    assertEquals(0, seen<TdApi.UpdateMessageSendFailed>().size)
+  }
+
+  @Test fun slotWithoutAnswerIsNotAFailure() {
+    signIn(); val c = chat("bob@example.org")
+    // З'єднання вже мертве, але ще не помічене: відповіді не буде, а потім з'ясується, що ми не в мережі
+    transport.silent = 1
+    sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("a.txt").path)))
+    transport.listener.onOffline(null); settle()
+    transport.listener.onOnline(true)
+    eventually("надсилання") { transport.sent.size == 1 }
+    assertEquals(0, seen<TdApi.UpdateMessageSendFailed>().size)
+  }
+
+  @Test fun failureIsShownInChatList() {
+    signIn(); val c = chat("bob@example.org")
+    sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("big.bin", 2000).path)))
+    assertTrue(seen<TdApi.UpdateChatLastMessage>().last().lastMessage!!.sendingState is TdApi.MessageSendingStateFailed)
+  }
+
+  private fun receiveFile(from: String, url: String, mime: String, id: String = "f1") {
+    transport.listener.onMessage(ChatMessage(from, false, id, "", url, System.currentTimeMillis(), attachment = Attachment(url, Media.nameOf(url), mime, 5)))
+    settle()
+  }
+
+  @Test fun incomingFileIsDownloadedOnRequest() {
+    signIn(); roster("bob@example.org")
+    val url = "https://files.example.org/x/%D0%BA%D1%96%D1%82.pdf"
+    FakeWeb.files[url] = "кіт".toByteArray()
+    receiveFile("bob@example.org", url, "application/pdf")
+    val d = (seen<TdApi.UpdateNewMessage>().last().message.content as TdApi.MessageDocument).document
+    assertEquals("кіт.pdf", d.fileName)
+    assertEquals(0, FakeWeb.downloads.size)
+    assertTrue((request(TdApi.DownloadFile(d.document.id, 1, 0, 0, false)) as TdApi.File).local.isDownloadingActive)
+    eventually("завантаження") { (request(TdApi.GetFile(d.document.id)) as TdApi.File).local.isDownloadingCompleted }
+    assertEquals("кіт", File((request(TdApi.GetFile(d.document.id)) as TdApi.File).local.path).readText())
+    val c = chat("bob@example.org")
+    assertEquals(1, (request(TdApi.SearchChatMessages(c.id, null, "", null, 0, 0, 20, TdApi.SearchMessagesFilterDocument())) as TdApi.FoundChatMessages).messages.size)
+    val path = File((request(TdApi.GetFile(d.document.id)) as TdApi.File).local.path)
+    request(TdApi.DeleteMessages(c.id, longArrayOf(c.lastMessage!!.id), false))
+    assertFalse(path.exists())
+  }
+
+  @Test fun strangersFileIsOnlyALinkUntilTheyBecomeContact() {
+    signIn()
+    receiveFile("mallory@example.org", "https://evil.example.org/a.jpg", "image/jpeg")
+    assertTrue(seen<TdApi.UpdateNewMessage>().last().message.content is TdApi.MessageText)
+    roster("mallory@example.org")
+    assertTrue(seen<TdApi.UpdateMessageContent>().last().newContent is TdApi.MessagePhoto)
+  }
+
+  // Аватари
+
+  @Test fun avatarAppearsOnceAndIsFetchedOnRequest() {
+    signIn(); roster("bob@example.org")
+    val c = chat("bob@example.org")
+    transport.listener.onAvatar("bob@example.org", "pep:bob@example.org:abc", false)
+    transport.listener.onAvatar("bob@example.org", "vcard:bob@example.org:abc", true)
+    transport.listener.onAvatar("bob@example.org", "", true); settle()
+    val photo = seen<TdApi.UpdateChatPhoto>().single { it.chatId == c.id }.photo!!
+    request(TdApi.DownloadFile(photo.small.id, 1, 0, 0, false))
+    eventually("аватар") { (request(TdApi.GetFile(photo.small.id)) as TdApi.File).local.isDownloadingCompleted }
+    transport.listener.onAvatar("bob@example.org", "", false); settle()
+    assertNull(seen<TdApi.UpdateChatPhoto>().last().photo)
+  }
+
+  // Групи
+
+  private val ROOM = "team@rooms.example.org"
+  private fun inRoom(room: String, nick: String, text: String, id: String = "r$text", author: String = "", live: Boolean = true, time: Long = clock()) {
+    val number = (archive.size + 1).toString()
+    archive.add(ChatMessage(room, false, id, number, text, time, true, isRoom = true, nick = nick, author = author))
+    if (live) { transport.listener.onMessage(ChatMessage(room, false, id, number, text, System.currentTimeMillis(), isRoom = true, nick = nick, author = author)); settle() }
+  }
+
+  @Test fun joiningShowsGroupWithHistoryAndMembers() {
+    inRoom(ROOM, "bob", "давнє", live = false)
+    signIn()
+    val c = chat(ROOM)
+    assertTrue(c.id < 0 && c.type is TdApi.ChatTypeBasicGroup)
+    assertEquals("Кімната", c.title)
+    assertEquals(listOf("$ROOM/alice"), transport.joins)
+    assertEquals(ROOM, transport.bookmarked.last().room)
+    assertEquals(listOf("давнє"), history(c.id))
+    assertEquals(0, chat(ROOM).unreadCount)
+    val info = request(TdApi.GetBasicGroupFullInfo(-c.id)) as TdApi.BasicGroupFullInfo
+    assertEquals(3, info.members.size)
+    // Інтерфейс має знати групу раніше за чат, а учасника раніше за його повідомлення
+    val first = updates.indexOfFirst { it is TdApi.UpdateBasicGroup && it.basicGroup.id == -c.id }
+    assertTrue(first in 0 until updates.indexOfFirst { it is TdApi.UpdateNewChat && it.chat.id == c.id })
+  }
+
+  @Test fun roomMessagesKnowTheirAuthors() {
+    signIn(); val c = chat(ROOM)
+    inRoom(ROOM, "bob", "від боба"); inRoom(ROOM, "хтось", "від когось")
+    val m = seen<TdApi.UpdateNewMessage>().map { it.message }.filter { it.content is TdApi.MessageText }
+    val bob = chat("bob@example.org").id
+    assertEquals(bob, (m[0].senderId as TdApi.MessageSenderUser).userId)
+    val hidden = (m[1].senderId as TdApi.MessageSenderUser).userId
+    assertEquals("хтось", (request(TdApi.GetUser(hidden)) as TdApi.User).firstName)
+    assertEquals(2, chat(ROOM).unreadCount)
+    assertEquals(c.id, seen<TdApi.UpdateNotificationGroup>().last().chatId)
+    val g = seen<TdApi.UpdateNotificationGroup>().last()
+    request(TdApi.RemoveNotificationGroup(g.notificationGroupId, Int.MAX_VALUE))
+    assertEquals(c.id, seen<TdApi.UpdateNotificationGroup>().last().chatId)
+    assertEquals(2, seen<TdApi.UpdateNotificationGroup>().last().removedNotificationIds.size)
+  }
+
+  @Test fun ownRoomMessageIsNotDuplicatedByItsEcho() {
+    signIn(); val c = chat(ROOM)
+    send(c.id, "привіт")
+    val id = transport.sent.single().second
+    inRoom(ROOM, "alice", "привіт", id = id)
+    assertEquals(listOf("привіт"), history(c.id))
+    assertNull(chat(ROOM).lastMessage!!.sendingState)
+    // З іншого пристрою
+    inRoom(ROOM, "alice", "ще", author = "alice@example.org")
+    assertTrue(chat(ROOM).lastMessage!!.isOutgoing)
+    assertEquals(0, chat(ROOM).unreadCount)
+  }
+
+  @Test fun missedRoomMessagesNotifyAfterReconnect() {
+    signIn(); val c = chat(ROOM)
+    inRoom(ROOM, "bob", "1")
+    transport.listener.onOffline(null); settle()
+    for (i in 2..150) inRoom(ROOM, "bob", "$i", live = false)
+    transport.listener.onOnline(false); settle()
+    assertEquals(2, transport.joins.size)
+    assertEquals(150, chat(ROOM).unreadCount)
+    assertEquals(listOf("150", "149"), history(c.id, limit = 2))
+    // Загальний архів при цьому не змішується з архівом кімнати
+    assertTrue(transport.queries.any { it.room == ROOM } && transport.queries.any { it.room == null })
+  }
+
+  @Test fun roomThatForgotUsIsRejoined() {
+    signIn(); chat(ROOM)
+    transport.isInside = false
+    transport.listener.onOnline(true); settle()
+    assertEquals(2, transport.joins.size)
+  }
+
+  @Test fun closedRoomRefusesAndLeavesNoChat() {
+    signIn()
+    val e = request(OpenJid("closed@rooms.example.org", "", false)) as TdApi.Error
+    assertEquals("members only", e.message)
+    assertEquals(0, (request(TdApi.GetChats(TdApi.ChatListMain(), 10)) as TdApi.Chats).chatIds.size)
+    assertEquals(0, transport.bookmarked.size)
+  }
+
+  @Test fun takenNicknameGetsSuffix() {
+    signIn(); chat("busy@rooms.example.org")
+    assertEquals("busy@rooms.example.org/alice_", transport.joins.last())
+  }
+
+  @Test fun creatingGroupConfiguresAndInvites() {
+    signIn(); roster("bob@example.org")
+    val bob = chat("bob@example.org").id
+    val created = request(TdApi.CreateNewBasicGroupChat(longArrayOf(bob), "Друзі", 0)) as TdApi.CreatedBasicGroupChat
+    assertEquals("Друзі", transport.configured.first()["muc#roomconfig_roomname"])
+    assertEquals(listOf("bob@example.org"), transport.invited)
+    assertEquals(listOf("bob@example.org" to Rank.MEMBER), transport.ranks)
+    assertTrue((request(TdApi.GetChat(created.chatId)) as TdApi.Chat).positions.single().order > 0)
+  }
+
+  @Test fun invitationFromContactJoinsButFromStrangerOnlyTells() {
+    signIn(); roster("bob@example.org")
+    transport.listener.onInvitation(ROOM, "bob@example.org", "", ""); settle()
+    assertEquals(1, transport.joins.size)
+    assertTrue(seen<TdApi.UpdateNotificationGroup>().isNotEmpty())
+    transport.listener.onInvitation("spam@rooms.example.org", "mallory@example.org", "", ""); settle()
+    assertEquals(1, transport.joins.size)
+    assertTrue((chat("mallory@example.org").lastMessage!!.content as TdApi.MessageText).text.text.contains("spam@rooms"))
+  }
+
+  @Test fun leavingAndBookmarksFromOtherDevices() {
+    signIn(); val c = chat(ROOM)
+    request(TdApi.LeaveChat(c.id))
+    assertEquals(listOf(ROOM), transport.left)
+    assertEquals(listOf(ROOM), transport.unbookmarked)
+    assertTrue(request(TdApi.SendMessage().apply { chatId = c.id; inputMessageContent = TdApi.InputMessageText(TdApi.FormattedText("а", emptyArray()), null, true) }) is TdApi.Error)
+    transport.listener.onBookmarks(listOf(Bookmark("new@rooms.example.org", "Нова", "alice", "", true)), false); settle()
+    assertEquals("new@rooms.example.org/alice", transport.joins.last())
+    transport.listener.onBookmarkRemoved("new@rooms.example.org"); settle()
+    assertEquals("new@rooms.example.org", transport.left.last())
+  }
+
+  @Test fun creatorCanLeave() {
+    signIn(); val c = chat(ROOM)
+    val me = (request(TdApi.GetMe()) as TdApi.User).id
+    request(TdApi.SetChatMemberStatus(c.id, TdApi.MessageSenderUser(me), TdApi.ChatMemberStatusCreator(false, false)))
+    assertEquals(listOf(ROOM), transport.left)
+    assertEquals(listOf(ROOM), transport.unbookmarked)
+  }
+
+  @Test fun emptyRoomHasFirstLine() {
+    signIn()
+    transport.listener.onBookmarks(listOf(Bookmark("new@rooms.example.org", "Нова", "alice", "", true)), false); settle()
+    val c = chat("new@rooms.example.org")
+    assertEquals("You joined the group", (c.lastMessage!!.content as TdApi.MessageCustomServiceAction).text)
+    assertTrue(c.positions.single().order > 0)
+    assertEquals(0, c.unreadCount)
+  }
+
+  @Test fun roomSurvivesRestart() {
+    signIn(); val c = chat(ROOM)
+    inRoom(ROOM, "bob", "раз")
+    request(TdApi.Close()); open()
+    assertEquals(listOf("$ROOM/alice"), transport.joins)
+    assertEquals(listOf("раз"), history(c.id))
+    // Кімната з тим самим номером не стає контактом
+    assertTrue(seen<TdApi.UpdateUser>().none { it.user.id < 0 })
+  }
 
   @Test fun firstLoginLoadsRecentSilently() {
     for (i in 1..250) archived(if (i % 2 == 0) "bob@example.org" else "carol@example.org", "$i")

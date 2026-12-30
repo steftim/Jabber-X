@@ -1,0 +1,93 @@
+package jabberx.core
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+
+/** Місце, яке сервер виділив для файлу (XEP-0363). */
+class Slot(val putUrl: String, val getUrl: String, val headers: Map<String, String>)
+
+/** Передавання файлів. Методи блокують; [progress] отримує «передано» і «усього» та може перервати передавання винятком. */
+interface Web {
+  fun put(slot: Slot, file: File, mime: String, progress: (Long, Long) -> Unit)
+  /** Продовжує [file], якщо він уже частково завантажений і сервер це дозволяє. */
+  fun get(url: String, file: File, progress: (Long, Long) -> Unit)
+
+  /** Розмір файлу або 0, якщо сервер його не повідомляє. */
+  fun size(url: String): Long
+
+  fun interface Factory {
+    fun create(certificate: String): Web
+  }
+}
+
+/** Сервер відповів відмовою: повторювати той самий запит немає сенсу. */
+class HttpException(val code: Int) : IOException("HTTP $code")
+
+class HttpsWeb(certificate: String) : Web {
+  private val trust = Trust(certificate)
+
+  private inline fun <T> open(address: String, block: (HttpsURLConnection) -> T): T {
+    val url = URL(address)
+    val c = url.openConnection() as? HttpsURLConnection ?: throw IOException("Only https is supported")
+    try {
+      c.sslSocketFactory = trust.socketFactory(url.host)
+      c.hostnameVerifier = trust.hostnameVerifier
+      c.connectTimeout = 20_000
+      c.readTimeout = 60_000
+      c.setRequestProperty("User-Agent", "jabberX")
+      // Стиснена відповідь ховає справжній розмір
+      c.setRequestProperty("Accept-Encoding", "identity")
+      return block(c)
+    } finally {
+      c.disconnect()
+    }
+  }
+
+  private fun copy(from: InputStream, to: OutputStream, start: Long, total: Long, progress: (Long, Long) -> Unit): Long {
+    val buffer = ByteArray(64 * 1024)
+    var done = start
+    while (true) {
+      progress(done, total)
+      val n = from.read(buffer)
+      if (n < 0) return done
+      to.write(buffer, 0, n)
+      done += n
+    }
+  }
+
+  override fun size(url: String): Long = open(url) { c ->
+    c.requestMethod = "HEAD"
+    if (c.responseCode in 200..299) maxOf(0L, c.contentLengthLong) else 0L
+  }
+
+  override fun put(slot: Slot, file: File, mime: String, progress: (Long, Long) -> Unit) = open(slot.putUrl) { c ->
+    c.requestMethod = "PUT"
+    c.doOutput = true
+    c.setFixedLengthStreamingMode(file.length())
+    c.setRequestProperty("Content-Type", mime)
+    slot.headers.forEach(c::setRequestProperty)
+    file.inputStream().use { input -> c.outputStream.use { copy(input, it, 0, file.length(), progress) } }
+    if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
+  }
+
+  override fun get(url: String, file: File, progress: (Long, Long) -> Unit) = open(url) { c ->
+    val have = file.length()
+    if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+    val code = c.responseCode
+    if (have > 0 && code == 416) {
+      file.delete()
+      throw IOException("The partial file is out of date")
+    }
+    if (code !in 200..299) throw HttpException(code)
+    val start = if (code == 206) have else 0L
+    val length = c.contentLengthLong
+    val total = if (length >= 0) start + length else 0L
+    val done = c.inputStream.use { input -> FileOutputStream(file, start > 0).use { copy(input, it, start, total, progress) } }
+    if (total > 0 && done != total) throw IOException("Connection closed at $done of $total")
+  }
+}
