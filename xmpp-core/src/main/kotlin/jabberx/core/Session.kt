@@ -3,6 +3,7 @@ package jabberx.core
 import android.util.Log
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.util.UUID
 
 /** Приймач відповіді або оновлення. */
 fun interface Receiver {
@@ -12,12 +13,16 @@ fun interface Receiver {
 /**
  * Стан одного облікового запису. Усі методи викликаються лише в [CoreThread].
  *
- * Етап 1: життєвий цикл без мережі. XMPP-з'єднання додається на етапі 2.
+ * Відповідає за вхід, вихід і параметри; усе, що потребує входу, робить [Account].
  */
 class Session(private val updates: Receiver) {
   private var state: TdApi.AuthorizationState = TdApi.AuthorizationStateWaitTdlibParameters()
   private var connection: TdApi.ConnectionState = TdApi.ConnectionStateReady()
+  private var hasNetwork = true
   private val options = LinkedHashMap<String, TdApi.OptionValue>()
+  private var store: Store? = null
+  private var account: Account? = null
+  private var login: Transport? = null
   private val reportedAsMissing = HashSet<String>()
 
   private val isClosed: Boolean
@@ -47,34 +52,42 @@ class Session(private val updates: Receiver) {
       is TdApi.GetCurrentState -> reply.receive(currentState())
       is TdApi.Close, is TdApi.Destroy -> {
         reply.receive(TdApi.Ok())
-        close()
+        close(erase = query is TdApi.Destroy)
       }
       is TdApi.LogOut -> {
         reply.receive(TdApi.Ok())
         setState(TdApi.AuthorizationStateLoggingOut())
-        close()
+        close(erase = true)
       }
+      is SignIn -> signIn(query, reply)
 
       is TdApi.GetOption -> reply.receive(options[query.name] ?: TdApi.OptionValueEmpty())
       is TdApi.SetOption -> {
         setOption(query.name, query.value ?: TdApi.OptionValueEmpty())
+        account?.onOption(query.name, query.value)
         reply.receive(TdApi.Ok())
       }
 
       is TdApi.SetNetworkType -> {
         reply.receive(TdApi.Ok())
-        setConnection(
-          if (query.type is TdApi.NetworkTypeNone) TdApi.ConnectionStateWaitingForNetwork()
-          else TdApi.ConnectionStateReady()
-        )
+        hasNetwork = query.type !is TdApi.NetworkTypeNone
+        account?.setNetwork(hasNetwork) ?: setConnection(idleConnection())
       }
 
       is TdApi.GetApplicationConfig -> reply.receive(TdApi.JsonValueObject(emptyArray()))
       is TdApi.GetProxies -> reply.receive(TdApi.AddedProxies(emptyArray()))
       is TdApi.DisableProxy -> reply.receive(TdApi.Ok())
 
-      else -> reply.receive(SyncFunctions.executeOrNull(query) ?: notImplemented(query))
+      else -> reply.receive(accountAnswer(query) ?: SyncFunctions.executeOrNull(query) ?: notImplemented(query))
     }
+  }
+
+  // Без відповіді інтерфейс чекав би вічно
+  private fun accountAnswer(query: TdApi.Function<*>): TdApi.Object? = try {
+    account?.handle(query)
+  } catch (e: RuntimeException) {
+    Log.e(TAG, "Помилка обробки ${query.javaClass.simpleName}", e)
+    TdApi.Error(500, "Internal error: ${e.javaClass.simpleName}")
   }
 
   private fun initialize(query: TdApi.SetTdlibParameters, reply: Receiver) {
@@ -87,12 +100,78 @@ class Session(private val updates: Receiver) {
       reply.receive(TdApi.Error(400, "Can't create directory $directory"))
       return
     }
+    val database = Store(File(directory, "jabberx.db"))
+    store = database
     reply.receive(TdApi.Ok())
     setConnection(connection, force = true)
-    setState(TdApi.AuthorizationStateWaitPhoneNumber())
+    val saved = database.account()
+    if (saved != null) {
+      open(database, saved, null, EventRelay())
+    } else {
+      setState(TdApi.AuthorizationStateWaitPhoneNumber())
+    }
   }
 
-  private fun close() {
+  /** [transport]: з'єднання, через яке щойно виконано вхід, або null після перезапуску. */
+  private fun open(database: Store, row: AccountRow, transport: Transport?, relay: EventRelay) {
+    val opened = Account(database, row, updates::receive, ::setConnection)
+    account = opened
+    options.forEach { (name, value) -> opened.onOption(name, value) }
+    options["my_id"] = TdApi.OptionValueInteger(opened.myId)
+    opened.announceSelf()
+    setState(TdApi.AuthorizationStateReady())
+    opened.announceData()
+    if (!hasNetwork) opened.setNetwork(false)
+    opened.start(transport, relay)
+  }
+
+  private fun signIn(query: SignIn, reply: Receiver) {
+    val database = store
+    val jid = Address.normalize(query.jid)
+    when {
+      database == null || state !is TdApi.AuthorizationStateWaitPhoneNumber -> return reply.receive(TdApi.Error(400, "Unexpected signIn"))
+      login != null -> return reply.receive(TdApi.Error(429, "Already signing in"))
+      jid == null -> return reply.receive(TdApi.Error(400, "Invalid address"))
+    }
+    val port = if (query.port in 1..65535) query.port else 5222
+    val resource = "jabberX-" + UUID.randomUUID().toString().take(8)
+    val credentials = Credentials(jid, query.password, query.host.trim(), port, query.trustedCertificate, resource)
+    val relay = EventRelay()
+    val transport = Core.transportFactory.create(credentials, relay)
+    login = transport
+    relay.onConnectResult = { failure, online ->
+      relay.onConnectResult = null
+      login = null
+      when {
+        isClosed -> transport.close()
+        online -> {
+          val row = AccountRow(jid, Core.vault.encrypt(query.password), credentials.host, port, credentials.certificate, resource)
+          database.saveAccount(row)
+          reply.receive(TdApi.Ok())
+          open(database, row, transport, relay)
+        }
+        else -> {
+          transport.close()
+          reply.receive(when (failure) {
+            is ConnectFailure.BadCredentials -> TdApi.Error(401, "Wrong address or password")
+            is ConnectFailure.UntrustedCertificate -> TdApi.Error(SignIn.ERROR_CERTIFICATE, failure.sha256)
+            is ConnectFailure.Other -> TdApi.Error(503, failure.message)
+            null -> TdApi.Error(503, "Connection closed")
+          })
+        }
+      }
+      true
+    }
+    transport.connect()
+  }
+
+  private fun close(erase: Boolean) {
+    login?.close()
+    login = null
+    account?.close()
+    account = null
+    store?.let { if (erase) it.delete() else it.close() }
+    store = null
     setState(TdApi.AuthorizationStateClosing())
     setState(TdApi.AuthorizationStateClosed())
   }
@@ -102,7 +181,12 @@ class Session(private val updates: Receiver) {
     updates.receive(TdApi.UpdateAuthorizationState(newState))
   }
 
-  private fun setConnection(newState: TdApi.ConnectionState, force: Boolean = false) {
+  private fun idleConnection() =
+    if (hasNetwork) TdApi.ConnectionStateReady() else TdApi.ConnectionStateWaitingForNetwork()
+
+  private fun setConnection(newState: TdApi.ConnectionState) = setConnection(newState, false)
+
+  private fun setConnection(newState: TdApi.ConnectionState, force: Boolean) {
     if (force || connection.constructor != newState.constructor) {
       connection = newState
       // До ініціалізації застосунок не очікує стану з'єднання

@@ -5,10 +5,22 @@ plugins {
     id("tgx-module")
 }
 
+// XmlPullParser вбудований в Android; його копія в APK ламає R8
+configurations.configureEach {
+    exclude(group = "xpp3")
+    exclude(group = "org.codelibs", module = "xpp3")
+}
+
 dependencies {
     implementation(libs.androidx.annotation)
+    // XMPP
+    val smack = "4.5.0"
+    implementation("org.igniterealtime.smack:smack-android-extensions:$smack")
+    implementation("org.igniterealtime.smack:smack-tcp:$smack")
+    implementation("org.igniterealtime.smack:smack-experimental:$smack")
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.16")
 }
 
 android {
@@ -20,5 +32,6 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }

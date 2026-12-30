@@ -2433,7 +2433,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   }
 
   private boolean needPhoneCell () {
-    return user.isContact || user.isMutualContact || TD.hasPhoneNumber(user);
+    return false; // У XMPP немає номерів телефону; адреса показана в рядку опису
   }
 
   private void buildUserCells () {

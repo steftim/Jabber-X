@@ -4,10 +4,15 @@ import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
 class CoreTest {
   private fun md(text: String) = Client.execute(TdApi.ParseMarkdown(TdApi.FormattedText(text, emptyArray())))
   private fun show(t: TdApi.FormattedText) =

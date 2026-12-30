@@ -671,7 +671,6 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
     if (this.loginRequest != null && this.loginRequest.language.equals(language))
       return;
     cancelLoginRequest();
-    PhoneController.prefetchPasskeyParameters(getTdlib());
     performRequest(new LanguageRequest(language));
   }
 
@@ -774,7 +773,7 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
     checkInProgress();
 
     // Step #5: Open sign-in screen
-    navigateTo(new PhoneController(context, getTdlib()));
+    navigateTo(new JidController(context, getTdlib()));
   }
 
   private void initLanguages () {

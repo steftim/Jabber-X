@@ -187,7 +187,7 @@ public class EditNameController extends EditBaseController<EditNameController.Ar
             Strings.formatPhone(knownPhoneNumber) :
             TD.hasPhoneNumber(user) ?
               Strings.formatPhone(user.phoneNumber) :
-              Lang.getString(R.string.NumberHidden)
+              ""
         );
       }
       items.add(new ListItem(ListItem.TYPE_CHAT_BETTER).setData(chat));
@@ -213,9 +213,6 @@ public class EditNameController extends EditBaseController<EditNameController.Ar
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.plural(R.string.AgeVerification, termsOfService.minUserAge), false));
     }
     if ((mode == Mode.RENAME_CONTACT || mode == Mode.ADD_CONTACT) && user != null) {
-      if (StringUtils.isEmpty(knownPhoneNumber) && !TD.hasPhoneNumber(user)) {
-        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getStringBold(R.string.NumberHiddenHint, tdlib.cache().userName(user.id)), false));
-      }
       tdlib.cache().addUserDataListener(user.id, this);
       TdApi.UserFullInfo userFull = tdlib.cache().userFull(user.id);
       if (userFull != null && userFull.needPhoneNumberPrivacyException) {

@@ -539,8 +539,8 @@ public class ContactsController extends TelegramViewController<ContactsControlle
   }
 
   private void createContact () {
-    PhoneController c = new PhoneController(context, tdlib);
-    c.setMode(PhoneController.MODE_ADD_CONTACT);
+    JidController c = new JidController(context, tdlib);
+    c.setMode(JidController.MODE_ADD_CONTACT);
     navigateTo(c);
   }
 

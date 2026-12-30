@@ -921,7 +921,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         tdlib.ui().openPrivateChat(this, user.id, null);
       }
     } else if (id == R.id.btn_float_addContact) {
-      navigateTo(new PhoneController(context, tdlib).setMode(PhoneController.MODE_ADD_CONTACT));
+      navigateTo(new JidController(context, tdlib).setMode(JidController.MODE_ADD_CONTACT));
     } else if (id == R.id.btn_float_call) {
       ContactsController c = new ContactsController(context, tdlib);
       c.initWithMode(ContactsController.MODE_CALL);

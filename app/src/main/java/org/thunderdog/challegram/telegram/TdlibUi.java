@@ -110,6 +110,7 @@ import org.thunderdog.challegram.ui.MessagesController;
 import org.thunderdog.challegram.ui.PasscodeController;
 import org.thunderdog.challegram.ui.PasscodeSetupController;
 import org.thunderdog.challegram.ui.PasswordController;
+import org.thunderdog.challegram.ui.JidController;
 import org.thunderdog.challegram.ui.PhoneController;
 import org.thunderdog.challegram.ui.ProfileController;
 import org.thunderdog.challegram.ui.RequestController;
@@ -1496,7 +1497,7 @@ public class TdlibUi extends Handler {
     if (accountId == TdlibAccount.NO_ID) {
       return;
     }
-    PhoneController c = new PhoneController(context, TdlibManager.getTdlib(accountId));
+    JidController c = new JidController(context, TdlibManager.getTdlib(accountId));
     c.setIsAccountAdd(true);
     context.navigation().navigateTo(c);
   }

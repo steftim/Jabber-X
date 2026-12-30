@@ -15,10 +15,12 @@
 package org.thunderdog.challegram
 
 import android.content.Context
+import jabberx.core.Core
 import androidx.work.Configuration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import org.thunderdog.challegram.push.NoDeviceTokenRetriever
+import org.thunderdog.challegram.service.ConnectionService
 import org.thunderdog.challegram.service.PushHandler
 import org.thunderdog.challegram.telegram.TdlibManager
 import org.thunderdog.challegram.unsorted.AppContext
@@ -48,6 +50,9 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
       }
     )
 
+    Core.initialize(applicationContext) { hasAccounts ->
+      ConnectionService.update(applicationContext, hasAccounts)
+    }
     AppContext.init(applicationContext)
   }
 

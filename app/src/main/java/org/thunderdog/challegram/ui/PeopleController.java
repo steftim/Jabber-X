@@ -161,8 +161,8 @@ public class PeopleController extends RecyclerViewController<PeopleController.Ar
   @Override
   public void onMenuItemPressed (int id, View view) {
     if (id == R.id.menu_btn_addContact) {
-      PhoneController c = new PhoneController(context, tdlib);
-      c.setMode(PhoneController.MODE_ADD_CONTACT);
+      JidController c = new JidController(context, tdlib);
+      c.setMode(JidController.MODE_ADD_CONTACT);
       navigateTo(c);
     } else {
       super.onMenuItemPressed(id, view);

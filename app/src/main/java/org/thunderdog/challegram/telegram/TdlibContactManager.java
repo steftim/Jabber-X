@@ -549,71 +549,9 @@ public class TdlibContactManager implements CleanupStartupDelegate {
     }
   }
 
+  /** Телефонна книга не вивантажується: контакти XMPP зберігає сам сервер. */
   public void startSyncIfNeeded (final BaseActivity context, final boolean force, @Nullable final Runnable callback) {
-    if (UI.TEST_MODE == UI.TEST_MODE_USER) {
-      ArrayList<TdApi.ImportedContact> contacts = new ArrayList<>(Config.MAX_ROBOT_ID);
-      addRobots(contacts);
-      TdApi.ImportedContact[] contactsArray = new TdApi.ImportedContact[contacts.size()];
-      contacts.toArray(contactsArray);
-      importContacts(new CancellableRunnable() {
-        @Override
-        public void act () {
-
-        }
-      }, contactsArray, success -> UI.execute(() -> {
-        setState(success ? STATE_FINISHED : STATE_NOT_STARTED);
-      }));
-      if (callback != null) {
-        callback.run();
-      }
-      return;
-    }
-
-    if ((getStatus() != STATUS_INACTIVE /*|| (!force && canShowAlert(false))*/) && context.permissions().requestReadContacts(granted -> {
-      if (granted) {
-        if (getStatus() == STATUS_INACTIVE) {
-          setStatus(STATUS_IN_FIRST_PROGRESS);
-        }
-        startSyncIfNeeded(context, force, callback);
-      } else {
-        setStatus(STATUS_INACTIVE);
-        if (canShowAlert(force)) {
-          if (context.permissions().shouldShowReadContactsRationale()) {
-            showAlert(context, (force ? FLAG_NEED_NEVER : 0), callback);
-          } else {
-            showAlert(context, FLAG_NEED_NEVER | FLAG_PERMISSION_DISABLED, callback);
-          }
-        } else {
-          if (callback != null) {
-            callback.run();
-          }
-        }
-      }
-    })) {
-      return;
-    }
-
-    if (force && (getStatus() == STATUS_IN_FIRST_PROGRESS || getStatus() == STATUS_ENABLED) && state == STATE_FINISHED) {
-      U.run(callback);
-      return;
-    }
-
-    switch (getStatus()) {
-      case STATUS_INACTIVE: {
-        if (canShowAlert(force)) {
-          showAlert(context, (force ? FLAG_NOT_FIRST_TIME | FLAG_NEED_NEVER : 0), callback);
-        } else {
-          U.run(callback);
-        }
-        break;
-      }
-      case STATUS_IN_FIRST_PROGRESS:
-      case STATUS_ENABLED: {
-        U.run(callback);
-        startContactsSync();
-        break;
-      }
-    }
+    U.run(callback);
   }
 
   private CancellableRunnable pendingImportTask;

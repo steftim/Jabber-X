@@ -81,7 +81,7 @@ import org.thunderdog.challegram.ui.MainController;
 import org.thunderdog.challegram.ui.MessagesController;
 import org.thunderdog.challegram.ui.PasscodeController;
 import org.thunderdog.challegram.ui.PasswordController;
-import org.thunderdog.challegram.ui.PhoneController;
+import org.thunderdog.challegram.ui.JidController;
 import org.thunderdog.challegram.ui.PlaybackController;
 import org.thunderdog.challegram.ui.PrivacyExceptionController;
 import org.thunderdog.challegram.ui.ProfileController;
@@ -439,10 +439,6 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
       return;
     }
 
-    if (UI.inTestMode() && authorizationState.getConstructor() == TdApi.AuthorizationStateWaitPhoneNumber.CONSTRUCTOR && current instanceof PhoneController) {
-      ((PhoneController) current).onAuthorizationReady();
-    }
-
     ViewController<?> first = navigation.getStack().get(0);
     if (!isUnauthorizedController(first) && first.isSameAccount(account)) {
       if (navigation.isAnimating()) {
@@ -450,10 +446,10 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
         if (c != null && c.isSameAccount(account) && c.isUnauthorized())
           return;
         c = navigation.getStack().getCurrent();
-        if (c != null && c.isSameAccount(account) && c.isUnauthorized() && c instanceof PhoneController && !((PhoneController) c).isAccountAdd())
+        if (c != null && c.isSameAccount(account) && c.isUnauthorized() && c instanceof JidController && !((JidController) c).isAccountAdd())
           return;
       }
-      PhoneController c = new PhoneController(this, account.tdlib());
+      JidController c = new JidController(this, account.tdlib());
       navigation.setControllerAnimated(c, true, false);
       return;
     }
@@ -672,12 +668,12 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     ViewController<?> c = generateUnauthorizedController(account.tdlib());
     if (c != null) {
       navigation.initController(c);
-      c = new PhoneController(this, account.tdlib());
+      c = new JidController(this, account.tdlib());
       navigation.insertController(c, 0);
       return;
     }
     if (IntroController.isIntroAttemptedButFailed() || !IntroController.hasDefaultGlConfig()) {
-      navigation.initController(new PhoneController(this, account.tdlib()));
+      navigation.initController(new JidController(this, account.tdlib()));
     } else {
       navigation.initController(new IntroController(this, account.tdlib()));
     }

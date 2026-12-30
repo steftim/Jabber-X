@@ -134,6 +134,11 @@
   <item type="id" name="controller_editPhone" />
   <item type="id" name="controller_request" />
   <item type="id" name="controller_phone" />
+  <item type="id" name="controller_jid" />
+  <item type="id" name="edit_jid" />
+  <item type="id" name="edit_jid_password" />
+  <item type="id" name="edit_jid_server" />
+  <item type="id" name="edit_jid_name" />
   <item type="id" name="controller_share" />
   <item type="id" name="controller_sender" />
   <item type="id" name="controller_hashtag" />
