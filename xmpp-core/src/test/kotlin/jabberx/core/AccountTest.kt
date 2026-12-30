@@ -17,7 +17,31 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class AccountTest {
-  private class FakeTransport(val credentials: Credentials, val listener: TransportListener) : Transport {
+  /** Архів сервера спільний для всіх з'єднань тесту. */
+  private val archive = CopyOnWriteArrayList<ChatMessage>()
+  private var oldest = 0
+
+  private inner class FakeTransport(val credentials: Credentials, val listener: TransportListener) : Transport {
+    val delivered = CopyOnWriteArrayList<String>()
+    val displayed = CopyOnWriteArrayList<String>()
+    val queries = CopyOnWriteArrayList<ArchiveQuery>()
+    /** Сервер не відповідає на запити архіву. */
+    var isSilent = false
+    override fun sendDelivered(to: String, stanzaId: String) { delivered.add(stanzaId) }
+    override fun sendDisplayed(to: String, stanzaId: String) { displayed.add(stanzaId) }
+    override fun queryArchive(query: ArchiveQuery) {
+      queries.add(query)
+      if (isSilent) return
+      val all = archive.drop(oldest).filter { (query.with == null || it.peer == query.with) && it.millis >= query.startMillis }
+      val anchor = query.after ?: query.before?.ifEmpty { null }
+      if (anchor != null && archive.drop(oldest).none { it.archiveId == anchor }) {
+        return listener.onArchiveFailed(query.id, ArchiveFailure.EXPIRED)
+      }
+      val number = anchor?.toInt()
+      val side = all.filter { m -> number == null || (if (query.after != null) m.archiveId.toInt() > number else m.archiveId.toInt() < number) }
+      val page = if (query.before != null) side.takeLast(query.limit) else side.take(query.limit)
+      listener.onArchivePage(query.id, ArchivePage(page, page.firstOrNull()?.archiveId.orEmpty(), page.lastOrNull()?.archiveId.orEmpty(), page.size == side.size))
+    }
     val sent = CopyOnWriteArrayList<Triple<String, String, String>>()
     val approved = CopyOnWriteArrayList<String>()
     val added = CopyOnWriteArrayList<String>()
@@ -71,7 +95,7 @@ class AccountTest {
   }
 
   /** Чекає, поки ядро обробить усе надіслане, разом із породженими завданнями. */
-  private fun settle() = repeat(3) {
+  private fun settle() = repeat(30) {
     val done = CountDownLatch(1)
     CoreThread.post { done.countDown() }
     assertTrue(done.await(WAIT_SECONDS, TimeUnit.SECONDS))
@@ -91,7 +115,7 @@ class AccountTest {
     request(SignIn("Alice@Example.org", password, "", 0, certificate))
 
   private fun receive(from: String, id: String, text: String, time: Long = System.currentTimeMillis()) {
-    transport.listener.onMessage(from, id, text, time)
+    transport.listener.onMessage(ChatMessage(from, false, id, "", text, time, delayed = time < System.currentTimeMillis() - 1000))
     settle()
   }
 
@@ -100,6 +124,223 @@ class AccountTest {
 
   private fun send(chatId: Long, text: String) =
     request(TdApi.SendMessage().apply { this.chatId = chatId; inputMessageContent = TdApi.InputMessageText(TdApi.FormattedText(text, emptyArray()), null, true) }) as TdApi.Message
+
+  /** Додає станзу в архів сервера; [live]: також доставляє її під'єднаному клієнтові. */
+  private fun archived(peer: String, text: String, outgoing: Boolean = false, id: String = "s$text", time: Long = clock(), live: Boolean = false, delivered: String = "", displayed: String = "") {
+    val number = (archive.size + 1).toString()
+    val m = ChatMessage(peer, outgoing, id, number, text, time, true, !outgoing && text.isNotEmpty(), text.isNotEmpty(), delivered, displayed)
+    archive.add(m)
+    if (live) { transport.listener.onMessage(ChatMessage(peer, outgoing, id, number, text, time, false, m.wantsReceipt, m.markable, delivered, displayed)); settle() }
+  }
+
+  private var tick = 0L
+  private fun clock() = System.currentTimeMillis() - 10_000_000 + 1000 * tick++
+
+  private fun reconnect() {
+    transport.listener.onOffline(null); settle()
+    transport.listener.onOnline(false); settle()
+  }
+  private fun chat(jid: String) = (request(OpenJid(jid, "", false)) as TdApi.Chat)
+  private fun roster(vararg jids: String) { transport.listener.onRoster(jids.map { RosterItem(it, "", true) }); settle() }
+
+  @Test fun firstLoginLoadsRecentSilently() {
+    for (i in 1..250) archived(if (i % 2 == 0) "bob@example.org" else "carol@example.org", "$i")
+    signIn(); settle()
+    val bob = chat("bob@example.org")
+    assertEquals("250", (bob.lastMessage!!.content as TdApi.MessageText).text.text)
+    assertEquals(0, bob.unreadCount)
+    assertEquals(0, seen<TdApi.UpdateNotificationGroup>().size)
+    assertEquals(0, seen<TdApi.UpdateNewMessage>().size)
+    assertEquals(125, (request(TdApi.GetChatHistory(bob.id, 0, 0, 1, false)) as TdApi.Messages).totalCount)
+    assertEquals(0, transport.delivered.size)
+    assertEquals(0, transport.displayed.size)
+  }
+
+  @Test fun missedMessagesArriveInOrderWithNotification() {
+    signIn(); roster("bob@example.org")
+    archived("bob@example.org", "a", live = true)
+    transport.listener.onOffline(null); settle()
+    for (i in 1..230) archived("bob@example.org", "$i")
+    updates.clear()
+    transport.listener.onOnline(false); settle()
+    val c = chat("bob@example.org")
+    assertEquals(231, c.unreadCount)
+    assertEquals(listOf("230", "229", "228"), history(c.id, limit = 3))
+    assertEquals(230, seen<TdApi.UpdateNewMessage>().size)
+    assertEquals(231, seen<TdApi.UpdateNotificationGroup>().last().totalCount)
+    assertEquals(231, transport.delivered.size)
+    // Друге з'єднання нічого не додає
+    updates.clear(); reconnect()
+    assertEquals(0, seen<TdApi.UpdateNewMessage>().size)
+    assertEquals(231, transport.delivered.size)
+  }
+
+  @Test fun readElsewhereDoesNotNotify() {
+    signIn(); roster("bob@example.org")
+    archived("bob@example.org", "a", live = true)
+    transport.listener.onOffline(null); settle()
+    archived("bob@example.org", "b")
+    archived("bob@example.org", "", outgoing = true, id = "mark", displayed = "sb")
+    updates.clear()
+    transport.listener.onOnline(false); settle()
+    assertEquals(0, chat("bob@example.org").unreadCount)
+    assertTrue(seen<TdApi.UpdateNotificationGroup>().all { it.addedNotifications.isEmpty() })
+    assertEquals(0, transport.displayed.size)
+  }
+
+  @Test fun otherDeviceMessages() {
+    signIn()
+    archived("bob@example.org", "питання", live = true)
+    archived("bob@example.org", "відповідь з ноутбука", outgoing = true, live = true)
+    val c = chat("bob@example.org")
+    assertTrue(c.lastMessage!!.isOutgoing)
+    assertEquals(0, c.unreadCount)
+  }
+
+  @Test fun orderSurvivesCoarseServerClock() {
+    // Усі в ту саму секунду, і годинник сервера відстає від місцевого
+    val second = System.currentTimeMillis() / 1000 * 1000 - 60_000
+    for (i in 1..1200) archived("bob@example.org", "$i", time = second)
+    signIn(); settle()
+    val c = chat("bob@example.org")
+    fun all(): List<String> {
+      val result = ArrayList<String>(); var from = 0L
+      while (true) {
+        val page = (request(TdApi.GetChatHistory(c.id, from, 0, 100, false)) as TdApi.Messages).messages
+        if (page.isEmpty()) return result
+        result += page.map { (it.content as TdApi.MessageText).text.text }
+        from = page.last().id
+      }
+    }
+    assertEquals((1200 downTo 1).map { "$it" }, all())
+    archived("bob@example.org", "1201", live = true, time = System.currentTimeMillis())
+    transport.listener.onOffline(null); settle()
+    for (i in 1202..1450) archived("bob@example.org", "$i", time = second + 1000)
+    transport.listener.onOnline(false); settle()
+    assertEquals((1450 downTo 1).map { "$it" }, all())
+    assertEquals(250, chat("bob@example.org").unreadCount)
+  }
+
+  @Test fun olderHistoryLoadsOnScroll() {
+    for (i in 1..1500) archived("bob@example.org", "$i")
+    signIn(); settle()
+    val c = chat("bob@example.org")
+    val first = (request(TdApi.GetChatHistory(c.id, 0, 0, 100, false)) as TdApi.Messages)
+    assertEquals(1000, first.totalCount)
+    var from = 0L; val all = ArrayList<String>()
+    while (true) {
+      val page = (request(TdApi.GetChatHistory(c.id, from, 0, 100, false)) as TdApi.Messages).messages
+      if (page.isEmpty()) break
+      all += page.map { (it.content as TdApi.MessageText).text.text }
+      from = page.last().id
+    }
+    assertEquals((1500 downTo 1).map { "$it" }, all)
+    assertEquals(0, chat("bob@example.org").unreadCount)
+    val asked = transport.queries.size
+    request(TdApi.GetChatHistory(c.id, from, 0, 100, false))
+    assertEquals("Повністю завантажений архів більше не запитується", asked, transport.queries.size)
+  }
+
+  @Test fun deletedDoesNotReturn() {
+    for (i in 1..5) archived("bob@example.org", "$i")
+    signIn(); settle()
+    val c = chat("bob@example.org")
+    // Номер в архіві для власного повідомлення стає відомим лише під час наступної синхронізації
+    send(c.id, "зайве")
+    val id = transport.sent.single().second
+    transport.listener.onAccepted(id); settle()
+    archived("bob@example.org", "зайве", outgoing = true, id = id, time = System.currentTimeMillis())
+    archived("bob@example.org", "6", time = System.currentTimeMillis())
+    request(TdApi.DeleteMessages(c.id, longArrayOf(chat("bob@example.org").lastMessage!!.id), false))
+    reconnect()
+    assertEquals(listOf("6", "5", "4", "3", "2", "1"), history(c.id))
+    request(TdApi.DeleteChatHistory(c.id, false, false))
+    assertEquals(emptyList<String>(), history(c.id))
+    reconnect()
+    assertEquals(emptyList<String>(), history(c.id))
+  }
+
+  @Test fun expiredAnchorFallsBackToTime() {
+    for (i in 1..5) archived("bob@example.org", "$i")
+    signIn(); settle()
+    transport.listener.onOffline(null); settle()
+    oldest = 5
+    archived("carol@example.org", "давнє", time = System.currentTimeMillis() - 1_000_000)
+    archived("bob@example.org", "6", time = System.currentTimeMillis())
+    transport.listener.onOnline(false); settle()
+    assertEquals(0, chat("carol@example.org").unreadCount)
+    val c = chat("bob@example.org")
+    assertEquals(listOf("6", "5", "4", "3", "2", "1"), history(c.id))
+    assertEquals(1, c.unreadCount)
+  }
+
+  @Test fun deliveryAndReadMarks() {
+    signIn(); roster("bob@example.org")
+    val c = chat("bob@example.org")
+    val sent = send(c.id, "раз")
+    val id = transport.sent.single().second
+    // Чужа позначка нічого не змінює
+    archived("carol@example.org", "", id = "x", live = true, displayed = id)
+    assertEquals(0, seen<UpdateMessageDelivered>().size)
+    // Позначка випередила підтвердження сервера
+    archived("bob@example.org", "", id = "r1", live = true, delivered = id)
+    val ok = seen<TdApi.UpdateMessageSendSucceeded>().single()
+    assertEquals(sent.id, ok.oldMessageId)
+    assertEquals(ok.message.id, seen<UpdateMessageDelivered>().single().messageId)
+    assertTrue(chat("bob@example.org").lastMessage!!.isDelivered)
+    assertEquals(0, seen<TdApi.UpdateChatReadOutbox>().size)
+    archived("bob@example.org", "", id = "r2", live = true, displayed = id)
+    assertEquals(ok.message.id, seen<TdApi.UpdateChatReadOutbox>().single().lastReadOutboxMessageId)
+  }
+
+  @Test fun readingIsReportedOnceAndAfterReconnect() {
+    signIn(); roster("bob@example.org")
+    archived("bob@example.org", "a", live = true)
+    archived("bob@example.org", "b", live = true)
+    val c = chat("bob@example.org")
+    assertEquals(0, transport.displayed.size)
+    transport.listener.onOffline(null); settle()
+    request(TdApi.OpenChat(c.id))
+    request(TdApi.ViewMessages(c.id, longArrayOf(c.lastMessage!!.id), TdApi.MessageSourceChatHistory(), true))
+    assertEquals(0, transport.displayed.size)
+    transport.listener.onOnline(false); settle()
+    assertEquals(listOf("sb"), transport.displayed.toList())
+    reconnect()
+    assertEquals(1, transport.displayed.size)
+  }
+
+  @Test fun strangersLearnNothing() {
+    signIn()
+    archived("eve@example.org", "a", live = true)
+    val c = chat("eve@example.org")
+    request(TdApi.ViewMessages(c.id, longArrayOf(c.lastMessage!!.id), TdApi.MessageSourceChatHistory(), true))
+    assertEquals(0, transport.delivered.size)
+    assertEquals(0, transport.displayed.size)
+  }
+
+  @Test fun acceptedBeforeKillIsNotSentTwice() {
+    signIn()
+    val c = chat("bob@example.org")
+    send(c.id, "раз")
+    val id = transport.sent.single().second
+    archived("bob@example.org", "раз", outgoing = true, id = id, time = System.currentTimeMillis())
+    request(TdApi.Close()); open(); settle()
+    transport.listener.onOnline(false); settle()
+    assertEquals(0, transport.sent.size)
+    val m = (request(TdApi.GetChatHistory(c.id, 0, 0, 10, false)) as TdApi.Messages).messages.single()
+    assertNull(m.sendingState)
+  }
+
+  @Test fun silentArchiveDoesNotBlockHistory() {
+    signIn()
+    val c = chat("bob@example.org")
+    transport.isSilent = true
+    var reply: TdApi.Object? = null
+    CoreThread.post { session.handle(TdApi.GetChatHistory(c.id, 0, 0, 10, false)) { reply = it } }; settle()
+    assertNull(reply)
+    transport.listener.onOffline(null); settle()
+    assertEquals(0, (reply as TdApi.Messages).messages.size)
+  }
 
   @Test fun loginErrors() {
     assertEquals(401, (signIn(password = "wrong") as TdApi.Error).code)

@@ -846,6 +846,10 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     return !isArchive() && chat.unreadCount == 0 && chat.draftMessage != null && chat.draftMessage.content.getConstructor() == TdApi.DraftMessageContentText.CONSTRUCTOR;
   }
 
+  public boolean isDelivered () {
+    return isOutgoing() && chat.lastMessage.isDelivered;
+  }
+
   public boolean isUnread () {
     if (!isArchive() && chat.lastMessage != null && !tdlib.isChannelChat(chat)) {
       if (isOutgoing()) {

@@ -681,12 +681,12 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
           boolean unread = chat.isUnread();
           Icons.drawBitmapRtl(
             c,
-            unread ?
+            unread && !chat.isDelivered() ?
               R.drawable.deproko_baseline_check_single_24 :
               R.drawable.deproko_baseline_check_double_24,
             iconX,
             y - Screen.dp(Icons.TICKS_SHIFT_Y),
-            unread ? Paints.getTicksPaint() : Paints.getTicksReadPaint(),
+            unread ? Paints.getIconLightPorterDuffPaint() : Paints.getTicksReadPaint(),
             viewWidth,
             rtl
           );

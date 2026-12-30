@@ -80,10 +80,15 @@ class EventRelay : TransportListener {
   override fun onRoster(items: List<RosterItem>) = relay { it.onRoster(items) }
   override fun onPresence(jid: String, online: Boolean) = relay { it.onPresence(jid, online) }
   override fun onSubscriptionRequest(jid: String) = relay { it.onSubscriptionRequest(jid) }
-  override fun onMessage(from: String, stanzaId: String, body: String, millis: Long) {
+  override fun onMessage(message: ChatMessage) {
     Core.stayAwake(10_000)
-    relay { it.onMessage(from, stanzaId, body, millis) }
+    relay { it.onMessage(message) }
   }
+  override fun onArchivePage(queryId: String, page: ArchivePage) {
+    Core.stayAwake(10_000)
+    relay { it.onArchivePage(queryId, page) }
+  }
+  override fun onArchiveFailed(queryId: String, failure: ArchiveFailure) = relay { it.onArchiveFailed(queryId, failure) }
   override fun onAccepted(stanzaId: String) = relay { it.onAccepted(stanzaId) }
   override fun onRejected(stanzaId: String, error: String) = relay { it.onRejected(stanzaId, error) }
   override fun onNotSent(stanzaId: String) = relay { it.onNotSent(stanzaId) }

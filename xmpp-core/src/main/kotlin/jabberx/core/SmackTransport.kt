@@ -7,10 +7,13 @@ import org.jivesoftware.smack.ConnectionListener
 import org.jivesoftware.smack.SmackException
 import org.jivesoftware.smack.XMPPConnection
 import org.jivesoftware.smack.filter.StanzaTypeFilter
+import org.jivesoftware.smack.packet.IQ
 import org.jivesoftware.smack.packet.Message
 import org.jivesoftware.smack.packet.Presence
 import org.jivesoftware.smack.packet.Stanza
 import org.jivesoftware.smack.packet.StanzaBuilder
+import org.jivesoftware.smack.packet.StanzaError
+import org.jivesoftware.smack.packet.XmlElement
 import org.jivesoftware.smack.roster.Roster
 import org.jivesoftware.smack.roster.RosterEntry
 import org.jivesoftware.smack.roster.RosterListener
@@ -19,17 +22,37 @@ import org.jivesoftware.smack.sasl.SASLErrorException
 import org.jivesoftware.smack.sm.predicates.ForEveryMessage
 import org.jivesoftware.smack.tcp.XMPPTCPConnection
 import org.jivesoftware.smack.tcp.XMPPTCPConnectionConfiguration
+import org.jivesoftware.smackx.carbons.packet.Carbon
+import org.jivesoftware.smackx.carbons.packet.CarbonExtension
+import org.jivesoftware.smackx.chat_markers.element.ChatMarkersElements
 import org.jivesoftware.smackx.csi.ClientStateIndicationManager
 import org.jivesoftware.smackx.delay.packet.DelayInformation
+import org.jivesoftware.smackx.disco.ServiceDiscoveryManager
+import org.jivesoftware.smackx.hints.element.StoreHint
+import org.jivesoftware.smackx.mam.element.MamElements
+import org.jivesoftware.smackx.mam.element.MamFinIQ
+import org.jivesoftware.smackx.mam.element.MamQueryIQ
+import org.jivesoftware.smackx.mam.element.MamVersion
 import org.jivesoftware.smackx.ping.PingManager
 import org.jivesoftware.smackx.ping.packet.Ping
+import org.jivesoftware.smackx.receipts.DeliveryReceipt
+import org.jivesoftware.smackx.receipts.DeliveryReceiptManager
+import org.jivesoftware.smackx.receipts.DeliveryReceiptRequest
+import org.jivesoftware.smackx.rsm.packet.RSMSet
+import org.jivesoftware.smackx.sid.element.StanzaIdElement
+import org.jivesoftware.smackx.xdata.FormField
+import org.jivesoftware.smackx.xdata.packet.DataForm
 import org.jxmpp.jid.BareJid
 import org.jxmpp.jid.Jid
 import org.jxmpp.jid.impl.JidCreate
+import org.jxmpp.util.XmppDateTime
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Collections
+import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import javax.net.ssl.HostnameVerifier
@@ -45,6 +68,10 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   @Volatile private var connecting = false
   /** Відбиток сертифіката, який не пройшов перевірку під час останнього з'єднання. */
   @Volatile private var rejectedCertificate: String? = null
+
+  private val ownJid = JidCreate.entityBareFrom(credentials.jid)
+  /** Відповіді архіву, які ще надходять: за номером запиту. */
+  private val archived = ConcurrentHashMap<String, MutableList<MamElements.MamResultExtension>>()
 
   private val connection: XMPPTCPConnection by lazy(::createConnection)
   private val roster: Roster by lazy { Roster.getInstanceFor(connection) }
@@ -138,8 +165,17 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     })
 
     c.addSyncStanzaListener({ stanza -> onMessage(stanza as Message) }, StanzaTypeFilter.MESSAGE)
+    // Кінець сторінки архіву має оброблятися після її повідомлень, тому той самий впорядкований шлях
+    c.addSyncStanzaListener({ stanza -> onIq(stanza as IQ) }, StanzaTypeFilter.IQ)
+    // Підтвердження надсилає ядро: лише контактам і лише для збережених повідомлень
+    DeliveryReceiptManager.getInstanceFor(c).autoReceiptMode = DeliveryReceiptManager.AutoReceiptMode.disabled
+    ServiceDiscoveryManager.getInstanceFor(c).addFeature(ChatMarkersElements.NAMESPACE)
     c.addConnectionListener(object : ConnectionListener {
       override fun authenticated(connection: XMPPConnection, resumed: Boolean) {
+        Log.i(TAG, if (resumed) "З'єднання відновлено" else "Нове з'єднання")
+        archived.clear()
+        // Без підтримки на сервері відповіддю буде помилка, вона нічого не змінює
+        if (!resumed) connection.sendIqRequestAsync(Carbon.Enable())
         // Присутність надсилається останньою: після неї сервер віддає накопичені повідомлення
         if (!resumed) connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().ofType(Presence.Type.available).build())
         listener.onOnline(resumed)
@@ -157,31 +193,120 @@ class SmackTransport(private val credentials: Credentials, private val listener:
 
   private fun rosterItem(e: RosterEntry) = RosterItem(e.jid.toString(), e.name.orEmpty(), e.canSeeHisPresence())
 
+  private fun isOwnAccount(jid: Jid?) = jid == null || jid.equals(ownJid)
+
   private fun onMessage(message: Message) {
-    val from = message.from?.asBareJid() ?: return
-    val stanzaId = message.stanzaId.orEmpty()
-    if (message.type == Message.Type.error) {
-      listener.onRejected(stanzaId, message.error?.let { it.descriptiveText ?: it.condition.toString() } ?: "error")
+    // Копії та архів приймаються лише від власного сервера, інакше будь-хто міг би підробити чужі повідомлення
+    val result = MamElements.MamResultExtension.from(message)
+    if (result != null) {
+      if (isOwnAccount(message.from)) archived[result.queryId.orEmpty()]?.add(result)
       return
     }
+    val carbon = CarbonExtension.from(message)
+    if (carbon != null) {
+      if (message.from?.equals(ownJid) != true) return
+      val copy = carbon.forwarded.forwardedStanza
+      parse(copy, carbon.forwarded.delayInformation, "", isCarbon = true)?.let(listener::onMessage)
+      return
+    }
+    if (message.type == Message.Type.error) {
+      listener.onRejected(message.stanzaId.orEmpty(), message.error?.let { it.descriptiveText ?: it.condition.toString() } ?: "error")
+      return
+    }
+    parse(message, null, "")?.let(listener::onMessage)
+  }
+
+  /** Повертає null, якщо станза не стосується особистого чату. */
+  private fun parse(message: Message, forwardDelay: DelayInformation?, archiveId: String, isCarbon: Boolean = false): ChatMessage? {
     // Кімнати з'являться на етапі 4
-    if (message.type != Message.Type.chat && message.type != Message.Type.normal) return
-    val body = message.body
-    if (body.isNullOrEmpty()) return
-    val sent = DelayInformation.from(message)?.stamp?.time ?: System.currentTimeMillis()
-    listener.onMessage(from.toString(), stanzaId, body, sent)
+    if (message.type != Message.Type.chat && message.type != Message.Type.normal) return null
+    val outgoing = message.from == null || message.from.asBareJid().equals(ownJid)
+    val peer = (if (outgoing) message.to else message.from)?.asBareJid() ?: ownJid
+    val body = message.body.orEmpty()
+    val delivered = DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
+    val displayed = ChatMarkersElements.DisplayedExtension.from(message)?.id
+    if (body.isEmpty() && delivered == null && displayed == null) return null
+    // Номеру вірять, лише якщо його поставив наш сервер
+    val sid = archiveId.ifEmpty {
+      message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == credentials.jid }?.id.orEmpty()
+    }
+    val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
+    return ChatMessage(
+      peer.toString(), outgoing, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
+      delayed = stamp != null && !isCarbon,
+      wantsReceipt = !isCarbon && DeliveryReceiptRequest.from(message) != null,
+      markable = ChatMarkersElements.MarkableExtension.from(message) != null,
+      deliveredId = delivered.orEmpty(), displayedId = displayed.orEmpty(),
+    )
+  }
+
+  override fun queryArchive(query: ArchiveQuery) = run("queryArchive") {
+    val version = MamVersion.MAM2
+    val form = DataForm.builder(DataForm.Type.submit).addField(FormField.buildHiddenFormType(version.namespace))
+    query.with?.let { form.addField(FormField.jidSingleBuilder("with").setValue(bare(it)).build()) }
+    if (query.startMillis > 0) {
+      form.addField(FormField.builder("start").setValue(XmppDateTime.formatXEP0082Date(Date(query.startMillis))).build())
+    }
+    val iq = MamQueryIQ(version, query.id, form.build())
+    iq.type = IQ.Type.set
+    iq.stanzaId = query.id
+    iq.addExtension(RSMSet(query.after, query.before, -1, -1, null, query.limit, null, -1))
+    archived[query.id] = Collections.synchronizedList(ArrayList())
+    try {
+      connection.sendStanza(iq)
+    } catch (e: Exception) {
+      archived.remove(query.id)
+      listener.onArchiveFailed(query.id, ArchiveFailure.NO_ANSWER)
+      throw e
+    }
+  }
+
+  private fun onIq(iq: IQ) {
+    if (iq.type != IQ.Type.result && iq.type != IQ.Type.error || !isOwnAccount(iq.from)) return
+    val id = iq.stanzaId ?: return
+    val results = archived.remove(id) ?: return
+    if (iq !is MamFinIQ) {
+      val expired = iq.error?.condition == StanzaError.Condition.item_not_found
+      Log.w(TAG, "Архів: ${iq.error?.condition}")
+      listener.onArchiveFailed(id, if (expired) ArchiveFailure.EXPIRED else ArchiveFailure.REFUSED)
+      return
+    }
+    val messages = results.mapNotNull { r ->
+      try {
+        parse(r.forwarded.forwardedStanza, r.forwarded.delayInformation, r.id)
+      } catch (e: RuntimeException) {
+        Log.w(TAG, "Архів, запис ${r.id}: ${e.message}")
+        null
+      }
+    }
+    listener.onArchivePage(id, ArchivePage(messages, iq.rsmSet?.first.orEmpty(), iq.rsmSet?.last.orEmpty(), iq.isComplete))
   }
 
   override fun sendMessage(to: String, stanzaId: String, body: String) = run("sendMessage") {
     val message = StanzaBuilder.buildMessage(stanzaId)
-      .to(JidCreate.bareFrom(to)).ofType(Message.Type.chat).setBody(body).build()
+      .to(JidCreate.bareFrom(to)).ofType(Message.Type.chat).setBody(body)
+    if (to != credentials.jid) {
+      message.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
+    }
     try {
-      connection.sendStanza(message as Stanza)
+      connection.sendStanza(message.build() as Stanza)
     } catch (e: Exception) {
       listener.onNotSent(stanzaId)
       throw e
     }
     if (!connection.isSmEnabled) listener.onAccepted(stanzaId)
+  }
+
+  override fun sendDelivered(to: String, stanzaId: String) = sendMark("sendDelivered", to, DeliveryReceipt(stanzaId))
+  override fun sendDisplayed(to: String, stanzaId: String) =
+    sendMark("sendDisplayed", to, ChatMarkersElements.DisplayedExtension(stanzaId))
+
+  // Позначка має потрапити в архів, щоб про неї дізналися й інші пристрої
+  private fun sendMark(name: String, to: String, mark: XmlElement) = run(name) {
+    connection.sendStanza(
+      connection.stanzaFactory.buildMessageStanza().to(bare(to)).ofType(Message.Type.chat)
+        .addExtension(mark).addExtension(StoreHint.INSTANCE).build()
+    )
   }
 
   private fun bare(jid: String): BareJid = JidCreate.bareFrom(jid)

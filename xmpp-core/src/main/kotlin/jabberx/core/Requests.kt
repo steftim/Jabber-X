@@ -32,3 +32,15 @@ class OpenJid(
   override fun getConstructor() = 0x6a780002
   override fun toString() = "OpenJid { }"
 }
+
+// Оновлення, якого немає в TDLib
+
+/** Повідомлення доставлено на пристрій співрозмовника, але ще не обов'язково прочитано. */
+class UpdateMessageDelivered(@JvmField val chatId: Long, @JvmField val messageId: Long) : TdApi.Update() {
+  override fun getConstructor() = CONSTRUCTOR
+  override fun toString() = "UpdateMessageDelivered { chatId = $chatId, messageId = $messageId }"
+
+  companion object {
+    const val CONSTRUCTOR = 0x6a780003
+  }
+}

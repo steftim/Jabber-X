@@ -2195,12 +2195,12 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
         boolean unread = isUnread() && !noUnread();
         Icons.drawBitmap(
           c,
-          unread ?
+          unread && !msg.isDelivered ?
             R.drawable.deproko_baseline_check_single_24 :
             R.drawable.deproko_baseline_check_double_24,
           viewsX,
           pTicksTop - Screen.dp(Icons.TICKS_SHIFT_Y),
-          unread ? Paints.getTicksPaint() : Paints.getTicksReadPaint()
+          unread ? Paints.getIconLightPorterDuffPaint() : Paints.getTicksReadPaint()
         );
       }
 
@@ -4022,7 +4022,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       iconColorId = getDecentIconColorId();
       backgroundColor = 0;
       iconPaint = getDecentIconPaint();
-      ticksPaint = Paints.getBubbleTicksPaint();
+      // Sent and delivered are gray, only read ticks have a color
+      ticksPaint = Paints.getIconLightPorterDuffPaint();
       ticksReadPaint = Paints.getBubbleTicksReadPaint();
     } else if (isTransparent) { // Partially on the content
       textColor = getBubbleTimeTextColor();
@@ -4163,7 +4164,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
         boolean unread = isUnread() && !noUnread();
         Icons.drawBitmap(
           c,
-          unread ?
+          unread && !msg.isDelivered ?
             R.drawable.deproko_baseline_check_single_24 :
             R.drawable.deproko_baseline_check_double_24,
           startX - Screen.dp(Icons.TICKS_SHIFT_X),
@@ -6414,6 +6415,15 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       }
     }
     return changed;
+  }
+
+  public boolean setIsDelivered (long messageId) {
+    TdApi.Message message = getMessage(messageId);
+    if (message == null || message.isDelivered) {
+      return false;
+    }
+    message.isDelivered = true;
+    return true;
   }
 
   public boolean setIsPinned (long messageId, boolean isPinned) {

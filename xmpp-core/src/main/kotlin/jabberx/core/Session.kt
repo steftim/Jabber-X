@@ -74,6 +74,8 @@ class Session(private val updates: Receiver) {
         account?.setNetwork(hasNetwork) ?: setConnection(idleConnection())
       }
 
+      is TdApi.GetChatHistory -> account?.history(query) { reply.receive(it) } ?: reply.receive(TdApi.Error(401, "Unauthorized"))
+
       is TdApi.GetApplicationConfig -> reply.receive(TdApi.JsonValueObject(emptyArray()))
       is TdApi.GetProxies -> reply.receive(TdApi.AddedProxies(emptyArray()))
       is TdApi.DisableProxy -> reply.receive(TdApi.Ok())

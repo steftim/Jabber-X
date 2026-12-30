@@ -26,6 +26,7 @@ public interface MessageListener {
   default void onMessageContentChanged (long chatId, long messageId, TdApi.MessageContent newContent) { }
   default void onMessageEphemeralContentChanged (long chatId, long messageId, @Nullable TdApi.EphemeralMessageContent newEphemeralContent) { }
   default void onMessageEdited (long chatId, long messageId, int editDate, @Nullable TdApi.ReplyMarkup replyMarkup) { }
+  default void onMessageDelivered (long chatId, long messageId) { }
   default void onMessagePinned (long chatId, long messageId, boolean isPinned) { }
   default void onMessageOpened (long chatId, long messageId) { }
   default void onAnimatedEmojiMessageClicked (long chatId, long messageId, TdApi.Sticker sticker) { }

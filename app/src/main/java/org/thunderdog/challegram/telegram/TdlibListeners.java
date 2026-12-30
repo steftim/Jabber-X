@@ -756,6 +756,20 @@ public class TdlibListeners {
     );
   }
 
+  // updateMessageDelivered
+
+  void updateMessageDelivered (jabberx.core.UpdateMessageDelivered update) {
+    List<TdApi.Message> messages = pendingMessages.get(update.chatId + "_" + update.messageId);
+    if (messages != null) {
+      for (TdApi.Message message : messages) {
+        message.isDelivered = true;
+      }
+    }
+    runMessageUpdate(update.chatId, listener ->
+      listener.onMessageDelivered(update.chatId, update.messageId)
+    );
+  }
+
   // updateMessageIsPinned
 
   void updateMessageIsPinned (TdApi.UpdateMessageIsPinned update) {

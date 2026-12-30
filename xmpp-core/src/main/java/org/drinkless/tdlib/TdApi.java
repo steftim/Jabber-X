@@ -49910,6 +49910,10 @@ public class TdApi {
          */
         public boolean isOutgoing;
         /**
+         * jabberX: the message has reached a device of the recipient. Not a part of TDLib.
+         */
+        public boolean isDelivered;
+        /**
          * True, if the message is pinned.
          */
         public boolean isPinned;

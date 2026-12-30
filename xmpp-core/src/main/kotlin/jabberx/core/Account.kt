@@ -36,6 +36,17 @@ class Account(
   /** Станзи, які вже має Smack: він сам повторить їх після розриву. */
   private val handed = HashSet<String>()
 
+  /** Відповіді архіву, на які чекаємо. */
+  private val queries = LinkedHashMap<String, (ArchivePage?, ArchiveFailure?) -> Unit>()
+  private var syncId = 0
+  /** Спроба отримати пропущене завершена, можна надсилати й довантажувати старе. */
+  private var isSynced = false
+  /** Пропущеного точно немає, тож кожне нове повідомлення продовжує відому частину архіву. */
+  private var isCaughtUp = false
+  private var hasArchive = true
+  private val afterSync = ArrayList<() -> Unit>()
+  private val loading = HashMap<Long, ArrayList<() -> Unit>>()
+
   private var groupSizeMax = 7
   private var notificationsEnabled = true
 
@@ -71,8 +82,11 @@ class Account(
     if (isClosed) return
     isClosed = true
     timer++
+    syncId++
     Core.unregister(this)
     transport?.close()
+    failQueries()
+    afterSync.toList().also { afterSync.clear() }.forEach { it() }
   }
 
   // З'єднання
@@ -125,12 +139,20 @@ class Account(
     publishConnection()
     transport?.setActive(isAppOnline)
     if (!resumed) onlinePeers.toList().forEach { setOnline(it, false) }
-    flushPending()
+    // Відновлений потік сам доносить пропущене, новий його не має
+    if (!resumed || !isSynced) startSync() else {
+      flushPending()
+      store.chats().forEach(::sendRead)
+    }
   }
 
   override fun onOffline(failure: ConnectFailure?) {
     isConnected = false
     isConnecting = false
+    syncId++
+    failQueries()
+    // Без зв'язку історія віддається з того, що є
+    afterSync.toList().also { afterSync.clear() }.forEach { it() }
     publishConnection()
     when (failure) {
       is ConnectFailure.BadCredentials -> {
@@ -233,7 +255,8 @@ class Account(
       // Сервер повторює запит при кожному вході, а показати його досить один раз
       store.setAsksSubscription(peer.id, true)
       // У чаті є кнопка "Додати контакт": вона і дає дозвіл
-      receive(peer, "", "$jid asks to add you to contacts. Tap “Add contact” above to accept.", System.currentTimeMillis())
+      val text = "$jid asks to add you to contacts. Tap “Add contact” above to accept."
+      ingest(listOf(ChatMessage(jid, false, "", "", text, System.currentTimeMillis())), Origin.LIVE)
     }
   }
 
@@ -349,6 +372,7 @@ class Account(
     senderTag = ""
     authorSignature = ""
     summaryLanguageCode = ""
+    isDelivered = m.delivered
     content = TdApi.MessageText(TdApi.FormattedText(m.text, Markup.findEntities(m.text)), null, null)
   }
 
@@ -374,39 +398,324 @@ class Account(
   }
 
   private fun flushPending() {
-    if (!isConnected) return
+    // До синхронізації невідомо, чи сервер не прийняв їх ще до розриву
+    if (!isConnected || !isSynced) return
     for (m in store.pending()) {
       if (handed.add(m.stanzaId)) transport?.sendMessage(store.peer(m.chatId)!!.jid, m.stanzaId, m.text)
     }
   }
 
-  override fun onMessage(from: String, stanzaId: String, body: String, millis: Long) {
-    val peer = peerFor(from)
-    // Нотатка собі повертається з сервера тією ж станзою
-    if (peer.id == me.id && stanzaId.isNotEmpty() && store.outgoing(stanzaId) != null) return
-    if (stanzaId.isNotEmpty() && store.hasIncoming(peer.id, stanzaId)) return
-    receive(peer, stanzaId, body, millis)
+  override fun onMessage(message: ChatMessage) {
+    ingest(listOf(message), Origin.LIVE)
+    if (isCaughtUp && message.archiveId.isNotEmpty()) rememberArchive(message.archiveId)
   }
 
-  private fun receive(peer: PeerRow, stanzaId: String, body: String, millis: Long) {
-    ensureChat(peer.id)
-    val now = System.currentTimeMillis()
-    val sent = minOf(millis, now)
-    val outgoing = peer.id == me.id
-    val chat = store.chat(peer.id)!!
-    val isSeen = outgoing || (peer.id in openChats && isAppOnline)
-    val notify = notificationsEnabled && !isSeen && !isMuted(chat)
-    val m = store.transaction {
-      store.setListed(peer.id, true)
-      store.addMessage(peer.id, nextTime(peer.id, sent), stanzaId, outgoing, Store.DONE, body,
-        if (notify) store.nextNotificationId() else 0, (sent / 1000).toInt())
+  private enum class Origin {
+    /** Щойно надійшло через з'єднання. */
+    LIVE,
+    /** Пропущене, поки не було зв'язку: про нього треба сповістити. */
+    MISSED,
+    /** Стара історія: стає на своє місце мовчки. */
+    HISTORY,
+  }
+
+  /**
+   * Зберігає повідомлення одного джерела, від старих до нових, і один раз оновлює зачеплені чати.
+   *
+   * Час в архіві буває з точністю до секунди, а годинник сервера не збігається з місцевим, тому порядок задає
+   * сусіднє повідомлення архіву: [neighbors] містить номер відомого сусіда для чату. Історія додається від нових
+   * до старих, кожне перед сусідом; пропущене від старих до нових, кожне після сусіда.
+   */
+  private fun ingest(list: List<ChatMessage>, origin: Origin, neighbors: MutableMap<Long, Long> = HashMap()) {
+    val isHistory = origin == Origin.HISTORY
+    val fresh = ArrayList<MessageRow>()
+    val oldLast = HashMap<Long, Long?>()
+    val firstUnread = HashMap<Long, Long?>()
+    store.transaction {
+      for (m in if (isHistory) list.asReversed() else list) {
+        if (m.body.isEmpty()) continue
+        val peer = peerFor(m.peer)
+        ensureChat(peer.id)
+        if (peer.id !in oldLast) {
+          oldLast[peer.id] = store.lastMessage(peer.id)?.id
+          firstUnread[peer.id] = store.firstUnread(peer.id)
+        }
+        val row = insert(peer, m, origin, neighbors) ?: continue
+        fresh += row
+        if (row.outgoing && !isHistory) readInbox(peer.id, row.id)
+      }
+      if (isHistory) for ((chatId, rows) in fresh.groupBy { it.chatId }) {
+        // Історія не стає непрочитаною, але й не робить прочитаним те, що надійшло раніше за неї
+        val limit = firstUnread[chatId]?.minus(1) ?: Long.MAX_VALUE
+        store.setReadSilently(chatId, minOf(rows.maxOf { it.id }, limit))
+      }
     }
-    emit(TdApi.UpdateNewMessage(message(m)))
-    emitLastMessage(peer.id)
-    val updated = store.chat(peer.id)!!
-    emit(TdApi.UpdateChatReadInbox(peer.id, updated.readInbox, updated.unread))
+    if (!isHistory) fresh.forEach { emit(TdApi.UpdateNewMessage(message(it))) }
+    for (chatId in fresh.map { it.chatId }.distinct()) {
+      if (store.lastMessage(chatId)?.id != oldLast[chatId]) emitLastMessage(chatId)
+      val c = store.chat(chatId)!!
+      emit(TdApi.UpdateChatReadInbox(chatId, c.readInbox, c.unread))
+    }
+    // Позначки часто надходять на тій самій сторінці, що й повідомлення, тому сповіщення показуються після них
+    list.forEach { applyMarks(it, isHistory) }
+    if (fresh.isEmpty()) return
     updateCounters()
-    if (notify) notifyAbout(m)
+    fresh.filter { it.notificationId != 0 }.groupBy { it.chatId }.forEach { (chatId, rows) -> notifyAbout(chatId, rows) }
+  }
+
+  private fun insert(peer: PeerRow, m: ChatMessage, origin: Origin, neighbors: MutableMap<Long, Long>): MessageRow? {
+    val isHistory = origin == Origin.HISTORY
+    val neighbor = neighbors[peer.id]
+    val outgoing = m.outgoing || peer.id == me.id
+    store.same(peer.id, outgoing, m)?.let { known ->
+      if (known.archiveId.isEmpty() && m.archiveId.isNotEmpty()) store.setArchiveId(known, m.archiveId)
+      // В архіві воно лише тому, що сервер його прийняв
+      if (outgoing && known.state == Store.PENDING) onAccepted(known.stanzaId)
+      neighbors[peer.id] = if (neighbor == null || isHistory) known.id else maxOf(neighbor, known.id)
+      return null
+    }
+    val chat = store.chat(peer.id)!!
+    if (m.delayed && (store.isDeleted(peer.id, m) || m.millis <= chat.cleared)) return null
+    val sent = minOf(m.millis, System.currentTimeMillis())
+    val time = when {
+      origin == Origin.LIVE && !m.delayed -> nextTime(peer.id, sent)
+      isHistory -> if (neighbor == null) sent else minOf(sent, (neighbor shr 20) - 1)
+      else -> maxOf(
+        sent,
+        if (neighbor == null) 0L else (neighbor shr 20) + 1,
+        // Інакше пропущене повідомлення сховалося б за позначкою прочитання
+        if (outgoing) 0L else (chat.readInbox shr 20) + 1,
+      )
+    }
+    val isSeen = outgoing || isHistory || (peer.id in openChats && isAppOnline)
+    val notify = notificationsEnabled && !isSeen && !isMuted(chat)
+    store.setListed(peer.id, true)
+    if (m.wantsReceipt && !outgoing && !isHistory && peer.inRoster && m.stanzaId.isNotEmpty()) {
+      transport?.sendDelivered(peer.jid, m.stanzaId)
+    }
+    return store.addMessage(peer.id, time, m.stanzaId, outgoing, Store.DONE, m.body,
+      if (notify) store.nextNotificationId() else 0, (sent / 1000).toInt(), m.archiveId, m.markable, isHistory).also { neighbors[peer.id] = it.id }
+  }
+
+  // Позначки доставки й прочитання
+
+  private fun applyMarks(m: ChatMessage, isHistory: Boolean) {
+    if (m.deliveredId.isEmpty() && m.displayedId.isEmpty()) return
+    val chatId = store.peer(m.peer)?.id ?: return
+    if (store.chat(chatId) == null) return
+    if (m.outgoing) {
+      if (m.displayedId.isEmpty()) return
+      // Прочитано на іншому нашому пристрої; співрозмовник уже про це знає
+      val row = store.byStanza(chatId, false, m.displayedId) ?: return
+      store.setReadSent(chatId, row.id)
+      readInbox(chatId, row.id)
+      return
+    }
+    if (m.deliveredId.isNotEmpty()) markDelivered(chatId, m.deliveredId)
+    if (m.displayedId.isNotEmpty()) {
+      val row = markDelivered(chatId, m.displayedId)
+      when {
+        row != null -> readOutbox(chatId, row.id)
+        // Саме повідомлення на старішій сторінці, ще не завантаженій
+        isHistory -> readOutbox(chatId, m.millis shl 20)
+      }
+    }
+  }
+
+  private fun markDelivered(chatId: Long, stanzaId: String): MessageRow? {
+    var row = store.byStanza(chatId, true, stanzaId) ?: return null
+    // Відповідь співрозмовника може випередити підтвердження сервера
+    if (row.state == Store.PENDING) {
+      onAccepted(stanzaId)
+      row = store.byStanza(chatId, true, stanzaId) ?: return null
+    }
+    if (!row.delivered) {
+      store.setDelivered(row)
+      emit(UpdateMessageDelivered(chatId, row.id))
+      if (store.lastMessage(chatId)?.id == row.id) emitLastMessage(chatId)
+    }
+    return row
+  }
+
+  private fun readOutbox(chatId: Long, upTo: Long) {
+    if (upTo <= store.chat(chatId)!!.readOutbox) return
+    store.setReadOutbox(chatId, upTo)
+    emit(TdApi.UpdateChatReadOutbox(chatId, upTo))
+  }
+
+  /** Повідомляє співрозмовникові, що прочитано. Без зв'язку це відкладається до з'єднання. */
+  private fun sendRead(c: ChatRow) {
+    if (!isConnected || c.readInbox <= c.readSent) return
+    val row = store.lastMarkable(c.id, c.readSent, c.readInbox)
+    store.setReadSent(c.id, c.readInbox)
+    val peer = store.peer(c.id)!!
+    if (row != null && peer.inRoster) transport?.sendDisplayed(peer.jid, row.stanzaId)
+  }
+
+  // Архів сервера (XEP-0313)
+
+  private fun queryArchive(with: String? = null, after: String? = null, before: String? = null, startMillis: Long = 0, limit: Int = PAGE, done: (ArchivePage?, ArchiveFailure?) -> Unit) {
+    val id = "archive-" + UUID.randomUUID()
+    queries[id] = done
+    transport?.queryArchive(ArchiveQuery(id, with, after, before, startMillis, limit))
+    CoreThread.postDelayed({
+      if (id in queries) {
+        onArchiveFailed(id, ArchiveFailure.NO_ANSWER)
+        if (isConnected) transport?.ping()
+      }
+    }, 30.0)
+  }
+
+  override fun onArchivePage(queryId: String, page: ArchivePage) {
+    queries.remove(queryId)?.invoke(page, null)
+  }
+
+  override fun onArchiveFailed(queryId: String, failure: ArchiveFailure) {
+    queries.remove(queryId)?.invoke(null, failure)
+  }
+
+  private fun failQueries() {
+    val waiting = queries.values.toList()
+    queries.clear()
+    waiting.forEach { it(null, ArchiveFailure.NO_ANSWER) }
+  }
+
+  /** Усе до [archiveId] включно вже в базі. */
+  private fun rememberArchive(archiveId: String) {
+    store.setOption(ARCHIVE_LAST, archiveId)
+    store.setOption(ARCHIVE_TIME, System.currentTimeMillis().toString())
+  }
+
+  private fun startSync() {
+    isSynced = false
+    isCaughtUp = false
+    val id = ++syncId
+    if (store.option(ARCHIVE_TIME) == null && store.newestMillis() == 0L) {
+      store.setOption(BACKFILL_PAGES, FIRST_PAGES.toString())
+      loadRecent(id, "")
+    } else {
+      val last = store.option(ARCHIVE_LAST)?.ifEmpty { null }
+      // Усе після останнього номера новіше за все, що вже отримано з архіву
+      catchUp(id, last, neighbors = if (last == null) HashMap() else store.newestArchived().toMutableMap())
+    }
+  }
+
+  /** Від останнього відомого повідомлення вперед, поки архів не закінчиться. */
+  private fun catchUp(id: Int, after: String?, historyBefore: Long = 0, neighbors: MutableMap<Long, Long> = HashMap()) {
+    // Без номера відлік іде від часу; запас на розбіжність годинників, повтори відсіюються
+    val known = if (after != null) 0L else store.option(ARCHIVE_TIME)?.toLongOrNull() ?: store.newestMillis()
+    // Невідоме, але давніше за попередню синхронізацію: історія, а не нові повідомлення
+    val border = if (after != null) historyBefore else known - CLOCK_ERROR
+    queryArchive(after = after, startMillis = maxOf(known - CLOCK_MARGIN, 0L)) { page, failure ->
+      if (id != syncId) return@queryArchive
+      when {
+        page != null -> {
+          val (old, new) = page.messages.partition { it.millis < border }
+          if (old.isNotEmpty()) ingest(old, Origin.HISTORY)
+          ingest(new, Origin.MISSED, neighbors)
+          startArchiveOfChats(page.messages)
+          if (page.last.isNotEmpty()) rememberArchive(page.last)
+          if (page.complete || page.last.isEmpty()) {
+            isCaughtUp = true
+            val before = store.option(BACKFILL_BEFORE).orEmpty()
+            if (before.isEmpty()) finishSync() else loadRecent(id, before)
+          } else catchUp(id, page.last, border, neighbors)
+        }
+        failure == ArchiveFailure.EXPIRED && after != null -> catchUp(id, null)
+        else -> finishSync(failure)
+      }
+    }
+  }
+
+  /** Після першого входу: найновіші повідомлення всіх чатів, від нових сторінок до старих. */
+  private fun loadRecent(id: Int, before: String) {
+    queryArchive(before = before) { page, failure ->
+      if (id != syncId) return@queryArchive
+      if (page == null) {
+        if (failure == ArchiveFailure.EXPIRED) store.setOption(BACKFILL_BEFORE, "")
+        return@queryArchive finishSync(failure)
+      }
+      if (before.isEmpty()) {
+        rememberArchive(page.last)
+        isCaughtUp = true
+      }
+      ingestOlder(page.messages)
+      page.messages.groupBy { it.peer }.forEach { (jid, list) ->
+        store.peer(jid)?.let { store.setArchiveFirst(it.id, list.first().archiveId) }
+      }
+      val left = (store.option(BACKFILL_PAGES)?.toIntOrNull() ?: 0) - 1
+      val isLast = page.complete || page.first.isEmpty() || left <= 0
+      store.setOption(BACKFILL_PAGES, left.toString())
+      store.setOption(BACKFILL_BEFORE, if (isLast) "" else page.first)
+      if (isLast) finishSync() else loadRecent(id, page.first)
+    }
+  }
+
+  /** Сторінка, старіша за все відоме з архіву. */
+  private fun ingestOlder(messages: List<ChatMessage>) {
+    val neighbors = HashMap<Long, Long>()
+    for (jid in messages.map { it.peer }.distinct()) {
+      val id = store.peer(jid)?.id ?: continue
+      store.oldestArchived(id)?.let { neighbors[id] = it }
+    }
+    ingest(messages, Origin.HISTORY, neighbors)
+  }
+
+  /** Для чатів, про архів яких ще нічого не відомо: старіше за це повідомлення довантажується під час гортання. */
+  private fun startArchiveOfChats(messages: List<ChatMessage>) {
+    for (m in messages) {
+      val c = store.peer(m.peer)?.let { store.chat(it.id) } ?: continue
+      if (c.archiveFirst.isEmpty() && m.archiveId.isNotEmpty()) store.setArchiveFirst(c.id, m.archiveId)
+    }
+  }
+
+  private fun finishSync(failure: ArchiveFailure? = null) {
+    hasArchive = failure != ArchiveFailure.REFUSED
+    isSynced = true
+    flushPending()
+    store.chats().forEach(::sendRead)
+    val waiting = afterSync.toList()
+    afterSync.clear()
+    waiting.forEach { it() }
+  }
+
+  /** Історія чату; коли місцева закінчилася, відповідь чекає на сторінку з архіву. */
+  fun history(q: TdApi.GetChatHistory, reply: (TdApi.Object) -> Unit) {
+    fun local() = store.history(q.chatId, q.fromMessageId, q.offset, q.limit.coerceIn(1, 100))
+    val rows = local()
+    if (rows.isNotEmpty() || q.onlyLocal || !canLoadOlder(q.chatId)) {
+      return reply(messages(rows, store.countMessages(q.chatId)))
+    }
+    loadOlder(q.chatId, 0, { local().isNotEmpty() }) {
+      reply(if (isClosed) TdApi.Error(500, "Closed") else messages(local(), store.countMessages(q.chatId)))
+    }
+  }
+
+  private fun canLoadOlder(chatId: Long) = isConnected && hasArchive && store.chat(chatId)?.archiveDone == false
+
+  private fun loadOlder(chatId: Long, depth: Int, isEnough: () -> Boolean, done: () -> Unit) {
+    if (isClosed || isEnough() || depth >= MAX_DEPTH || !canLoadOlder(chatId)) return done()
+    // Поки пропущене не отримано, межа між новим і старим невідома
+    if (!isSynced) { afterSync.add { loadOlder(chatId, depth, isEnough, done) }; return }
+    val again = { loadOlder(chatId, depth + 1, isEnough, done) }
+    loading[chatId]?.let { it.add(again); return }
+    loading[chatId] = arrayListOf(again)
+    val first = store.chat(chatId)!!.archiveFirst
+    queryArchive(with = store.peer(chatId)!!.jid, before = first) { page, failure ->
+      val waiting = loading.remove(chatId).orEmpty()
+      if (isClosed) return@queryArchive waiting.forEach { it() }
+      if (page != null) {
+        ingestOlder(page.messages)
+        if (page.first.isNotEmpty()) store.setArchiveFirst(chatId, page.first)
+        if (page.complete || page.first.isEmpty()) store.setArchiveDone(chatId)
+        waiting.forEach { it() }
+      } else {
+        // Архів чистять від найстаріших: якщо немає цього, немає і старіших
+        if (failure == ArchiveFailure.EXPIRED) store.setArchiveDone(chatId)
+        done()
+        waiting.filter { it !== again }.forEach { it() }
+      }
+    }
   }
 
   override fun onAccepted(stanzaId: String) {
@@ -439,6 +748,7 @@ class Account(
       emit(TdApi.UpdateChatReadInbox(chatId, now.readInbox, now.unread))
       updateCounters()
     }
+    sendRead(now)
     val lastRead = store.notified(chatId).filter { it.id <= upTo }.maxOfOrNull { it.notificationId } ?: return
     clearNotifications(chatId, lastRead)
   }
@@ -503,11 +813,16 @@ class Account(
     return TdApi.NotificationGroup(groupId(chatId), TdApi.NotificationGroupTypeMessages(), chatId, all.size, all.takeLast(groupSizeMax).map(::notification).toTypedArray())
   }
 
-  private fun notifyAbout(m: MessageRow) {
-    val all = store.notified(m.chatId)
-    // Група показує обмежену кількість: найстаріше витісняється
-    val pushedOut = if (all.size > groupSizeMax) intArrayOf(all[all.size - groupSizeMax - 1].notificationId) else IntArray(0)
-    emitGroup(m.chatId, arrayOf(notification(m)), pushedOut, all.size)
+  private fun notifyAbout(chatId: Long, rows: List<MessageRow>) {
+    val all = store.notified(chatId)
+    val new = rows.map { it.notificationId }.toSet()
+    val shown = all.takeLast(groupSizeMax)
+    // Прочитане на іншому пристрої вже прибрано з бази
+    val added = shown.filter { it.notificationId in new }
+    if (added.isEmpty()) return
+    // Група показує обмежену кількість: найстаріші витісняються
+    val pushedOut = all.dropLast(groupSizeMax).takeLast(added.size).filter { it.notificationId !in new }
+    emitGroup(chatId, added.map(::notification).toTypedArray(), pushedOut.map { it.notificationId }.toIntArray(), all.size)
   }
 
   private fun emitGroup(chatId: Long, added: Array<TdApi.Notification>, removed: IntArray, total: Int = store.notified(chatId).size) =
@@ -600,7 +915,6 @@ class Account(
       afterDeletion(it.id, ids, notifications)
     }
 
-    is TdApi.GetChatHistory -> messages(store.history(q.chatId, q.fromMessageId, q.offset, q.limit.coerceIn(1, 100)), store.countMessages(q.chatId))
     is TdApi.SearchChatMessages -> search(q)
     is TdApi.SearchMessages -> searchAll(q)
     is TdApi.GetMessage -> store.message(q.chatId, q.messageId)?.let(::message) ?: notFound
@@ -729,6 +1043,17 @@ class Account(
   }
 
   companion object {
+    private const val PAGE = 100
+    /** Скільки сторінок архіву завантажити після першого входу. Решта довантажується під час гортання. */
+    private const val FIRST_PAGES = 10
+    /** Скільки сторінок поспіль може складатися з уже відомого або самих позначок. */
+    private const val MAX_DEPTH = 20
+    private const val CLOCK_MARGIN = 3_600_000L
+    private const val CLOCK_ERROR = 300_000L
+    private const val ARCHIVE_LAST = "archive_last"
+    private const val ARCHIVE_TIME = "archive_time"
+    private const val BACKFILL_BEFORE = "backfill_before"
+    private const val BACKFILL_PAGES = "backfill_pages"
     private const val ONLINE_SECONDS = 7 * 24 * 3600
     private const val PINNED_ORDER = 1L shl 62
     /** У TDLib -1 означає звук застосунку, а 0 вимикає звук. */

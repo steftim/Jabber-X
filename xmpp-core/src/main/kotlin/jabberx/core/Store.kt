@@ -20,11 +20,20 @@ class PeerRow(
 class ChatRow(
   val id: Long, val readInbox: Long, val readOutbox: Long, val unread: Int, val markedUnread: Boolean, val pinned: Int,
   val draft: String, val draftDate: Int, val useDefaultMute: Boolean, val muteUntil: Long, val listed: Boolean,
+  /** До якого повідомлення співрозмовника вже сповіщено про прочитання. */
+  val readSent: Long,
+  /** Найстаріше завантажене з архіву; усе новіше за нього вже в базі. */
+  val archiveFirst: String,
+  /** Старішого в архіві немає або воно не потрібне. */
+  val archiveDone: Boolean,
+  /** Час останнього повідомлення, видаленого разом з історією. */
+  val cleared: Long,
 )
 
 class MessageRow(
   val chatId: Long, val id: Long, val stanzaId: String, val outgoing: Boolean, val state: Int, val date: Int,
   val text: String, val error: String, val notificationId: Int,
+  val archiveId: String, val delivered: Boolean, val markable: Boolean,
 )
 
 /**
@@ -47,6 +56,20 @@ class Store(private val file: File) {
       execSQL("CREATE INDEX messages_notified ON messages(notification_id) WHERE notification_id<>0")
       execSQL("CREATE TABLE options(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
       version = 1
+    }
+    if (version < 2) inTransaction {
+      execSQL("ALTER TABLE messages ADD COLUMN archive_id TEXT NOT NULL DEFAULT ''")
+      execSQL("ALTER TABLE messages ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
+      execSQL("ALTER TABLE messages ADD COLUMN markable INTEGER NOT NULL DEFAULT 0")
+      execSQL("CREATE INDEX messages_archive ON messages(archive_id) WHERE archive_id<>''")
+      execSQL("ALTER TABLE chats ADD COLUMN read_sent INTEGER NOT NULL DEFAULT 0")
+      execSQL("ALTER TABLE chats ADD COLUMN archive_first TEXT NOT NULL DEFAULT ''")
+      execSQL("ALTER TABLE chats ADD COLUMN archive_done INTEGER NOT NULL DEFAULT 0")
+      execSQL("ALTER TABLE chats ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0")
+      execSQL("UPDATE chats SET read_sent=read_in")
+      // Видалені на пристрої повідомлення лишаються в архіві сервера і не повинні повертатися
+      execSQL("CREATE TABLE deleted(chat_id INTEGER NOT NULL, stanza_id TEXT NOT NULL, archive_id TEXT NOT NULL, PRIMARY KEY(chat_id, stanza_id, archive_id)) WITHOUT ROWID")
+      version = 2
     }
   }
 
@@ -119,7 +142,7 @@ class Store(private val file: File) {
 
   private fun chatOf(c: Cursor) = ChatRow(
     c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4) != 0, c.getInt(5), c.getString(6), c.getInt(7),
-    c.getInt(8) != 0, c.getLong(9), c.getInt(10) != 0,
+    c.getInt(8) != 0, c.getLong(9), c.getInt(10) != 0, c.getLong(11), c.getString(12), c.getInt(13) != 0, c.getLong(14),
   )
 
   fun chats() = list("SELECT $CHAT FROM chats", map = ::chatOf)
@@ -127,6 +150,12 @@ class Store(private val file: File) {
   fun createChat(id: Long) = run("INSERT OR IGNORE INTO chats(id) VALUES(?)", id)
   fun setListed(id: Long, listed: Boolean) = run("UPDATE chats SET listed=? WHERE id=?", listed.int, id)
   fun setReadInbox(id: Long, messageId: Long) = run("UPDATE chats SET read_in=MAX(read_in,?), marked=0 WHERE id=?", messageId, id)
+  /** Для історії з архіву: не знімає ручну позначку «непрочитане» і нічого не повідомляє співрозмовникові. */
+  fun setReadSilently(id: Long, messageId: Long) = run("UPDATE chats SET read_in=MAX(read_in,?), read_sent=MAX(read_sent,?) WHERE id=?", messageId, messageId, id)
+  fun setReadSent(id: Long, messageId: Long) = run("UPDATE chats SET read_sent=MAX(read_sent,?) WHERE id=?", messageId, id)
+  fun setReadOutbox(id: Long, messageId: Long) = run("UPDATE chats SET read_out=MAX(read_out,?) WHERE id=?", messageId, id)
+  fun setArchiveFirst(id: Long, archiveId: String) = run("UPDATE chats SET archive_first=? WHERE id=?", archiveId, id)
+  fun setArchiveDone(id: Long) = run("UPDATE chats SET archive_done=1 WHERE id=?", id)
   fun setMarkedUnread(id: Long, marked: Boolean) = run("UPDATE chats SET marked=? WHERE id=?", marked.int, id)
   fun setPinned(id: Long, pinned: Int) = run("UPDATE chats SET pinned=? WHERE id=?", pinned, id)
   fun setDraft(id: Long, text: String, date: Int) = run("UPDATE chats SET draft=?, draft_date=? WHERE id=?", text, date, id)
@@ -136,23 +165,52 @@ class Store(private val file: File) {
 
   private fun messageOf(c: Cursor) = MessageRow(
     c.getLong(0), c.getLong(1), c.getString(2), c.getInt(3) != 0, c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getInt(8),
+    c.getString(9), c.getInt(10) != 0, c.getInt(11) != 0,
   )
 
-  /** Додає повідомлення і повертає його; номер підбирається вільний, починаючи з часу [millis]. */
-  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt()): MessageRow {
+  /** Додає повідомлення і повертає його; номер підбирається вільний, від часу [millis] уперед або, з [backwards], назад. */
+  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false): MessageRow {
     var time = millis
-    while (one("SELECT 1 FROM messages WHERE chat_id=? AND id BETWEEN ? AND ?", chatId, time shl 20, (time shl 20) + 1) { 1 } != null) time++
+    while (one("SELECT 1 FROM messages WHERE chat_id=? AND id BETWEEN ? AND ?", chatId, time shl 20, (time shl 20) + 1) { 1 } != null) time += if (backwards) -1 else 1
     val id = (time shl 20) or (if (state == PENDING) 1L else 0L)
     db.insertOrThrow("messages", null, ContentValues().apply {
       put("chat_id", chatId); put("id", id); put("stanza_id", stanzaId); put("outgoing", outgoing.int); put("state", state)
       put("date", date); put("text", text); put("notification_id", notificationId)
+      put("archive_id", archiveId); put("markable", markable.int)
     })
     return message(chatId, id)!!
   }
 
   fun message(chatId: Long, id: Long) = one("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id=?", chatId, id, map = ::messageOf)
-  fun hasIncoming(chatId: Long, stanzaId: String) =
-    one("SELECT 1 FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=0", stanzaId, chatId) { 1 } != null
+
+  /** Те саме повідомлення, отримане іншим шляхом. Деякі клієнти повторюють stanzaId, тому порівнюється і текст. */
+  fun same(chatId: Long, outgoing: Boolean, m: ChatMessage): MessageRow? {
+    if (m.archiveId.isNotEmpty()) {
+      one("SELECT $MESSAGE FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?", m.archiveId, chatId, map = ::messageOf)?.let { return it }
+    }
+    if (m.stanzaId.isEmpty()) return null
+    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND text=?", m.stanzaId, chatId, outgoing.int, m.body, map = ::messageOf)
+  }
+
+  fun isDeleted(chatId: Long, m: ChatMessage) =
+    (m.archiveId.isNotEmpty() && one("SELECT 1 FROM deleted WHERE chat_id=? AND archive_id=?", chatId, m.archiveId) { 1 } != null) ||
+      (m.stanzaId.isNotEmpty() && one("SELECT 1 FROM deleted WHERE chat_id=? AND stanza_id=? AND (archive_id='' OR ?='')", chatId, m.stanzaId, m.archiveId) { 1 } != null)
+
+  fun setArchiveId(m: MessageRow, archiveId: String) = run("UPDATE messages SET archive_id=? WHERE chat_id=? AND id=?", archiveId, m.chatId, m.id)
+  fun setDelivered(m: MessageRow) = run("UPDATE messages SET delivered=1 WHERE chat_id=? AND id=?", m.chatId, m.id)
+  fun byStanza(chatId: Long, outgoing: Boolean, stanzaId: String) =
+    one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? ORDER BY id DESC", stanzaId, chatId, outgoing.int, map = ::messageOf)
+  fun firstUnread(chatId: Long) =
+    one("SELECT m.id FROM messages m JOIN chats c ON c.id=m.chat_id WHERE m.chat_id=? AND m.outgoing=0 AND m.id>c.read_in ORDER BY m.id LIMIT 1", chatId) { it.getLong(0) }
+  /** Останнє прочитане повідомлення, про яке співрозмовник просив повідомити. */
+  fun lastMarkable(chatId: Long, after: Long, upTo: Long) =
+    one("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id>? AND id<=? AND outgoing=0 AND markable=1 AND stanza_id<>'' ORDER BY id DESC LIMIT 1", chatId, after, upTo, map = ::messageOf)
+  /** Найстаріше в чаті повідомлення, місце якого в архіві відоме. */
+  fun oldestArchived(chatId: Long) = one("SELECT id FROM messages WHERE chat_id=? AND archive_id<>'' ORDER BY id LIMIT 1", chatId) { it.getLong(0) }
+  /** Найновіші такі повідомлення для кожного чату. */
+  fun newestArchived() = list("SELECT chat_id,MAX(id) FROM messages WHERE archive_id<>'' GROUP BY chat_id") { it.getLong(0) to it.getLong(1) }.toMap()
+  /** Час найновішого повідомлення, яке точно бачив сервер. */
+  fun newestMillis() = one("SELECT MAX(id) FROM messages WHERE state=$DONE") { if (it.isNull(0)) 0L else it.getLong(0) shr 20 } ?: 0L
   fun outgoing(stanzaId: String) = one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND outgoing=1", stanzaId, map = ::messageOf)
   fun pending() = list("SELECT $MESSAGE FROM messages WHERE state=$PENDING ORDER BY id", map = ::messageOf)
   fun lastMessage(chatId: Long) = one("SELECT $MESSAGE FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 1", chatId, map = ::messageOf)
@@ -205,9 +263,13 @@ class Store(private val file: File) {
     return message(m.chatId, m.id)!!
   }
 
-  fun deleteMessage(chatId: Long, id: Long) = run("DELETE FROM messages WHERE chat_id=? AND id=?", chatId, id)
+  fun deleteMessage(chatId: Long, id: Long) {
+    run("INSERT OR IGNORE INTO deleted SELECT chat_id,stanza_id,archive_id FROM messages WHERE chat_id=? AND id=? AND (stanza_id<>'' OR archive_id<>'')", chatId, id)
+    run("DELETE FROM messages WHERE chat_id=? AND id=?", chatId, id)
+  }
   fun clearHistory(chatId: Long): LongArray {
     val ids = list("SELECT id FROM messages WHERE chat_id=?", chatId) { it.getLong(0) }.toLongArray()
+    run("UPDATE chats SET cleared=MAX(cleared,?), archive_done=1 WHERE id=?", (ids.maxOrNull() ?: 0L) shr 20, chatId)
     run("DELETE FROM messages WHERE chat_id=?", chatId)
     return ids
   }
@@ -239,8 +301,8 @@ class Store(private val file: File) {
     const val FAILED = 2
 
     private const val PEER = "id,jid,name,in_roster,subscribed,asks,last_seen"
-    private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed"
-    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id"
+    private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared"
+    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable"
 
     private val Boolean.int get() = if (this) 1 else 0
 

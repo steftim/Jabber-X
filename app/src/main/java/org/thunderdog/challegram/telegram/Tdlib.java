@@ -10391,6 +10391,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         updateAnimatedEmojiMessageClicked((TdApi.UpdateAnimatedEmojiMessageClicked) update);
         break;
       }
+      case jabberx.core.UpdateMessageDelivered.CONSTRUCTOR: {
+        listeners.updateMessageDelivered((jabberx.core.UpdateMessageDelivered) update);
+        break;
+      }
       case TdApi.UpdateMessageIsPinned.CONSTRUCTOR: {
         updateMessageIsPinned((TdApi.UpdateMessageIsPinned) update);
         break;

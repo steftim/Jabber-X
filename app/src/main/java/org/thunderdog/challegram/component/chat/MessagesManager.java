@@ -1354,6 +1354,53 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         break;
       }
     }
+    applyEarlyUpdates();
+  }
+
+  // The server may confirm a message while the list with its old state is still being prepared
+
+  private final ArrayList<TdApi.UpdateMessageSendSucceeded> earlySent = new ArrayList<>();
+  private final ArrayList<MessageId> earlyDelivered = new ArrayList<>();
+
+  private void applyEarlyUpdates () {
+    if (!earlySent.isEmpty()) {
+      ArrayList<TdApi.UpdateMessageSendSucceeded> updates = new ArrayList<>(earlySent);
+      earlySent.clear();
+      for (TdApi.UpdateMessageSendSucceeded update : updates) {
+        if (update.message.chatId == loader.getChatId()) {
+          updateMessageSendSucceeded(update.message, update.oldMessageId);
+        }
+      }
+    }
+    if (!earlyDelivered.isEmpty()) {
+      ArrayList<MessageId> messageIds = new ArrayList<>(earlyDelivered);
+      earlyDelivered.clear();
+      for (MessageId messageId : messageIds) {
+        if (messageId.getChatId() == loader.getChatId()) {
+          updateMessageDelivered(messageId);
+        }
+      }
+    }
+    TdApi.Chat chat = tdlib.chat(loader.getChatId());
+    if (chat != null && loader.getMessageThread() == null) {
+      updateChatReadOutbox(chat.lastReadOutboxMessageId);
+    }
+  }
+
+  private static <T> void addEarlyUpdate (ArrayList<T> list, T update) {
+    if (list.size() >= 50) {
+      list.remove(0);
+    }
+    list.add(update);
+  }
+
+  private void updateMessageDelivered (MessageId messageId) {
+    int index = adapter.indexOfMessageContainer(messageId.getMessageId());
+    if (index == -1) {
+      addEarlyUpdate(earlyDelivered, messageId);
+    } else if (adapter.getItem(index).setIsDelivered(messageId.getMessageId())) {
+      invalidateViewAt(index);
+    }
   }
 
   // Bot info
@@ -2342,6 +2389,8 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         messageThread.updateReadInbox(message);
       }
       viewMessages(false);
+    } else if (adapter.indexOfMessageContainer(message.id) == -1) {
+      addEarlyUpdate(earlySent, new TdApi.UpdateMessageSendSucceeded(message, oldMessageId));
     }
   }
 
@@ -4024,6 +4073,20 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     tdlib.ui().post(() -> {
       if (loader.getChatId() == chatId) {
         updateMessageInteractionInfo(messageId, interactionInfo);
+      }
+    });
+  }
+
+  @Override
+  public void onMessageDelivered (long chatId, long messageId) {
+    int sentMessageIndex = indexOfSentMessage(chatId, messageId);
+    if (sentMessageIndex != -1) {
+      sentMessages.get(sentMessageIndex).isDelivered = true;
+      return;
+    }
+    tdlib.ui().post(() -> {
+      if (loader.getChatId() == chatId) {
+        updateMessageDelivered(new MessageId(chatId, messageId));
       }
     });
   }
