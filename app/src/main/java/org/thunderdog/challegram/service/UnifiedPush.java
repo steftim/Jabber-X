@@ -58,8 +58,15 @@ public final class UnifiedPush {
     return prefs(context).getString(key, "");
   }
 
-  public static void setStateListener (@Nullable Runnable listener) {
+  public static void setStateListener (Runnable listener) {
     stateListener = listener;
+  }
+
+  /** Екран налаштувань чату закривається раніше за головний і не повинен вимикати його оновлення. */
+  public static void removeStateListener (@Nullable Runnable listener) {
+    if (listener != null && stateListener == listener) {
+      stateListener = null;
+    }
   }
 
   public static void stateChanged () {

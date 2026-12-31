@@ -239,6 +239,7 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
   }
 
   private SettingsAdapter adapter;
+  private @Nullable Runnable pushListener;
   private ArrayList<RingtoneItem> notificationSounds;
   private ArrayList<RingtoneItem> voiceRingtones;
   private @Nullable RunnableData<Uri> pendingCallRingtonePicker;
@@ -1609,7 +1610,8 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
         items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_delivery, R.drawable.baseline_sync_24, R.string.XmppDelivery));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
         items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppDeliveryInfo));
-        UnifiedPush.setStateListener(() -> runOnUiThreadOptional(() -> adapter.updateValuedSettingById(R.id.btn_delivery)));
+        pushListener = () -> runOnUiThreadOptional(() -> adapter.updateValuedSettingById(R.id.btn_delivery));
+        UnifiedPush.setStateListener(pushListener);
 
         if (!Config.FOREGROUND_SYNC_ALWAYS_ENABLED) {
           items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
@@ -3230,7 +3232,7 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
   @Override
   public void destroy () {
     super.destroy();
-    UnifiedPush.setStateListener(null);
+    UnifiedPush.removeStateListener(pushListener);
     stopSounds();
     tdlib.listeners().unsubscribeFromSettingsUpdates(this);
     tdlib.settings().removeNotificationProblemAvailabilityChangeListener(this);
