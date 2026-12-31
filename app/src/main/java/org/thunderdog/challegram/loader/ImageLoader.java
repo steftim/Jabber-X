@@ -29,6 +29,7 @@ import org.thunderdog.challegram.telegram.TdlibFilesManager;
 import org.thunderdog.challegram.tool.UI;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -56,7 +57,8 @@ public class ImageLoader {
 
   @SuppressWarnings("MismatchedQueryAndUpdateOfCollection")
   @Keep
-  private final Set<Watcher> tempWatchers = new ArraySet<>();
+  // Added by any thread and removed by the thread of the loader
+  private final Set<Watcher> tempWatchers = Collections.synchronizedSet(new ArraySet<>());
 
   public void loadFile (final ImageFile file, ImageReader.Listener listener) {
     AtomicReference<WatcherReference> reference = new AtomicReference<>();
