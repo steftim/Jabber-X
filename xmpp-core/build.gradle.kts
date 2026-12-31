@@ -54,6 +54,9 @@ fun registerPq(name: String, output: String, wanted: Provider<out Collection<Str
     })
     abis.set(wanted.map { it.toList() })
     sdkDir.set(tgxConfig.config.map { it.sdkDir })
+    ndkVersion.set(tgxConfig.config.map { it.build.primaryNdkVersion })
+    rustDir.set(tgxConfig.config.map { it.rustDir })
+    rustVersion.set(tgxConfig.config.map { it.build.rustVersion })
     targetDir.set(layout.buildDirectory.dir("pq-target"))
     outputDir.set(layout.buildDirectory.dir(output))
 }

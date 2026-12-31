@@ -1,9 +1,11 @@
 #!/bin/bash
-# Збирає libjabberx_pq.so: build.sh КАТАЛОГ АРХІТЕКТУРА… (arm64-v8a armeabi-v7a x86_64 x86 host)
+# Збирає libjabberx_pq: build.sh КАТАЛОГ АРХІТЕКТУРА… (arm64-v8a armeabi-v7a x86_64 x86 host)
+# NDK: каталог потрібної версії NDK; cargo і rustc беруться з PATH. Обидва задає BuildPqTask.
 set -euo pipefail
 cd "$(dirname "$0")"
 out=$1; shift
-ndk=$(ls -d "${ANDROID_NDK_ROOT:-$ANDROID_SDK_ROOT/ndk}"/*/toolchains/llvm/prebuilt/*/bin 2>/dev/null | tail -1 || true)
+ndk=$(echo "${NDK:?}"/toolchains/llvm/prebuilt/*/bin)
+[ -d "$ndk" ] || { echo "Немає компілятора в $NDK" >&2; exit 1; }
 one() {
   local abi=$1 target clang api=21 dir="${CARGO_TARGET_DIR:-target}"
   case $abi in
