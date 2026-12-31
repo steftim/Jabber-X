@@ -1887,6 +1887,19 @@ class AccountTest {
     assertEquals(1, transport.unbookmarked.size)
   }
 
+  @Test fun unsavedAvatarCanBeRequestedAgain() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    transport.listener.onAvatar(BOB, "pep:$BOB:abc", false); settle()
+    val id = seen<TdApi.UpdateChatPhoto>().single { it.chatId == c.id }.photo!!.small.id
+    fun file() = (request(TdApi.GetFile(id)) as TdApi.File).local
+    val media = File(directory, "media").apply { deleteRecursively(); writeText("") }
+    request(TdApi.DownloadFile(id, 1, 0, 0, false)); settle()
+    assertFalse(file().isDownloadingActive); assertFalse(file().isDownloadingCompleted)
+    media.delete()
+    request(TdApi.DownloadFile(id, 1, 0, 0, false))
+    eventually("аватар") { file().isDownloadingCompleted }
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

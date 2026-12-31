@@ -299,9 +299,7 @@ class Files(
       if (f.url.startsWith(AVATAR)) {
         owner.fetchAvatar(f.url.removePrefix(AVATAR)) { bytes ->
           if (active[id] === w) {
-            val target = target(f)
-            if (bytes != null) target.writeBytes(bytes)
-            downloadFinished(id, w, if (bytes != null) target else null)
+            downloadFinished(id, w, bytes?.let { save(f, it) })
           }
         }
       } else {
@@ -310,6 +308,20 @@ class Files(
       publish(id)
     }
     return file(id)
+  }
+
+  /** null, якщо на диску немає місця; недописаний файл не лишається. */
+  private fun save(f: FileRow, bytes: ByteArray): File? {
+    val part = File(target(f).path + ".part")
+    return try {
+      part.writeBytes(bytes)
+      target(f).takeIf(part::renameTo)
+    } catch (e: IOException) {
+      Log.w(TAG, "Файл не збережено: ${e.message}")
+      null
+    } finally {
+      part.delete()
+    }
   }
 
   private fun startDownload(f: FileRow, w: Work) {
