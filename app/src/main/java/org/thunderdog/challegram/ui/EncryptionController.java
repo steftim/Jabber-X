@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
 import android.view.View;
 
 import org.drinkless.tdlib.TdApi;
@@ -13,6 +14,7 @@ import org.thunderdog.challegram.Log;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.U;
 import org.thunderdog.challegram.component.base.SettingView;
+import org.thunderdog.challegram.core.Background;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
@@ -24,6 +26,9 @@ import org.thunderdog.challegram.widget.MaterialEditTextGroup;
 import org.thunderdog.challegram.widget.PopupLayout;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -36,9 +41,11 @@ import jabberx.core.ChatEncryption;
 import jabberx.core.CreatePgpKey;
 import jabberx.core.DeletePgpKey;
 import jabberx.core.EncryptionKey;
+import jabberx.core.ExportBackup;
 import jabberx.core.ExportPgpKey;
 import jabberx.core.GetChatEncryption;
 import jabberx.core.GetXmppSettings;
+import jabberx.core.ImportBackup;
 import jabberx.core.ImportPgpKey;
 import jabberx.core.KeyTrust;
 import jabberx.core.RemoveOwnKey;
@@ -263,6 +270,13 @@ public class EncryptionController extends RecyclerViewController<Long> implement
         items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.mode == ChatEncryption.OPENPGP ? R.string.XmppPgpKeysInfo : R.string.XmppKeysInfo));
       }
       if (chatId() == 0) {
+        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.XmppBackup));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_backupImport, R.drawable.baseline_file_download_24, R.string.XmppBackupImport));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_backupExport, R.drawable.baseline_lock_24, R.string.XmppBackupExport));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppBackupInfo));
         addPgp(items);
       }
     }
@@ -297,6 +311,149 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     }
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
     items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, key != null ? R.string.XmppPgpInfo : R.string.XmppPgpInfoNone));
+  }
+
+  // Резервна копія
+
+  private static final int MIN_PASSWORD = 8;
+  /** Копія проходить через один тимчасовий файл, тож одночасно обробляється лише одна. */
+  private static final java.util.concurrent.atomic.AtomicBoolean isBackupBusy = new java.util.concurrent.atomic.AtomicBoolean();
+
+  private boolean startBackup () {
+    if (isBackupBusy.compareAndSet(false, true)) {
+      return true;
+    }
+    UI.showToast(R.string.XmppBackupBusy, android.widget.Toast.LENGTH_SHORT);
+    return false;
+  }
+
+  private File backupFile () {
+    return new File(context.getCacheDir(), "backup.ceb");
+  }
+
+  private void finishBackup () {
+    File file = backupFile();
+    if (file.exists() && !file.delete()) {
+      Log.w("Cannot delete the temporary copy");
+    }
+    isBackupBusy.set(false);
+  }
+
+  private static void copy (InputStream in, OutputStream out) throws IOException {
+    if (in == null || out == null) {
+      throw new IOException();
+    }
+    byte[] buffer = new byte[65536];
+    int n;
+    while ((n = in.read(buffer)) != -1) {
+      out.write(buffer, 0, n);
+    }
+  }
+
+  private void pickBackup () {
+    Intent intent = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+    openDocument(intent, Intents.ACTIVITY_RESULT_KEY_OPEN, uri -> {
+      if (!startBackup()) {
+        return;
+      }
+      // Файл може бути великим або лежати в хмарі
+      Background.instance().post(() -> {
+        try (InputStream in = context.getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(backupFile())) {
+          copy(in, out);
+        } catch (IOException | SecurityException e) {
+          Log.e("Cannot read the copy", e);
+          finishBackup();
+          UI.showToast(R.string.AccessError, android.widget.Toast.LENGTH_SHORT);
+          return;
+        }
+        isBackupBusy.set(false);
+        UI.post(() -> askBackupPassword(false));
+      });
+    });
+  }
+
+  /** Якщо людина передумала, у кеші лишається зашифрована копія; її замінить наступна. */
+  private void askBackupPassword (boolean isWrong) {
+    if (isDestroyed()) {
+      return;
+    }
+    if (isWrong) {
+      UI.showToast(R.string.XmppPgpWrongPassphrase, android.widget.Toast.LENGTH_SHORT);
+    }
+    askPassphrase(R.string.XmppBackupPassword, R.string.XmppBackupPasswordHint, (inputView, result) -> {
+      if (result.isEmpty() || !startBackup()) {
+        return false;
+      }
+      importBackup(result);
+      return true;
+    });
+  }
+
+  private void importBackup (String password) {
+    UI.showToast(R.string.XmppBackupReading, android.widget.Toast.LENGTH_LONG);
+    tdlib.send(new ImportBackup(backupFile().getPath(), password), (result, error) -> UI.post(() -> {
+      if (error != null && error.code == ImportBackup.ERROR_PASSPHRASE) {
+        isBackupBusy.set(false);
+        askBackupPassword(true);
+        return;
+      }
+      finishBackup();
+      if (error != null) {
+        UI.showError(error);
+        return;
+      }
+      SpannableStringBuilder text = new SpannableStringBuilder(Lang.pluralBold(R.string.XmppBackupImported, result.messages));
+      if (!result.hasKeys) {
+        text.append("\n\n").append(Lang.getString(R.string.XmppBackupNoKeys));
+      }
+      if (result.missingGroups > 0) {
+        text.append("\n\n").append(Lang.pluralBold(R.string.XmppBackupGroups, result.missingGroups));
+      }
+      showBackupResult(text);
+    }));
+  }
+
+  private void showBackupResult (CharSequence text) {
+    if (!isDestroyed()) {
+      openAlert(R.string.XmppBackup, text);
+    }
+  }
+
+  private void askBackupExport () {
+    askPassphrase(R.string.XmppBackupNewPassword, (inputView, result) -> {
+      if (result.length() < MIN_PASSWORD) {
+        UI.showToast(R.string.XmppPgpBackupShort, android.widget.Toast.LENGTH_SHORT);
+        return false;
+      }
+      Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "jabberx.ceb");
+      openDocument(intent, Intents.ACTIVITY_RESULT_KEY_SAVE, uri -> exportBackup(uri, result));
+      return true;
+    });
+  }
+
+  private void exportBackup (Uri uri, String password) {
+    if (!startBackup()) {
+      return;
+    }
+    UI.showToast(R.string.XmppBackupSaving, android.widget.Toast.LENGTH_LONG);
+    tdlib.send(new ExportBackup(backupFile().getPath(), password), (result, error) -> Background.instance().post(() -> {
+      if (error != null) {
+        finishBackup();
+        UI.showError(error);
+        return;
+      }
+      try (InputStream in = new FileInputStream(backupFile()); OutputStream out = context.getContentResolver().openOutputStream(uri)) {
+        copy(in, out);
+      } catch (IOException | SecurityException e) {
+        Log.e("Cannot save the copy", e);
+        finishBackup();
+        UI.showToast(R.string.XmppPgpNotSaved, android.widget.Toast.LENGTH_LONG);
+        return;
+      }
+      finishBackup();
+      UI.post(() -> showBackupResult(Lang.pluralBold(R.string.XmppBackupSaved, result.messages)));
+    }));
   }
 
   // OpenPGP
@@ -359,7 +516,11 @@ public class EncryptionController extends RecyclerViewController<Long> implement
   }
 
   private void askPassphrase (int title, InputAlertCallback callback) {
-    MaterialEditTextGroup input = openInputAlert(Lang.getString(title), Lang.getString(title), R.string.Done, R.string.Cancel, null, callback, true);
+    askPassphrase(title, title, callback);
+  }
+
+  private void askPassphrase (int title, int hint, InputAlertCallback callback) {
+    MaterialEditTextGroup input = openInputAlert(Lang.getString(title), Lang.getString(hint), R.string.Done, R.string.Cancel, null, callback, true);
     // Помилку в паролі копії виявили б лише тоді, коли вона знадобиться, тому його видно
     input.getEditText().setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
   }
@@ -474,6 +635,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       }
     } else if (id == R.id.btn_avatarOpen) {
       change(new SetAvatarOpen(adapter.toggleView(v)));
+    } else if (id == R.id.btn_backupImport) {
+      pickBackup();
+    } else if (id == R.id.btn_backupExport) {
+      askBackupExport();
     } else if (id == R.id.btn_showContacts) {
       change(new SetShowContacts(adapter.toggleView(v)));
     } else if (id == R.id.btn_omemoKey) {

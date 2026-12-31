@@ -173,6 +173,38 @@ class UpdateContactsFound(@JvmField val count: Int) : TdApi.Update() {
   companion object { const val CONSTRUCTOR = 0x6a780019 }
 }
 
+// Резервна копія
+
+/**
+ * Бере історію й ключі OMEMO з файла `.ceb` (Conversations, monocles, JabberX). Ключами лише читають: пристроєм, з якого
+ * зроблено копію, JabberX не стає.
+ */
+class ImportBackup(@JvmField val path: String, @JvmField val passphrase: String) : TdApi.Function<BackupResult>() {
+  override fun getConstructor() = 0x6a78001a
+  override fun toString() = "ImportBackup { }"
+  companion object {
+    /** Код помилки: пароль неправильний. */
+    const val ERROR_PASSPHRASE = 412
+  }
+}
+
+/** Записує історію й ключі OMEMO цього пристрою у файл [path]. */
+class ExportBackup(@JvmField val path: String, @JvmField val passphrase: String) : TdApi.Function<BackupResult>() {
+  override fun getConstructor() = 0x6a78001b
+  override fun toString() = "ExportBackup { }"
+}
+
+class BackupResult(
+  /** Скільки повідомлень записано у файл, а під час читання: скільки додано або відкрито. */
+  @JvmField val messages: Int,
+  @JvmField val hasKeys: Boolean,
+  /** Скільки груп пропущено, бо в JabberX їх немає. */
+  @JvmField val missingGroups: Int,
+) : TdApi.Object() {
+  override fun getConstructor() = 0x6a78001c
+  override fun toString() = "BackupResult { messages = $messages, hasKeys = $hasKeys, missingGroups = $missingGroups }"
+}
+
 // OpenPGP
 
 /** Створює власний ключ OpenPGP. Якщо він уже є, відповіддю буде помилка. */

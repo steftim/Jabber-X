@@ -74,6 +74,9 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
   override val ownFingerprint get() = DeviceRow.fingerprintOf(publicKey)
   override fun fingerprint(d: DeviceRow) = d.fingerprint
 
+  /** Копія для [Backup]. */
+  fun copy() = Backup.Keys(device, identity.serialize(), store.preKeys().toMap(), store.signedKeys().associate { it.first to it.second }, store.omemoSessions())
+
   // Опубліковане
 
   /** Доповнює запас одноразових ключів і час від часу змінює підписаний. */
@@ -129,7 +132,7 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
     var payload: ByteArray? = null
     var secret = key
     if (text != null) {
-      val out = gcm(Cipher.ENCRYPT_MODE, key, iv).doFinal(text)
+      val out = cipher(Cipher.ENCRYPT_MODE, key, iv).doFinal(text)
       payload = out.copyOf(text.size)
       secret = key + out.copyOfRange(text.size, out.size)
     }
@@ -141,40 +144,7 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
   }
 
   override fun open(jid: String, address: String, s: Sealed, millis: Long) = open(jid, s)
-
-  /** Кожне повідомлення відкривається лише раз: після цього його ключа вже немає. */
-  fun open(jid: String, s: Sealed): Opened {
-    val mine = s.keys.filter { it.device == device }
-    if (mine.isEmpty()) return if (s.payload == null) Opened.Empty else Opened.Unreadable(false, "not for this device")
-    var failure: Throwable? = null
-    // Номер пристрою в іншого учасника кімнати може випадково збігтися з нашим
-    for (key in mine) {
-      val secret = try {
-        val cipher = SessionCipher(this, address(jid, s.device))
-        if (key.isPreKey) cipher.decrypt(PreKeySignalMessage(key.data)) else cipher.decrypt(SignalMessage(key.data))
-      } catch (_: DuplicateMessageException) {
-        return Opened.Duplicate
-      } catch (e: Exception) {
-        failure = e
-        continue
-      } catch (e: AssertionError) {
-        failure = e
-        continue
-      }
-      val payload = s.payload ?: return Opened.Empty
-      if (secret.size < 16) return Opened.Unreadable(false, "bad key")
-      return try {
-        // У давніх клієнтів мітка справжності лежить наприкінці самого тексту
-        Opened.Text(String(gcm(Cipher.DECRYPT_MODE, secret.copyOf(16), s.iv).doFinal(payload + secret.drop(16)), Charsets.UTF_8))
-      } catch (e: GeneralSecurityException) {
-        Opened.Unreadable(false, "${e.javaClass.simpleName}")
-      }
-    }
-    return Opened.Unreadable(true, "${failure?.javaClass?.simpleName}: ${failure?.message}")
-  }
-
-  private fun gcm(mode: Int, key: ByteArray, iv: ByteArray) =
-    Cipher.getInstance("AES/GCM/NoPadding").apply { init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv)) }
+  fun open(jid: String, s: Sealed) = open(this, device, jid, s)
 
   // Сховище бібліотеки
 
@@ -206,12 +176,46 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
   override fun containsSignedPreKey(id: Int) = store.signedKeys().any { it.first == id }
   override fun removeSignedPreKey(id: Int) = store.removeSignedKey(id)
 
-  private companion object {
-    const val IDENTITY = "omemo_identity"
-    const val DEVICE = "omemo_device"
-    const val NEXT = "omemo_next"
-    const val PRE_KEYS = 100
-    const val MAX_ID = 0xffffff - 1
-    const val SIGNED_MILLIS = 30L * 24 * 3600 * 1000
+  companion object {
+    /** Кожне повідомлення відкривається лише раз: після цього його ключа вже немає. */
+    fun open(protocol: SignalProtocolStore, device: Int, jid: String, s: Sealed): Opened {
+      val mine = s.keys.filter { it.device == device }
+      if (mine.isEmpty()) return if (s.payload == null) Opened.Empty else Opened.Unreadable(false, "not for this device")
+      var failure: Throwable? = null
+      // Номер пристрою в іншого учасника кімнати може випадково збігтися з нашим
+      for (key in mine) {
+        val secret = try {
+          val session = SessionCipher(protocol, SignalProtocolAddress(jid, s.device))
+          if (key.isPreKey) session.decrypt(PreKeySignalMessage(key.data)) else session.decrypt(SignalMessage(key.data))
+        } catch (_: DuplicateMessageException) {
+          return Opened.Duplicate
+        } catch (e: Exception) {
+          failure = e
+          continue
+        } catch (e: AssertionError) {
+          failure = e
+          continue
+        }
+        val payload = s.payload ?: return Opened.Empty
+        if (secret.size < 16) return Opened.Unreadable(false, "bad key")
+        return try {
+          // У давніх клієнтів мітка справжності лежить наприкінці самого тексту
+          Opened.Text(String(cipher(Cipher.DECRYPT_MODE, secret.copyOf(16), s.iv).doFinal(payload + secret.drop(16)), Charsets.UTF_8))
+        } catch (e: GeneralSecurityException) {
+          Opened.Unreadable(false, "${e.javaClass.simpleName}")
+        }
+      }
+      return Opened.Unreadable(true, "${failure?.javaClass?.simpleName}: ${failure?.message}")
+    }
+
+    private fun cipher(mode: Int, key: ByteArray, iv: ByteArray) =
+      Cipher.getInstance("AES/GCM/NoPadding").apply { init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv)) }
+
+    private const val IDENTITY = "omemo_identity"
+    private const val DEVICE = "omemo_device"
+    private const val NEXT = "omemo_next"
+    private const val PRE_KEYS = 100
+    private const val MAX_ID = 0xffffff - 1
+    private const val SIGNED_MILLIS = 30L * 24 * 3600 * 1000
   }
 }

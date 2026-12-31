@@ -1030,4 +1030,27 @@
   <string name="XmppContactsFound_other">%1$s контактів із сервера немає в списку чатів. Показати їх там?</string>
   <string name="XmppContactsFoundShow">Показати як чати</string>
   <string name="XmppContactsFoundSkip">Не зараз</string>
+  <string name="XmppBackup">Копія повідомлень і ключів OMEMO</string>
+  <string name="XmppBackupImport">Імпортувати з іншого застосунку</string>
+  <string name="XmppBackupExport">Зберегти копію</string>
+  <string name="XmppBackupInfo">Щоб прочитати повідомлення, отримані до входу тут, створіть резервну копію в monocles chat або Conversations та імпортуйте її файл .ceb. Ключ OMEMO діє лише раз, тому вже прочитане іншим застосунком береться із самої копії, а її ключі відкривають те, що надійшло пізніше. Інший застосунок працюватиме, як і раніше.</string>
+  <string name="XmppBackupPassword">Пароль копії</string>
+  <string name="XmppBackupPasswordHint">Зазвичай це пароль акаунта</string>
+  <string name="XmppBackupNewPassword">Пароль для захисту копії</string>
+  <string name="XmppBackupReading">Триває імпорт. Це може забрати кілька хвилин…</string>
+  <string name="XmppBackupSaving">Збереження…</string>
+  <string name="XmppBackupBusy">Попередня копія ще обробляється.</string>
+  <string name="XmppBackupNoKeys">У цій копії немає ключів OMEMO іншого пристрою, тож імпортовано лише повідомлення.</string>
+  <string name="XmppBackupImported_one">Імпортовано або розшифровано %1$s повідомлення.</string>
+  <string name="XmppBackupImported_few">Імпортовано або розшифровано %1$s повідомлення.</string>
+  <string name="XmppBackupImported_many">Імпортовано або розшифровано %1$s повідомлень.</string>
+  <string name="XmppBackupImported_other">Імпортовано або розшифровано %1$s повідомлення.</string>
+  <string name="XmppBackupGroups_one">Пропущено %1$s групу, бо її немає в JabberX. Приєднайтеся до неї та імпортуйте копію ще раз.</string>
+  <string name="XmppBackupGroups_few">Пропущено %1$s групи, бо їх немає в JabberX. Приєднайтеся до них та імпортуйте копію ще раз.</string>
+  <string name="XmppBackupGroups_many">Пропущено %1$s груп, бо їх немає в JabberX. Приєднайтеся до них та імпортуйте копію ще раз.</string>
+  <string name="XmppBackupGroups_other">Пропущено %1$s групи, бо їх немає в JabberX. Приєднайтеся до них та імпортуйте копію ще раз.</string>
+  <string name="XmppBackupSaved_one">Копію збережено: %1$s повідомлення та ключі OMEMO цього пристрою. Постквантових ключів і ключів OpenPGP у ній немає.</string>
+  <string name="XmppBackupSaved_few">Копію збережено: %1$s повідомлення та ключі OMEMO цього пристрою. Постквантових ключів і ключів OpenPGP у ній немає.</string>
+  <string name="XmppBackupSaved_many">Копію збережено: %1$s повідомлень та ключі OMEMO цього пристрою. Постквантових ключів і ключів OpenPGP у ній немає.</string>
+  <string name="XmppBackupSaved_other">Копію збережено: %1$s повідомлення та ключі OMEMO цього пристрою. Постквантових ключів і ключів OpenPGP у ній немає.</string>
 </resources>

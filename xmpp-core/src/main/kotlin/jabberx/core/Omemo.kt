@@ -1,5 +1,6 @@
 package jabberx.core
 
+import android.util.Base64
 import android.util.Log
 import org.jivesoftware.smack.packet.Message
 import org.jivesoftware.smackx.chat_markers.element.ChatMarkersElements
@@ -253,6 +254,37 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
     return true
   }
 
+  // Ключі з резервних копій
+
+  private val old by lazy { store.oldDevices().associateWithTo(HashMap()) { OldKeys(store, it) } }
+  /** Відкрите старими ключами, доки повідомлення не збережено. */
+  private val revealed = HashMap<String, Opened.Text>()
+  private fun idOf(s: Sealed) = Base64.encodeToString(s.iv, Base64.NO_WRAP) + s.device
+
+  fun addOld(k: Backup.Keys): Boolean {
+    if (isPq || k.device == keys.device) return false
+    val added = store.transaction { store.setOldKeys(k); OldKeys(store, k.device) }
+    old[k.device] = added
+    return true
+  }
+
+  fun copyOfKeys() = (keys as OmemoKeys).copy()
+
+  /** Відкриває призначене лише старим пристроям, від давніх до нових: інакше сеанс випередив би сам себе. */
+  fun reveal(list: List<ChatMessage>) {
+    revealed.clear()
+    if (isPq || old.isEmpty()) return
+    for (m in list) {
+      val s = m.sealed ?: continue
+      if (s.scheme != scheme || s.payload == null || s.keys.any { it.device == keys.device }) continue
+      val ring = s.keys.firstNotNullOfOrNull { old[it.device] } ?: continue
+      val jid = senderOf(m)?.jid ?: continue
+      (ring.open(jid, s) as? Opened.Text)?.let { revealed[idOf(s)] = it }
+    }
+  }
+
+  override fun isRevealed(m: ChatMessage) = m.sealed != null && idOf(m.sealed) in revealed
+
   // Отримання
 
   override fun open(m: ChatMessage, peer: PeerRow?, jid: String?, outgoing: Boolean, isHistory: Boolean): ChatMessage? {
@@ -261,7 +293,7 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
     // Те, що надіслав цей пристрій, він не може відкрити сам
     if (outgoing && s.device == keys.device) return null
     val address = if (outgoing || m.isRoom) m.peer else me
-    val result = if (jid == null) Opened.Unreadable(false, "hidden address") else keys.open(jid, address, s, m.millis)
+    val result = if (jid == null) Opened.Unreadable(false, "hidden address") else revealed.remove(idOf(s)) ?: keys.open(jid, address, s, m.millis)
     if (jid != null) {
       val id = jid to s.device
       val isAcquainted = outgoing || m.isRoom || peer?.inRoster == true

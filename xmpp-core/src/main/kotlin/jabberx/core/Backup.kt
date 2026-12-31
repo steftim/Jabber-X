@@ -1,0 +1,200 @@
+package jabberx.core
+
+import android.util.Base64
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.JsonWriter
+import org.bouncycastle.crypto.engines.AESEngine
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.io.CipherInputStream
+import org.bouncycastle.crypto.io.CipherOutputStream
+import org.bouncycastle.crypto.modes.GCMBlockCipher
+import org.bouncycastle.crypto.params.AEADParameters
+import org.bouncycastle.crypto.params.Argon2Parameters
+import org.bouncycastle.crypto.params.KeyParameter
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
+import java.io.IOException
+import java.security.SecureRandom
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipException
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+/**
+ * Резервна копія Conversations і monocles (`.ceb`): рядки їхньої бази в JSON, стиснуті й зашифровані паролем.
+ *
+ * Ключ кожного повідомлення OMEMO існує, доки його не прочитають, тому сама лише копія ключів прочитаного вже не
+ * відкриє. Воно лежить у копії готовим текстом, а ключі потрібні для того, що надійшло після неї.
+ */
+internal object Backup {
+  class WrongPassphrase : IOException("Wrong passphrase")
+  /** Копію зроблено для іншого облікового запису. */
+  class ForeignAccount(jid: String) : IOException("This backup belongs to $jid")
+
+  class Header(val version: Int, val jid: String, val millis: Long, val iv: ByteArray, val salt: ByteArray)
+  class Session(val jid: String, val device: Int, val record: ByteArray)
+  /** Ключі пристрою, з якого зроблено копію. */
+  class Keys(val device: Int, val identity: ByteArray, val preKeys: Map<Int, ByteArray>, val signed: Map<Int, ByteArray>, val sessions: List<Session>)
+  /** Усе, крім самих повідомлень. */
+  class Contents(val header: Header, val keys: Keys?, /** Адреси чатів та чи є вони групами. */ val chats: Map<String, Pair<String, Boolean>>)
+
+  private const val LEGACY = 2
+  private const val ARGON = 4
+  private const val RECOVERY = 5
+  private const val APP = "JabberX"
+
+  fun header(file: File) = DataInputStream(file.inputStream().buffered()).use(::header)
+
+  private fun header(input: DataInputStream): Header {
+    val version = input.readInt()
+    if (version !in LEGACY..RECOVERY) throw IOException("This is not a backup, or its version is not supported")
+    input.readUTF()
+    val jid = input.readUTF()
+    return Header(version, jid, input.readLong(), ByteArray(12).also(input::readFully), ByteArray(16).also(input::readFully)).also {
+      if (version == RECOVERY) throw IOException("Backups protected by a recovery key are not supported. Make one protected by the password of the account")
+    }
+  }
+
+  private fun key(version: Int, passphrase: String, salt: ByteArray): ByteArray {
+    // До версії 4 ключ виводили інакше
+    if (version < ARGON) return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(PBEKeySpec(passphrase.toCharArray(), salt, 1024, 128)).encoded
+    val generator = Argon2BytesGenerator()
+    generator.init(Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withVersion(Argon2Parameters.ARGON2_VERSION_13)
+      .withIterations(3).withMemoryAsKB(65536).withParallelism(4).withSalt(salt).build())
+    return ByteArray(32).also { generator.generateBytes(passphrase.toCharArray(), it) }
+  }
+
+  private fun cipher(encrypts: Boolean, key: ByteArray, iv: ByteArray) =
+    GCMBlockCipher.newInstance(AESEngine.newInstance()).apply { init(encrypts, AEADParameters(KeyParameter(key), 128, iv)) }
+
+  /** Відкрита копія: [contents] уже перевірено до останнього байта. */
+  class Opened(private val file: File, private val key: ByteArray, val contents: Contents) {
+    /** Повідомлення в тому порядку, в якому вони записані. */
+    fun messages(each: (Map<String, String?>) -> Unit) { rows(file, key) { table, row -> if (table == "messages") each(row) } }
+  }
+
+  fun open(file: File, passphrase: String, own: String): Opened {
+    val header = header(file)
+    if (!header.jid.equals(own, true)) throw ForeignAccount(header.jid)
+    val key = key(header.version, passphrase, header.salt)
+    val chats = HashMap<String, Pair<String, Boolean>>()
+    val preKeys = HashMap<Int, ByteArray>()
+    val signed = HashMap<Int, ByteArray>()
+    val sessions = ArrayList<Session>()
+    var identity: ByteArray? = null
+    var device = 0
+    rows(file, key) { table, row ->
+      fun blob() = Base64.decode(row.getValue("key"), Base64.DEFAULT)
+      when (table) {
+        "accounts" -> device = row["keys"]?.let { JSONObject(it).optString("axolotl_reg_id") }?.toIntOrNull() ?: 0
+        "conversations" -> row["contactJid"]?.let { chats[row.getValue("uuid")!!] = it to (row["mode"] == "1") }
+        "prekeys" -> preKeys[row.getValue("id")!!.toInt()] = blob()
+        "signed_prekeys" -> signed[row.getValue("id")!!.toInt()] = blob()
+        "sessions" -> sessions += Session(row.getValue("name")!!, row.getValue("device_id")!!.toInt(), blob())
+        "identities" -> if (row["ownkey"] == "1") identity = blob()
+      }
+    }
+    return Opened(file, key, Contents(header, identity?.takeIf { device > 0 }?.let { Keys(device, it, preKeys, signed, sessions) }, chats))
+  }
+
+  /** Читає файл до кінця: лише тоді відомо, що його не змінювали. */
+  private fun rows(file: File, key: ByteArray, each: (String, Map<String, String?>) -> Unit) {
+    val input = DataInputStream(file.inputStream().buffered())
+    input.use {
+      val header = header(input)
+      try {
+        val opened = CipherInputStream(input, cipher(false, key, header.iv))
+        // Без правильного ключа не вийде й перших байтів стиснутого потоку
+        val unzipped = try { GZIPInputStream(opened) } catch (_: ZipException) { throw WrongPassphrase() } catch (_: EOFException) { throw WrongPassphrase() }
+        val json = JsonReader(unzipped.bufferedReader())
+        json.beginArray()
+        while (json.hasNext()) {
+          var table = ""
+          val row = HashMap<String, String?>()
+          json.beginObject()
+          while (json.hasNext()) when (json.nextName()) {
+            "table" -> table = json.nextString()
+            "values" -> {
+              json.beginObject()
+              while (json.hasNext()) {
+                val name = json.nextName()
+                when (json.peek()) {
+                  JsonToken.NULL -> { json.nextNull(); row[name] = null }
+                  JsonToken.STRING, JsonToken.NUMBER -> row[name] = json.nextString()
+                  else -> json.skipValue()
+                }
+              }
+              json.endObject()
+            }
+            else -> json.skipValue()
+          }
+          json.endObject()
+          each(table, row)
+        }
+        json.endArray()
+        val rest = ByteArray(8192)
+        while (opened.read(rest) != -1) { /* мітка справжності лежить наприкінці */ }
+      } catch (e: IOException) {
+        throw e as? WrongPassphrase ?: IOException("The backup is damaged", e)
+      }
+    }
+  }
+
+  /** [write] отримує назву таблиці та рядок. */
+  fun save(file: File, jid: String, passphrase: String, write: ((String, Map<String, Any?>) -> Unit) -> Unit) {
+    val random = SecureRandom()
+    val iv = ByteArray(12).also(random::nextBytes)
+    val salt = ByteArray(16).also(random::nextBytes)
+    file.outputStream().buffered().use { out ->
+      DataOutputStream(out).apply {
+        writeInt(ARGON); writeUTF(APP); writeUTF(jid); writeLong(System.currentTimeMillis()); write(iv); write(salt); flush()
+      }
+      JsonWriter(GZIPOutputStream(CipherOutputStream(out, cipher(true, key(ARGON, passphrase, salt), iv))).bufferedWriter()).use { json ->
+        json.beginArray()
+        write { table, row ->
+          json.beginObject().name("table").value(table).name("values").beginObject()
+          for ((name, value) in row) json.name(name).value(value?.toString())
+          json.endObject().endObject()
+        }
+        json.endArray()
+      }
+    }
+  }
+
+  fun encode(data: ByteArray): String = Base64.encodeToString(data, Base64.NO_WRAP)
+
+  // Повідомлення
+
+  private val LINK = Regex("^(https?|aesgcm)://\\S+$", RegexOption.IGNORE_CASE)
+
+  /** null, якщо переносити нічого: дзвінки, приватні репліки в групах, ненадіслане, нерозшифроване. */
+  fun message(row: Map<String, String?>, chats: Map<String, Pair<String, Boolean>>): ChatMessage? {
+    val (address, isRoom) = chats[row["conversationUuid"]] ?: return null
+    val isMine = when (row["status"]) { "0" -> false; "2", "7", "8" -> true; else -> return null }
+    val type = row["type"]?.toIntOrNull() ?: 0
+    if (type !in 0..2 || row["deleted"] == "1") return null
+    val mode = when (row["encryption"]?.toIntOrNull() ?: 0) { 0 -> Omemo.OFF; 3 -> Omemo.PGP; 1, 2, 4, 6, 7 -> return null; else -> Omemo.ON }
+    val body = row["body"].orEmpty()
+    // Після посилання йдуть розмір і тривалість: url|size|width|height|seconds
+    val parts = body.trim().split('|')
+    val link = parts[0].takeIf { (type != 0 || row["oob"] == "1" || SealedFile.isLink(it)) && LINK.matches(it) && (!SealedFile.isLink(it) || SealedFile.parse(it) != null) }
+    if (link == null && (type != 0 || body.isBlank())) return null
+    val file = link?.let {
+      val name = Media.nameOf(it.substringBefore('#'))
+      fun number(i: Int) = parts.getOrNull(i)?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
+      Attachment(it, name, SyncFunctions.mimeType(name), number(1), number(2).toInt(), number(3).toInt(), number(4) * 1000)
+    }
+    val id = row["remoteMsgId"]?.ifEmpty { null } ?: if (isMine) row["uuid"].orEmpty() else ""
+    val from = row["counterpart"].orEmpty()
+    return ChatMessage(address.substringBefore('/'), isMine, id, row["serverMsgId"].orEmpty(), link ?: body,
+      row["timeSent"]?.toLongOrNull()?.takeIf { it > 0 } ?: return null, delayed = true, isRoom = isRoom,
+      nick = if (isRoom && !isMine) from.substringAfter('/', "").ifEmpty { return null } else "",
+      author = if (isRoom && !isMine) row["trueCounterpart"].orEmpty().substringBefore('/') else "",
+      attachment = file, imported = mode)
+  }
+}

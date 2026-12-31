@@ -184,6 +184,11 @@ class Store(private val file: File) {
       execSQL("CREATE INDEX files_path ON files(path)")
       version = 10
     }
+    if (version < 11) inTransaction {
+      // Ключі інших власних пристроїв, перенесені з резервних копій
+      execSQL("CREATE TABLE omemo_old(device INTEGER NOT NULL, kind INTEGER NOT NULL, name TEXT NOT NULL, id INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY(device, kind, name, id)) WITHOUT ROWID")
+      version = 11
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -372,7 +377,7 @@ class Store(private val file: File) {
       one("SELECT $MESSAGE FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?", m.archiveId, chatId, map = ::messageOf)?.let { return it }
     }
     if (m.stanzaId.isEmpty()) return null
-    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0 OR ?)", m.stanzaId, chatId, outgoing.int, m.body, (m.sealed != null).int, map = ::messageOf)
+    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0 OR ?)", m.stanzaId, chatId, outgoing.int, m.body, (m.sealed != null || m.imported != null).int, map = ::messageOf)
   }
 
   fun isDeleted(chatId: Long, m: ChatMessage) =
@@ -381,6 +386,11 @@ class Store(private val file: File) {
 
   fun setArchiveId(m: MessageRow, archiveId: String) = run("UPDATE messages SET archive_id=? WHERE chat_id=? AND id=?", archiveId, m.chatId, m.id)
   fun setEncrypted(m: MessageRow, encryption: Int, signer: String = "") = run("UPDATE messages SET encryption=?, signer=? WHERE chat_id=? AND id=?", encryption, signer, m.chatId, m.id)
+  /** Замінює напис про нерозшифроване повідомлення його справжнім вмістом. */
+  fun reveal(m: MessageRow, text: String, media: Media?, encryption: Int) {
+    run("UPDATE messages SET text=?, encryption=? WHERE chat_id=? AND id=?", text, encryption, m.chatId, m.id)
+    if (media != null) setMedia(m, media)
+  }
   fun setText(m: MessageRow, text: String) = run("UPDATE messages SET text=? WHERE chat_id=? AND id=?", text, m.chatId, m.id)
   fun setMedia(m: MessageRow, media: Media) =
     run("UPDATE messages SET kind=?, file=?, media=? WHERE chat_id=? AND id=?", media.kind.name, media.file, media.toJson(), m.chatId, m.id)
@@ -511,6 +521,10 @@ class Store(private val file: File) {
 
   fun countMedia(chatId: Long, kinds: List<Media.Kind>) =
     one("SELECT COUNT(*) FROM messages WHERE chat_id=? AND kind IN (${kinds.joinToString { "'$it'" }})", chatId) { it.getInt(0) } ?: 0
+  /** Час найдавнішого повідомлення з таким текстом. */
+  fun firstWithText(text: String) = one("SELECT id FROM messages WHERE text=? ORDER BY id LIMIT 1", text) { it.getLong(0) shr 20 }
+  fun countMessages() = one("SELECT COUNT(*) FROM messages") { it.getInt(0) }!!
+  fun messagesAfter(chatId: Long, id: Long, limit: Int) = list("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id>? ORDER BY id LIMIT ?", chatId, id, limit, map = ::messageOf)
   fun countMessages(chatId: Long) = one("SELECT COUNT(*) FROM messages WHERE chat_id=?", chatId) { it.getInt(0) } ?: 0
 
   /** Сервер прийняв повідомлення: молодший біт номера знімається. */
@@ -555,6 +569,19 @@ class Store(private val file: File) {
   fun signedKeys() = list("SELECT id,record,millis FROM omemo_signed ORDER BY millis DESC, id DESC") { Triple(it.getInt(0), it.getBlob(1), it.getLong(2)) }
   fun addSignedKey(id: Int, record: ByteArray, millis: Long) = run("INSERT OR REPLACE INTO omemo_signed VALUES(?,?,?)", id, record, millis)
   fun removeSignedKey(id: Int) = run("DELETE FROM omemo_signed WHERE id=?", id)
+
+  enum class OldKind { IDENTITY, PRE, SIGNED, SESSION }
+  fun oldDevices() = list("SELECT DISTINCT device FROM omemo_old") { it.getInt(0) }
+  fun oldKey(device: Int, kind: OldKind, name: String, id: Int) = blob("SELECT record FROM omemo_old WHERE device=? AND kind=? AND name=? AND id=?", device, kind.ordinal, name, id)
+  fun setOldKey(device: Int, kind: OldKind, name: String, id: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_old VALUES(?,?,?,?,?)", device, kind.ordinal, name, id, record)
+  internal fun setOldKeys(k: Backup.Keys) = transaction {
+    run("DELETE FROM omemo_old WHERE device=?", k.device)
+    setOldKey(k.device, OldKind.IDENTITY, "", 0, k.identity)
+    k.preKeys.forEach { (id, record) -> setOldKey(k.device, OldKind.PRE, "", id, record) }
+    k.signed.forEach { (id, record) -> setOldKey(k.device, OldKind.SIGNED, "", id, record) }
+    k.sessions.forEach { setOldKey(k.device, OldKind.SESSION, it.jid, it.device, it.record) }
+  }
+  internal fun omemoSessions() = list("SELECT jid,device,record FROM omemo_sessions") { Backup.Session(it.getString(0), it.getInt(1), it.getBlob(2)) }
 
   /** Сеанси й пристрої одного виду шифрування. */
   inner class Peers internal constructor(private val prefix: String) {

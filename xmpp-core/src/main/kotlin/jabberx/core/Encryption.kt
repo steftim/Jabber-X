@@ -55,21 +55,32 @@ internal abstract class Encryption(protected val a: Account) {
 
   /** Розшифровує повідомлення; null: показувати нічого. Уже відоме повертається з будь-яким текстом. */
   fun open(m: ChatMessage, isHistory: Boolean): ChatMessage? {
+    val (peer, jid, outgoing) = senderOf(m) ?: return null
+    if (peer != null) {
+      val known = store.same(peer.id, outgoing, m)
+      // Прочитати те, що раніше не вдалося, можуть ключі з резервної копії
+      if (known != null && !(known.text == Omemo.UNREADABLE && isRevealed(m))) return if (m.replaces.isEmpty()) m.copy(body = Omemo.UNREADABLE) else null
+      if (m.replaces.isNotEmpty() && store.isAlias(peer.id, m.stanzaId, m.archiveId)) return null
+    }
+    return open(m, peer, jid, outgoing, isHistory)
+  }
+
+  protected open fun isRevealed(m: ChatMessage) = false
+
+  protected data class Sender(val peer: PeerRow?, /** null, якщо адреса прихована. */ val jid: String?, val outgoing: Boolean)
+
+  protected fun senderOf(m: ChatMessage): Sender? {
     val peer = store.peer(m.peer)
     if (m.isRoom && peer?.isRoom != true) return null
     val author = if (m.isRoom && m.nick.isNotEmpty()) a.authorOf(peer!!.id, m) else null
     if (m.isRoom && author == null) return null
     val outgoing = m.outgoing || peer?.id == a.me.id || author?.id == a.me.id
-    if (peer != null) {
-      if (store.same(peer.id, outgoing, m) != null) return if (m.replaces.isEmpty()) m.copy(body = Omemo.UNREADABLE) else null
-      if (m.replaces.isNotEmpty() && store.isAlias(peer.id, m.stanzaId, m.archiveId)) return null
-    }
     val jid = when {
       outgoing -> me
       author != null -> author.jid.takeIf { author.kind == Store.PERSON }
       else -> m.peer.takeIf { '/' !in it }
     }
-    return open(m, peer, jid, outgoing, isHistory)
+    return Sender(peer, jid, outgoing)
   }
 
   /** [jid]: справжня адреса автора; null, якщо вона прихована. */

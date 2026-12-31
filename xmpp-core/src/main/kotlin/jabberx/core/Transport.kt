@@ -60,9 +60,11 @@ data class ChatMessage(
   val quoteRange: IntRange? = null,
   /** Ключ особистості пристрою, який зашифрував повідомлення (PQ-OMEMO2), або відбиток ключа, яким його підписано (OpenPGP). */
   val signer: String = "",
+  /** Повідомлення з резервної копії: чим воно було зашифроване. */
+  val imported: Int? = null,
 ) {
   /** Одне зі значень Omemo: OFF, ON, PQ або PGP. */
-  val encryption get() = if (sealed == null) Omemo.OFF else sealed.scheme.mode
+  val encryption get() = sealed?.scheme?.mode ?: imported ?: Omemo.OFF
   val isAction get() = replaces.isNotEmpty() || retracts.isNotEmpty() || reactsTo.isNotEmpty()
 }
 

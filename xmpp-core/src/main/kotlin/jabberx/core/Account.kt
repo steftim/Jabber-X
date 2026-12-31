@@ -5,9 +5,13 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
 import org.drinkless.tdlib.TdApi
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 
 /**
  * Обліковий запис після входу: контакти, чати, повідомлення, сповіщення.
@@ -987,7 +991,9 @@ class Account(
     val marks = ArrayList<ChatMessage>()
     val keys = ArrayList<MessageRow>()
     receipts.clear()
+    revealed.clear()
     store.transaction {
+      omemo.reveal(list)
       for (raw in if (isHistory) list.asReversed() else list) {
         val m = if (raw.sealed == null) raw else stack(raw.sealed.scheme.mode).open(raw, isHistory) ?: continue
         if (m.deliveredId.isNotEmpty() || m.displayedId.isNotEmpty()) marks += m
@@ -1024,6 +1030,10 @@ class Account(
       }
     }
     fresh.replaceAll { store.message(it.chatId, it.id)!! }
+    for ((chatId, id) in revealed) {
+      emit(TdApi.UpdateMessageContent(chatId, id, content(store.message(chatId, id)!!)))
+      if (store.lastMessage(chatId)?.id == id) emitLastMessage(chatId)
+    }
     if (!isHistory) fresh.forEach { emit(TdApi.UpdateNewMessage(message(it))) }
     for (chatId in fresh.map { it.chatId }.distinct()) {
       if (store.lastMessage(chatId)?.id != oldLast[chatId]) emitLastMessage(chatId)
@@ -1051,6 +1061,9 @@ class Account(
     fresh.filter { it.notificationId != 0 }.groupBy { it.chatId }.forEach { (chatId, rows) -> notifyAbout(chatId, rows) }
   }
 
+  /** Повідомлення, вміст яких з'ясувався аж тепер. */
+  private val revealed = ArrayList<Pair<Long, Long>>()
+
   private fun insert(peer: PeerRow, m: ChatMessage, origin: Origin, neighbors: MutableMap<Long, Long>): MessageRow? {
     val isHistory = origin == Origin.HISTORY
     val neighbor = neighbors[peer.id]
@@ -1061,6 +1074,10 @@ class Account(
       // В архіві воно лише тому, що сервер його прийняв
       if (outgoing && known.state == Store.PENDING) onAccepted(known.stanzaId)
       neighbors[peer.id] = if (neighbor == null || isHistory) known.id else maxOf(neighbor, known.id)
+      if ((known.text == Omemo.UNREADABLE || known.text == Pgp.NO_KEY) && m.body !in Pgp.PROBLEMS) {
+        store.reveal(known, m.body, m.attachment?.let(::mediaOf), m.encryption)
+        revealed += known.chatId to known.id
+      }
       return null
     }
     val chat = store.chat(peer.id)!!
@@ -1312,6 +1329,129 @@ class Account(
     afterSync.clear()
     waiting.forEach { it() }
     offerContacts()
+    readAgain()
+  }
+
+  // Резервна копія
+
+  private fun importBackup(q: ImportBackup, reply: (TdApi.Object) -> Unit) = files.work {
+    val result = try {
+      val backup = Backup.open(File(q.path), q.passphrase, me.jid)
+      val contents = backup.contents
+      // Групу додає закладка або сама людина; сама лише історія не привід до неї приєднуватися
+      val missing = inCore { contents.chats.values.filter { (jid, isRoom) -> isRoom && store.peer(jid.substringBefore('/'))?.isRoom != true } }
+      var count = 0
+      val batch = ArrayList<ChatMessage>()
+      fun flush() {
+        if (batch.isEmpty()) return
+        val page = batch.sortedBy { it.millis }
+        batch.clear()
+        count += inCore {
+          val before = store.countMessages()
+          ingest(page, Origin.HISTORY)
+          store.countMessages() - before + revealed.size
+        }
+      }
+      backup.messages { row ->
+        Backup.message(row, contents.chats)?.let { batch += it }
+        if (batch.size >= 500) flush()
+      }
+      flush()
+      val hasKeys = contents.keys != null && inCore {
+        omemo.addOld(contents.keys).also {
+          // В архіві лежить зашифрованим те, що надійшло після копії, і те, чого старий пристрій не встиг отримати до неї
+          if (it) {
+            store.setOption(READ_AGAIN, (minOf(contents.header.millis, store.firstWithText(Omemo.UNREADABLE) ?: Long.MAX_VALUE) - CLOCK_ERROR).toString())
+            if (isSynced) readAgain()
+          }
+        }
+      }
+      BackupResult(count, hasKeys, missing.size)
+    } catch (e: Throwable) {
+      Log.w(TAG, "Копію не прочитано: ${e.javaClass.simpleName}: ${e.message}")
+      if (e is Backup.WrongPassphrase) TdApi.Error(ImportBackup.ERROR_PASSPHRASE, "Wrong passphrase") else invalid(e.message ?: "The backup can’t be read")
+    }
+    CoreThread.post { reply(result) }
+  }
+
+  private fun exportBackup(q: ExportBackup, reply: (TdApi.Object) -> Unit) {
+    val keys = store.transaction { omemo.copyOfKeys() }
+    val chats = store.chats().map { store.peer(it.id)!! }.filter { it.kind != Store.OCCUPANT }
+    files.work {
+      var count = 0
+      val result = try {
+        Backup.save(File(q.path), me.jid, q.passphrase) { write ->
+          write("accounts", mapOf("uuid" to "a", "username" to Address.local(me.jid), "server" to me.jid.substringAfter('@'), "keys" to JSONObject().put("axolotl_reg_id", keys.device.toString())))
+          for (peer in chats) {
+            val uuid = "c${peer.id}"
+            write("conversations", mapOf("uuid" to uuid, "accountUuid" to "a", "contactJid" to peer.jid, "mode" to if (peer.isRoom) 1 else 0))
+            var last = 0L
+            while (true) {
+              val page = inCore { store.messagesAfter(peer.id, last, 500).map { it to backupRow(peer, it, uuid) } }
+              last = page.lastOrNull()?.first?.id ?: break
+              for ((_, row) in page) if (row != null) { write("messages", row); count++ }
+            }
+          }
+          for ((id, record) in keys.preKeys) write("prekeys", mapOf("account" to "a", "id" to id, "key" to Backup.encode(record)))
+          for ((id, record) in keys.signed) write("signed_prekeys", mapOf("account" to "a", "id" to id, "key" to Backup.encode(record)))
+          for (s in keys.sessions) write("sessions", mapOf("account" to "a", "name" to s.jid, "device_id" to s.device, "key" to Backup.encode(s.record)))
+          write("identities", mapOf("account" to "a", "name" to me.jid, "ownkey" to 1, "key" to Backup.encode(keys.identity)))
+        }
+        BackupResult(count, true, 0)
+      } catch (e: Throwable) {
+        Log.w(TAG, "Копію не записано: ${e.javaClass.simpleName}: ${e.message}")
+        File(q.path).delete()
+        invalid(e.message ?: "The backup can’t be saved")
+      }
+      CoreThread.post { reply(result) }
+    }
+  }
+
+  /** null для того, що нікому не потрібне: ненадісланого, службового, непрочитного. */
+  private fun backupRow(peer: PeerRow, m: MessageRow, chat: String): Map<String, Any?>? {
+    if (m.service || m.state != Store.DONE || m.text in Pgp.PROBLEMS) return null
+    val file = m.media?.let { store.file(it.file) }
+    if (m.media != null && file?.url.isNullOrEmpty()) return null
+    val author = if (peer.isRoom && !m.outgoing) store.peer(m.sender) ?: return null else null
+    return mapOf("uuid" to "m${peer.id}-${m.id}", "conversationUuid" to chat, "timeSent" to (m.id shr 20),
+      "counterpart" to if (author == null) peer.jid else if (author.kind == Store.OCCUPANT) author.jid else "${peer.jid}/${author.nick.ifEmpty { Address.local(author.jid) }}",
+      "trueCounterpart" to author?.jid?.takeIf { author.kind == Store.PERSON },
+      "body" to if (file == null) m.text else "${file.url}|${file.size}|${m.media.width}|${m.media.height}|${m.media.seconds}",
+      "encryption" to when (m.encryption) { Omemo.OFF -> 0; Omemo.PGP -> 3; else -> 5 }, "status" to if (m.outgoing) 2 else 0,
+      "type" to if (file == null) 0 else 2, "remoteMsgId" to m.stanzaId, "serverMsgId" to m.archiveId)
+  }
+
+  /** Виконує [block] у потоці ядра й чекає на нього. */
+  private fun <T> inCore(block: () -> T): T {
+    val task = FutureTask { if (isClosed) throw IOException("The account is closed"); block() }
+    CoreThread.post(task)
+    try { return task.get() } catch (e: ExecutionException) { throw e.cause as? Exception ?: e }
+  }
+
+  private var isReadingAgain = false
+
+  /** Переглядає архів від часу резервної копії, від давніх до нових: ключі з неї могли відкрити раніше непрочитне. */
+  private fun readAgain() {
+    val since = store.option(READ_AGAIN)?.toLongOrNull() ?: return
+    if (isReadingAgain || !isConnected) return
+    isReadingAgain = true
+    val rooms = store.rooms().filter { it.wanted && it.hasArchive }.map { store.peer(it.id)!!.jid }
+    var isComplete = true
+    fun read(sources: List<String?>, after: String?) {
+      val room = sources.firstOrNull()
+      if (sources.isEmpty()) {
+        isReadingAgain = false
+        if (isComplete) store.setOption(READ_AGAIN, "")
+        return
+      }
+      queryArchive(room = room, after = after, startMillis = maxOf(since, 0L)) { page, failure ->
+        // Відмову отримано назавжди, а після розриву спроба повториться
+        if (page == null) { if (failure == ArchiveFailure.NO_ANSWER) { isComplete = false; isReadingAgain = false } else read(sources.drop(1), null); return@queryArchive }
+        ingest(page.messages, Origin.HISTORY)
+        if (page.complete || page.last.isEmpty()) read(sources.drop(1), null) else read(sources, page.last)
+      }
+    }
+    read(listOf<String?>(null) + rooms, null)
   }
 
   /** Історія чату; коли місцева закінчилася, відповідь чекає на сторінку з архіву. */
@@ -1551,6 +1691,8 @@ class Account(
         if (error == null) store.setOption(AVATAR_OPEN, q.isOpen.toString())
         done(error)
       })
+      is ImportBackup -> importBackup(q, reply)
+      is ExportBackup -> exportBackup(q, reply)
       is TdApi.GetEmojiReaction -> emojiReaction(q.emoji.orEmpty(), reply)
       is TdApi.DeleteMessages -> {
         val others = if (q.revoke) changes.toModerate(q.chatId, q.messageIds) else emptyList()
@@ -1968,6 +2110,7 @@ class Account(
     private const val ENCRYPT = "omemo"
     private const val MAX_KEY_FILE = 1024L * 1024
     private val KEY_FILES = setOf("asc", "gpg", "pgp", "key")
+    private const val READ_AGAIN = "read_again"
     private const val SHOW_CONTACTS = "show_contacts"
     private const val AVATAR_OPEN = "avatar_open"
     private const val ARCHIVE_LAST = "archive_last"

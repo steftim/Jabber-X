@@ -1953,6 +1953,83 @@ class AccountTest {
     assertFalse((request(GetXmppSettings()) as XmppSettings).showsContacts)
   }
 
+  /** Копія у вигляді, який створює monocles: числа й порожні значення не взяті в лапки, ключ виведено давнім способом. */
+  private fun oldBackup(d: Device, owner: String, password: String, messages: List<Map<String, Any?>>): File {
+    val rows = org.json.JSONArray()
+    fun add(table: String, vararg v: Pair<String, Any?>) { rows.put(org.json.JSONObject().put("table", table).put("values", org.json.JSONObject().also { o -> v.forEach { (k, x) -> o.put(k, x ?: org.json.JSONObject.NULL) } })) }
+    val copy = d.keys.copy()
+    fun text(b: ByteArray) = android.util.Base64.encodeToString(b, android.util.Base64.DEFAULT)
+    add("accounts", "uuid" to "acc", "username" to "alice", "keys" to "{\"axolotl_reg_id\":\"${copy.device}\"}")
+    add("conversations", "uuid" to "cb", "contactJid" to BOB, "mode" to 0); add("conversations", "uuid" to "cr", "contactJid" to "lost@rooms.example.org", "mode" to 1)
+    messages.forEach { m -> add("messages", *(mapOf("conversationUuid" to "cb", "type" to 0, "encryption" to 5, "status" to 0, "errorMsg" to null) + m).toList().toTypedArray()) }
+    copy.preKeys.forEach { (id, r) -> add("prekeys", "id" to id, "key" to text(r)) }; copy.signed.forEach { (id, r) -> add("signed_prekeys", "id" to id, "key" to text(r)) }
+    copy.sessions.forEach { add("sessions", "name" to it.jid, "device_id" to it.device, "key" to text(it.record)) }
+    add("identities", "name" to ME, "ownkey" to 1, "key" to text(copy.identity)); add("identities", "name" to BOB, "ownkey" to 0, "key" to text(byteArrayOf(5)))
+    val iv = ByteArray(12) { 1 }; val salt = ByteArray(16) { 2 }
+    val key = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, 1024, 128)).encoded
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(1, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv)) }
+    val zipped = java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write(rows.toString().toByteArray()) } }.toByteArray()
+    return File(directory, "copy.ceb").apply { java.io.DataOutputStream(outputStream()).use { it.writeInt(2); it.writeUTF("monocles chat"); it.writeUTF(owner); it.writeLong(System.currentTimeMillis()); it.write(iv); it.write(salt); it.write(cipher.doFinal(zipped)) } }
+  }
+  private fun put(m: ChatMessage) = archive.add(m.copy(delayed = true))
+
+  @Test fun backupOpensWhatOtherClientReceived() {
+    val old = Device(ME, "old").publish(); val bob = Device(BOB).publish()
+    // Усе це надіслано ще до входу в JabberX, лише старому пристрою
+    val first = bob.send("давнє", "a", "1", millis = clock()); old.keys.open(BOB, first.sealed!!)
+    put(first); archive.add(0, ChatMessage(BOB, false, "g", "0", "", first.millis - 20000, true, sealed = Sealed(0, emptyList(), ByteArray(0), "x".toByteArray(), isPgp = true)))
+    val file = oldBackup(old, ME, "пароль", listOf(
+      mapOf("uuid" to "u1", "remoteMsgId" to "a", "serverMsgId" to "1", "timeSent" to first.millis, "body" to "давнє"),
+      mapOf("uuid" to "u2", "status" to 8, "encryption" to 0, "serverMsgId" to null, "timeSent" to first.millis - 5000, "body" to "моє відкрите"),
+      mapOf("uuid" to "u3", "type" to 2, "remoteMsgId" to "f", "timeSent" to first.millis - 9000, "body" to "https://files.example.org/x/a.pdf|77|0|0|0"),
+      mapOf("uuid" to "u4", "encryption" to 7, "timeSent" to first.millis, "body" to "зіпсоване"), mapOf("uuid" to "u6", "encryption" to 3, "remoteMsgId" to "g", "timeSent" to first.millis - 20000, "body" to "з OpenPGP"), mapOf("uuid" to "u5", "conversationUuid" to "cr", "counterpart" to "lost@rooms.example.org/x", "timeSent" to first.millis, "body" to "група")))
+    put(bob.send("після копії 1", "b", "2", millis = clock())); put(bob.send("після копії 2", "c", "3", millis = clock()))
+    signInEncrypted(); roster(BOB); val c = chat(BOB)
+    fun texts() = rows(c.id).map { (it.content as? TdApi.MessageText)?.text?.text ?: it.content.javaClass.simpleName }
+    assertEquals(listOf(Omemo.UNREADABLE, Pgp.NO_KEY), texts().distinct())
+    assertEquals(ImportBackup.ERROR_PASSPHRASE, (request(ImportBackup(file.path, "не той")) as TdApi.Error).code)
+    val result = request(ImportBackup(file.path, "пароль")) as BackupResult
+    assertTrue(result.hasKeys); assertEquals(1, result.missingGroups); assertEquals(4, result.messages)
+    eventually("нові повідомлення відкрито") { texts().first() == "після копії 2" }
+    assertEquals(listOf("після копії 2", "після копії 1", "давнє", "моє відкрите", "MessageDocument", "з OpenPGP"), texts())
+    assertTrue(rows(c.id)[3].isOutgoing)
+    // Вдруге нічого не подвоюється, а відкрите лишається відкритим
+    assertEquals(0, (request(ImportBackup(file.path, "пароль")) as BackupResult).messages); assertEquals(6, texts().size)
+    // Досі пише лише старому пристрою
+    transport.listener.onMessage(bob.keys.let { bob.send("щойно", "d", "4", sealed = it.seal("щойно".toByteArray(), listOf(ME to old.keys.device))) }); settle()
+    assertEquals("щойно", texts().first())
+    // Старий пристрій і далі сам собі господар: від його імені нічого не публікується
+    assertEquals("щойно ще", old.keys.open(BOB, bob.keys.seal("щойно ще".toByteArray(), listOf(ME to old.keys.device))).let { (it as Opened.Text).text })
+  }
+
+  @Test fun foreignOrDamagedBackupIsRefused() {
+    val old = Device(ME, "old"); signIn(); old.keys.refill()
+    assertEquals(400, (request(ImportBackup(oldBackup(old, BOB, "p", emptyList()).path, "p")) as TdApi.Error).code)
+    val file = oldBackup(old, ME, "p", emptyList()); val bytes = file.readBytes()
+    file.writeBytes(bytes.also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+    assertEquals(400, (request(ImportBackup(file.path, "p")) as TdApi.Error).code)
+    file.writeText("це не копія"); assertEquals(400, (request(ImportBackup(file.path, "p")) as TdApi.Error).code)
+  }
+
+  @Test fun ownBackupRestoresHistoryAfterNewSignIn() {
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB)
+    transport.listener.onMessage(bob.send("таємне", "a", "1", millis = clock())); settle()
+    val out = File(directory, "own.ceb")
+    val saved = request(ExportBackup(out.path, "довгий пароль")) as BackupResult
+    assertTrue(saved.hasKeys); assertTrue(saved.messages >= 1)
+    val opened = Backup.open(out, "довгий пароль", ME); val list = ArrayList<ChatMessage>()
+    opened.messages { row -> Backup.message(row, opened.contents.chats)?.let(list::add) }
+    val m = list.single { it.body == "таємне" }
+    assertEquals(Omemo.ON, m.encryption); assertEquals("a", m.stanzaId); assertEquals("1", m.archiveId); assertFalse(m.outgoing)
+    val keys = opened.contents.keys!!
+    assertTrue(keys.sessions.any { it.jid == BOB && it.device == bob.keys.device }); assertTrue(keys.preKeys.isNotEmpty())
+    // Копією користується вже інший пристрій: новий вхід має власні ключі
+    val later = bob.send("після виходу", "b", "2", millis = clock())
+    val fresh = Store(File(directory, "fresh.db")); fresh.setOldKeys(keys)
+    assertEquals("після виходу", (OldKeys(fresh, keys.device).open(BOB, later.sealed!!) as Opened.Text).text)
+    try { Backup.open(out, "інший", ME); fail() } catch (_: Backup.WrongPassphrase) { }
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")
