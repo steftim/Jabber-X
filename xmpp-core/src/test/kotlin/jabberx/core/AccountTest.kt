@@ -767,6 +767,31 @@ class AccountTest {
     val open = chat(ROOM); usePgp(open.id); send(open.id, "публічно"); assertTrue("open to anyone" in lastError()); assertTrue(transport.introduced.none { it.startsWith(ROOM) })
   }
 
+  @Test fun openPgpFilesAndKeyFilesAreRead() {
+    val bob = PgpPerson(BOB); signInEncrypted(); roster(BOB); val c = chat(BOB); request(CreatePgpKey())
+    fun load(name: String, data: ByteArray): TdApi.Message {
+      val url = "https://files.example.org/x/$name"; FakeWeb.files[url] = data; receiveFile(BOB, url, "application/octet-stream", name)
+      return seen<TdApi.UpdateNewMessage>().last().message
+    }
+    fun loaded(f: TdApi.File): File {
+      request(TdApi.DownloadFile(f.id, 1, 0, 0, false)); eventually("завантаження") { (request(TdApi.GetFile(f.id)) as TdApi.File).local.isDownloadingCompleted }
+      return File((request(TdApi.GetFile(f.id)) as TdApi.File).local.path)
+    }
+    // Так файли надсилає monocles: посилання відкрите, вміст зашифровано
+    val photo = (load("кіт.jpg.pgp", PgpCrypto.seal("кіт".toByteArray(), listOf(bob.mine()), bob.key)).content as TdApi.MessagePhoto).photo.sizes.last().photo
+    assertEquals("кіт", loaded(photo).readText())
+    // Не нам: файл лишається як є
+    val foreign = PgpCrypto.seal("ні".toByteArray(), listOf(bob.key.toCertificate()), bob.key)
+    assertArrayEquals(foreign, loaded((load("чуже.txt.pgp", foreign).content as TdApi.MessageDocument).document.document).readBytes())
+    loaded((load("bob.asc", bob.public.toByteArray()).content as TdApi.MessageDocument).document.document)
+    usePgp(c.id); send(c.id, "маю ключ"); assertEquals("маю ключ", bob.read(transport.sealed.last()))
+    // Наш файл: ключ до нього їде всередині зашифрованого повідомлення
+    val count = transport.sealed.size; sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("звіт.txt").path))); eventually("надсилання") { transport.sealed.size > count }
+    val link = SealedFile.parse(bob.read(transport.sealed.last()))!!; assertFalse("звіт" in link.url)
+    val sealed = File(directory, "a").apply { writeBytes(FakeWeb.files[link.url]!!) }; val opened = File(directory, "b"); link.open(sealed, opened)
+    assertArrayEquals(sourceFile("звіт.txt").readBytes(), opened.readBytes()); assertTrue(transport.sent.none { it.third.startsWith("http") })
+  }
+
   private fun act(m: ChatMessage) { transport.listener.onMessage(m); settle() }
   private fun action(peer: String = BOB, outgoing: Boolean = false, id: String = "act${tick++}", body: String = "", number: String = "", millis: Long = System.currentTimeMillis(),
     replaces: String = "", retracts: String = "", reactsTo: String = "", reactions: List<String> = emptyList(), nick: String = "", moderated: Boolean = false, occupant: String = "", reply: Reply? = null) =

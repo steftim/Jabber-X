@@ -610,6 +610,10 @@ class Account(
 
   override val isOnline get() = isConnected
 
+  override fun pgpOpener(): ((File, File) -> Unit)? = pgp.own?.let { key ->
+    { from, to -> from.inputStream().buffered().use { input -> to.outputStream().buffered().use { PgpCrypto.open(input, it, key, emptyList()) } } }
+  }
+
   override fun onUploaded(file: FileRow) {
     for (m in store.messagesWithFile(file.id)) if (m.state == Store.PENDING) store.setText(m, file.url)
     flushPending()
@@ -623,6 +627,9 @@ class Account(
   override fun onFileReady(file: FileRow) {
     waitingFiles.remove(file.id)?.invoke(file)
     examine(file)
+    // Ключ співрозмовника міг прийти й файлом: так його надсилають інші програми
+    if (file.size in 1..MAX_KEY_FILE && file.name.substringAfterLast('.').lowercase() in KEY_FILES)
+      store.messagesWithFile(file.id).firstOrNull { !it.outgoing }?.let { m -> learnKey(m, try { File(file.path).readBytes() } catch (_: java.io.IOException) { return@let }) }
   }
 
   /** Відкритий ключ від автора повідомлення. Довіряти йому чи ні, вирішує людина. */
@@ -1061,8 +1068,12 @@ class Account(
   }
 
   internal fun mediaOf(a: Attachment): Media {
-    val file = files.remote(a.url, a.name, a.mime, a.size)
-    return Media(Media.kindOf(a.mime, a.name), file.id, a.width, a.height, ((a.millis + 500) / 1000).toInt())
+    // Файл OpenPGP показується тим, чим стане після відкриття
+    val inner = a.name.takeIf { Files.isPgp(a.url) && pgp.own != null && it.endsWith(".pgp", true) }?.dropLast(4)?.ifEmpty { null }
+    val name = inner ?: a.name
+    val mime = inner?.let(SyncFunctions::mimeType) ?: a.mime
+    val file = files.remote(a.url, name, mime, a.size)
+    return Media(Media.kindOf(mime, name), file.id, a.width, a.height, ((a.millis + 500) / 1000).toInt())
   }
 
   // Позначки доставки й прочитання
@@ -1888,6 +1899,8 @@ class Account(
     private const val CLOCK_MARGIN = 3_600_000L
     private const val CLOCK_ERROR = 300_000L
     private const val ENCRYPT = "omemo"
+    private const val MAX_KEY_FILE = 1024L * 1024
+    private val KEY_FILES = setOf("asc", "gpg", "pgp", "key")
     private const val AVATAR_OPEN = "avatar_open"
     private const val ARCHIVE_LAST = "archive_last"
     private const val ARCHIVE_TIME = "archive_time"

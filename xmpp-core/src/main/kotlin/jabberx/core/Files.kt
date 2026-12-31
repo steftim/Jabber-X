@@ -40,6 +40,8 @@ class Files(
     fun onUploaded(file: FileRow)
     fun onUploadFailed(fileId: Int, error: String)
     val isOnline: Boolean
+    /** Відкриває файл OpenPGP; null, якщо власного ключа немає. Виконується поза потоком ядра. */
+    fun pgpOpener(): ((from: File, to: File) -> Unit)?
   }
 
   /** Що відбувається з файлом зараз. */
@@ -310,7 +312,13 @@ class Files(
     return file(id)
   }
 
-  private fun startDownload(f: FileRow, w: Work): Unit = work {
+  private fun startDownload(f: FileRow, w: Work) {
+    // monocles надсилає такі файли простим посиланням, не загортаючи в зашифроване повідомлення
+    val pgp = if (isPgp(f.url)) owner.pgpOpener() else null
+    work { load(f, w, pgp) }
+  }
+
+  private fun load(f: FileRow, w: Work, pgp: ((File, File) -> Unit)?) {
     val part = File(target(f).path + ".part")
     val sealed = SealedFile.parse(f.url)
     val error = try {
@@ -325,6 +333,16 @@ class Files(
           opened.delete()
           if (e !is Cancelled) part.delete()
           throw e
+        }
+      } else if (pgp != null) {
+        val opened = File(target(f).path + ".opened")
+        try {
+          pgp(part, opened)
+          if (!opened.renameTo(part)) throw IOException("The file can’t be saved")
+        } catch (e: Exception) {
+          // Не для нашого ключа або зовсім не OpenPGP: лишається таким, яким прийшов
+          Log.w(TAG, "Файл OpenPGP: ${e.javaClass.simpleName}: ${e.message}")
+          opened.delete()
         }
       }
       null
@@ -455,6 +473,7 @@ class Files(
 
   companion object {
     const val AVATAR = "avatar:"
+    fun isPgp(url: String) = !SealedFile.isLink(url) && url.substringBefore('?').endsWith(".pgp", true)
     private const val DEFAULT_MIME = "application/octet-stream"
     private const val ATTEMPTS = 3
   }
