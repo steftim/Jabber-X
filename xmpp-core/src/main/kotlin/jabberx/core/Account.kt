@@ -61,7 +61,8 @@ class Account(
   private val folders = Folders(this)
   internal val omemo = Omemo(this, Scheme.OMEMO)
   internal val pq = Omemo(this, Scheme.PQ)
-  private fun stack(mode: Int) = when (mode) { Omemo.PQ -> pq; else -> omemo }
+  internal val pgp = Pgp(this)
+  private fun stack(mode: Int) = when (mode) { Omemo.PQ -> pq; Omemo.PGP -> pgp; else -> omemo }
   /** Чи шифрувати чати, для яких людина нічого не вибрала. */
   internal var encryptsByDefault: Boolean
     get() = store.option(ENCRYPT) != "false"
@@ -108,6 +109,7 @@ class Account(
   fun start(ready: Transport?, relay: EventRelay) {
     transport = ready ?: Core.transportFactory.create(credentials(row), relay)
     relay.attach(this)
+    pgp.introduce()
     if (ready == null) connect() else onOnline(false)
   }
 
@@ -292,6 +294,8 @@ class Account(
   override fun onPresence(jid: String, online: Boolean) {
     store.peer(jid)?.let { setOnline(it.id, online) }
   }
+
+  override fun onSigned(jid: String, signed: String, status: String) = pgp.onSigned(jid, signed, status)
 
   override fun onRoster(items: List<RosterItem>) = store.transaction {
     val present = HashSet<String>()
@@ -494,6 +498,7 @@ class Account(
     val media = m.media
     // Завантаження відкриває нашу IP-адресу власникові сервера, тому від незнайомців показується саме посилання
     val f = if (media != null && (m.outgoing || m.chatId < 0 || m.chatId == me.id || store.peer(m.chatId)?.inRoster == true)) files.file(media.file) else null
+    if (media == null) Pgp.keyIn(m.text)?.let { return TdApi.MessageText(plain("🔑 OpenPGP key\n" + it.uppercase().chunked(4).joinToString(" ")), null, null) }
     if (media == null || f == null) return TdApi.MessageText(Styling.decode(m.text, m.isPlain), null, null)
     val row = store.file(media.file)!!
     val none = plain("")
@@ -620,6 +625,12 @@ class Account(
     examine(file)
   }
 
+  /** Відкритий ключ від автора повідомлення. Довіряти йому чи ні, вирішує людина. */
+  private fun learnKey(m: MessageRow, data: ByteArray) {
+    val author = store.peer(if (m.chatId < 0) m.sender else m.chatId)?.takeIf { it.kind == Store.PERSON } ?: return
+    if (pgp.learn(author.jid, data) > 0) askAboutKeys(m.chatId, false)
+  }
+
   /** Дізнається з самого файлу те, чого не повідомив відправник, і оновлює повідомлення. */
   private fun examine(file: FileRow) {
     val rows = store.messagesWithFile(file.id)
@@ -716,7 +727,8 @@ class Account(
       if (m.stanzaId in handed) continue
       val peer = store.peer(m.chatId)!!
       if (peer.isRoom && !groups.isJoined(peer.id)) continue
-      val plan = planOf(peer)
+      // Власний відкритий ключ не таємниця, і без нього співрозмовник не зможе надіслати свій
+      val plan = planOf(peer).let { if (it !is Encryption.Plan.Encrypt && m.media == null && store.chat(peer.id)!!.encryption == Omemo.PGP && Pgp.keyIn(m.text) == pgp.signer) Encryption.Plan.Plain else it }
       if (plan is Encryption.Plan.Wait) { m.media?.let { files.expectUpload(it.file) }; continue }
       if (plan is Encryption.Plan.Fail) {
         m.media?.let { files.cancelUpload(it.file) }
@@ -929,6 +941,7 @@ class Account(
     val firstUnread = HashMap<Long, Long?>()
     val batch = Changes.Batch()
     val marks = ArrayList<ChatMessage>()
+    val keys = ArrayList<MessageRow>()
     receipts.clear()
     store.transaction {
       for (raw in if (isHistory) list.asReversed() else list) {
@@ -955,8 +968,9 @@ class Account(
         }
         val row = insert(peer, m, origin, neighbors) ?: continue
         fresh += row
+        if (!row.outgoing && Pgp.hasKey(m.body)) keys += row
         // Відповідати слабше, ніж написали нам, не можна навіть незнайомцеві
-        if (!isHistory && m.sealed != null && encryptsByDefault && m.body != Omemo.UNREADABLE && m.body != Omemo.DISTRUSTED && store.chat(peer.id)?.encryption == Omemo.AUTO) setEncryption(peer.id, m.encryption)
+        if (!isHistory && m.sealed != null && !m.sealed.isPgp && encryptsByDefault && m.body !in Pgp.PROBLEMS && store.chat(peer.id)?.encryption == Omemo.AUTO) setEncryption(peer.id, m.encryption)
         if (row.outgoing && !isHistory) readInbox(peer.id, row.id)
       }
       if (isHistory) for ((chatId, rows) in fresh.groupBy { it.chatId }) {
@@ -980,6 +994,7 @@ class Account(
     batch.edited.filter { it !in new }.forEach { (chatId, id) -> changes.emitEdited(chatId, id) }
     batch.reacted.filter { it !in new }.forEach { (chatId, id) -> changes.emitReactions(chatId, id) }
     if (isSynced && isConnected) for (scheme in list.mapNotNull { it.sealed?.scheme }.distinct()) stack(scheme.mode).settle()
+    keys.forEach { learnKey(it, it.text.toByteArray()) }
     if (origin == Origin.LIVE) fresh.filter { it.isEncrypted }.map { it.chatId }.distinct().forEach { askAboutKeys(it, false) }
     if (fresh.isEmpty()) return
     updateCounters()
@@ -1473,7 +1488,7 @@ class Account(
         val mode = peer?.let { store.chat(it.id)!!.encryption }
         if (peer != null) stack(mode!!).describe(peer, reply)
         // Без чату: власні пристрої й ключі всіх видів
-        else omemo.describe(null) { a -> pq.describe(null) { b -> reply(ChatEncryption(a.mode, a.problem, a.keys + b.keys, a.hasPostQuantum)) } }
+        else omemo.describe(null) { a -> pq.describe(null) { b -> pgp.describe(null) { c -> reply(ChatEncryption(a.mode, a.problem, a.keys + b.keys + c.keys, a.hasPostQuantum)) } } }
       }
       is RemoveOwnKey -> if (isConnected) (if (q.mode == Omemo.PQ) pq else omemo).removeOwn(q.device, done) else reply(invalid("No connection"))
       is SetAvatarOpen -> if (!isConnected) reply(invalid("No connection")) else transport?.setAvatarOpen(q.isOpen, later { error ->
@@ -1551,6 +1566,16 @@ class Account(
 
   private val notFound = TdApi.Error(404, "Not Found")
   private fun invalid(text: String) = TdApi.Error(400, text)
+  private inline fun pgpRequest(block: () -> TdApi.Object): TdApi.Object = try {
+    block()
+  } catch (_: PgpCrypto.WrongPassphrase) {
+    TdApi.Error(ImportPgpKey.ERROR_PASSPHRASE, "Wrong passphrase")
+  } catch (e: IllegalArgumentException) {
+    invalid(e.message ?: "The key can’t be used")
+  } catch (e: Exception) {
+    Log.w("jabberx", "OpenPGP", e)
+    invalid("The key can’t be used")
+  }
 
   /** Повертає null, якщо запит невідомий. */
   fun handle(q: TdApi.Function<*>): TdApi.Object? = when (q) {
@@ -1706,11 +1731,29 @@ class Account(
     }
 
     is SetChatEncryption -> withChat(q.chatId) {
-      setEncryption(it.id, q.mode.coerceIn(Omemo.OFF, Omemo.PQ))
+      setEncryption(it.id, q.mode.coerceIn(Omemo.OFF, Omemo.PGP))
+      pgp.introduce(it.id)
       flushPending()
       TdApi.Ok()
     }
     is SetKeyTrust -> if (stack(q.mode).setTrust(q.jid, q.device, q.trust)) TdApi.Ok() else notFound
+    is CreatePgpKey -> pgpRequest { pgp.create(); TdApi.Ok() }
+    is ImportPgpKey -> pgpRequest { pgp.import(q.data, q.passphrase); TdApi.Ok() }
+    is ExportPgpKey -> pgp.own?.let { key -> pgpRequest { TdApi.Text(if (q.passphrase.isEmpty()) PgpCrypto.publicText(key) else PgpCrypto.exportKey(key, q.passphrase)) } } ?: notFound
+    is DeletePgpKey -> { pgp.delete(); TdApi.Ok() }
+    is AddPgpKey -> {
+      val peer = store.peer(q.chatId)
+      if (peer == null || store.chat(q.chatId) == null) notFound
+      else if (peer.kind != Store.PERSON || peer.id == me.id) invalid("Open the chat with the owner of the key to add it")
+      else if (pgp.learn(peer.jid, q.data) == 0) invalid("There is no OpenPGP public key here that can be used for encryption")
+      else { askAboutKeys(q.chatId, false); TdApi.Ok() }
+    }
+    is SendPgpKey -> {
+      val key = pgp.own
+      if (store.chat(q.chatId) == null) notFound
+      else if (key == null) invalid("You have no OpenPGP key yet")
+      else TdApi.Messages(1, arrayOf(send(q.chatId, PgpCrypto.publicText(key).trim())))
+    }
     is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true")
     is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; knownChats.toList().forEach(::showEncryption); flushPending(); TdApi.Ok() }
     is TdApi.GetScopeNotificationSettings -> scopeSettings(q.scope)

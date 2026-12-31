@@ -55,6 +55,7 @@ internal class Groups(private val a: Account) {
     return (l.members.filterValues { it < Rank.NONE }.keys + l.occupants.values.map { it.jid } - a.me.jid).sorted()
   }
 
+  fun nickIn(id: Long) = live[id]?.nick?.ifEmpty { null }
   fun isJoined(id: Long) = live[id]?.isJoined == true
   private fun jid(id: Long) = store.peer(id)!!.jid
   private fun idOf(room: String) = store.peer(room)?.takeIf { it.isRoom }?.id

@@ -110,6 +110,7 @@ class EventRelay : TransportListener {
   }
   override fun onRoster(items: List<RosterItem>) = relay { it.onRoster(items) }
   override fun onPresence(jid: String, online: Boolean) = relay { it.onPresence(jid, online) }
+  override fun onSigned(jid: String, signed: String, status: String) = relay { it.onSigned(jid, signed, status) }
   override fun onSubscriptionRequest(jid: String) = relay { it.onSubscriptionRequest(jid) }
   override fun onMessage(message: ChatMessage) {
     Core.stayAwake(10_000)

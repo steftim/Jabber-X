@@ -58,10 +58,10 @@ data class ChatMessage(
   val sealed: Sealed? = null,
   /** Частина тексту, додана для клієнтів без підтримки відповідей: у зашифрованому тексті її видно лише після відкриття. */
   val quoteRange: IntRange? = null,
-  /** Ключ особистості пристрою, який зашифрував повідомлення; відомий лише для PQ-OMEMO2. */
+  /** Ключ особистості пристрою, який зашифрував повідомлення (PQ-OMEMO2), або відбиток ключа, яким його підписано (OpenPGP). */
   val signer: String = "",
 ) {
-  /** Одне зі значень Omemo: OFF, ON або PQ. */
+  /** Одне зі значень Omemo: OFF, ON, PQ або PGP. */
   val encryption get() = if (sealed == null) Omemo.OFF else sealed.scheme.mode
   val isAction get() = replaces.isNotEmpty() || retracts.isNotEmpty() || reactsTo.isNotEmpty()
 }
@@ -88,19 +88,23 @@ enum class Scheme(val mode: Int) {
   OMEMO(1),
   /** PQ-OMEMO2 із monocles: стійкий до квантових комп'ютерів і шифрує також усе, що супроводжує текст. */
   PQ(2),
+  /** OpenPGP (XEP-0027): шифрує лише текст, ключі спільні для всіх пристроїв людини. */
+  PGP(3),
 }
 
 /** Зашифроване повідомлення: спільний ключ, закритий окремо для кожного пристрою. */
 class Sealed(val device: Int, val keys: List<Key>, val iv: ByteArray, val payload: ByteArray?, /** Лише для PQ-OMEMO2. */ val pq: Pq? = null,
   /** Лише налагоджує сеанс, показувати нічого. У прийнятих PQ-OMEMO2 це видно тільки після відкриття. */
-  val isService: Boolean = payload == null) {
+  val isService: Boolean = payload == null,
+  /** OpenPGP: усе повідомлення в [payload], пристроїв і ключів тут немає. */
+  val isPgp: Boolean = false) {
   /** [jid]: чий це пристрій; у звичайному OMEMO не передається. */
   class Key(val device: Int, val isPreKey: Boolean, val data: ByteArray, val jid: String = "")
   class Pq(val commit: ByteArray?, val auth: Auth?)
   /** Підпис початку сеансу обома ключами особистості. */
   class Auth(val key: ByteArray, val signature: ByteArray, val identitySignature: ByteArray)
 
-  val scheme get() = if (pq == null) Scheme.OMEMO else Scheme.PQ
+  val scheme get() = if (isPgp) Scheme.PGP else if (pq == null) Scheme.OMEMO else Scheme.PQ
 }
 
 /** Відкриті ключі пристрою, з яких починається сеанс. */
@@ -153,6 +157,8 @@ interface TransportListener {
   fun onOffline(failure: ConnectFailure?)
   fun onRoster(items: List<RosterItem>)
   fun onPresence(jid: String, online: Boolean)
+  /** Присутність людини з підписом OpenPGP (XEP-0027). [status]: підписаний текст. */
+  fun onSigned(jid: String, signed: String, status: String)
   fun onSubscriptionRequest(jid: String)
   fun onMessage(message: ChatMessage)
   fun onArchivePage(queryId: String, page: ArchivePage)
@@ -190,6 +196,10 @@ interface Transport {
   fun removeContact(jid: String)
   fun approveSubscription(jid: String)
   fun setActive(active: Boolean)
+  /** Підпис OpenPGP, який додається до присутності для контактів; null: прибрати. */
+  fun setSigned(signed: String?)
+  /** Показує той самий підпис учасникам кімнати. */
+  fun introduce(room: String, nick: String)
   /** Просить сервер будити додаток через його шлюз сповіщень. [done] отримує адресу шлюзу та причину відмови. */
   fun enablePush(node: String, done: (service: String, error: String) -> Unit)
   fun disablePush(service: String, node: String)

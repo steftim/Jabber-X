@@ -41,6 +41,9 @@ internal class Changes(private val a: Account) {
 
   /** Повідомлення PQ-OMEMO2 змінює лише власник того самого ключа, інакше підмінити його міг би сервер. */
   private fun isSignedFor(m: MessageRow, encryption: Int, signer: String) = m.encryption != Omemo.PQ || encryption == Omemo.PQ && signer == m.signer
+  /** Те саме для тексту. Підписане OpenPGP теж змінює лише власник ключа; видалення ж у ньому завжди відкриті, тож тут не йдеться про них. */
+  private fun isEditSafe(m: MessageRow, encryption: Int, signer: String) =
+    isSignedFor(m, encryption, signer) && (m.encryption != Omemo.PGP || m.signer.isEmpty() || encryption == Omemo.PGP && signer == m.signer)
   private fun isReactionSafe(target: MessageRow?, encryption: Int) = target?.encryption != Omemo.PQ || encryption == Omemo.PQ
 
   /** false: дію треба показати як звичайне повідомлення. */
@@ -85,7 +88,7 @@ internal class Changes(private val a: Account) {
   private fun edit(id: Long, m: ChatMessage, outgoing: Boolean, sender: Long, isHistory: Boolean, isBusy: Boolean, batch: Batch): Boolean {
     if (m.body.isEmpty() || isBusy) return true
     val rows = store.byRef(id, m.replaces)
-    val row = rows.firstOrNull { isAuthor(it, outgoing, sender, m.occupant) && isSignedFor(it, m.encryption, m.signer) }
+    val row = rows.firstOrNull { isAuthor(it, outgoing, sender, m.occupant) && isEditSafe(it, m.encryption, m.signer) }
     val aliases = listOf(m.stanzaId, m.archiveId).filter { it.isNotEmpty() }
     if (row == null) {
       // Чуже повідомлення виправити не можна, але сам текст не ховаємо
@@ -114,7 +117,7 @@ internal class Changes(private val a: Account) {
 
   /** Застосовує до щойно доданого повідомлення те, що надійшло раніше за нього; null: його вже прибрано. */
   fun settle(row: MessageRow): MessageRow? {
-    val waiting = store.takeWaiting(row).filter { it.isModerated || isAuthor(row, it.outgoing, it.sender, it.occupant) && isSignedFor(row, it.encryption, it.signer) }
+    val waiting = store.takeWaiting(row).filter { it.isModerated || isAuthor(row, it.outgoing, it.sender, it.occupant) && (if (it.isRetraction) isSignedFor(row, it.encryption, it.signer) else isEditSafe(row, it.encryption, it.signer)) }
     if (waiting.any { it.isRetraction }) {
       store.deleteMessage(row.chatId, row.id)
       return null

@@ -80,6 +80,7 @@ class ChatEncryption(
     const val OFF = Omemo.OFF
     const val OMEMO = Omemo.ON
     const val POST_QUANTUM = Omemo.PQ
+    const val OPENPGP = Omemo.PGP
   }
 }
 
@@ -156,4 +157,45 @@ class SetEncryptByDefault(@JvmField val isEnabled: Boolean) : TdApi.Function<TdA
 class SetAvatarOpen(@JvmField val isOpen: Boolean) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a78000d
   override fun toString() = "SetAvatarOpen { isOpen = $isOpen }"
+}
+
+// OpenPGP
+
+/** Створює власний ключ OpenPGP. Якщо він уже є, відповіддю буде помилка. */
+class CreatePgpKey : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780012
+  override fun toString() = "CreatePgpKey { }"
+}
+
+/** Бере власний закритий ключ з іншої програми. */
+class ImportPgpKey(@JvmField val data: ByteArray, @JvmField val passphrase: String) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780013
+  override fun toString() = "ImportPgpKey { }"
+  companion object {
+    /** Код помилки: пароль ключа неправильний або його не вказано. */
+    const val ERROR_PASSPHRASE = 412
+  }
+}
+
+/** Власний ключ текстом. З паролем: закритий, захищений цим паролем; без нього: лише відкрита частина. */
+class ExportPgpKey(@JvmField val passphrase: String) : TdApi.Function<TdApi.Text>() {
+  override fun getConstructor() = 0x6a780014
+  override fun toString() = "ExportPgpKey { isPrivate = ${passphrase.isNotEmpty()} }"
+}
+
+class DeletePgpKey : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780015
+  override fun toString() = "DeletePgpKey { }"
+}
+
+/** Додає відкритий ключ співрозмовника. Довіряти йому чи ні, вирішується окремо: [SetKeyTrust]. */
+class AddPgpKey(@JvmField val chatId: Long, @JvmField val data: ByteArray) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780016
+  override fun toString() = "AddPgpKey { chatId = $chatId }"
+}
+
+/** Надсилає в чат власний відкритий ключ. Відповідь: надіслане повідомлення. */
+class SendPgpKey(@JvmField val chatId: Long) : TdApi.Function<TdApi.Messages>() {
+  override fun getConstructor() = 0x6a780017
+  override fun toString() = "SendPgpKey { chatId = $chatId }"
 }

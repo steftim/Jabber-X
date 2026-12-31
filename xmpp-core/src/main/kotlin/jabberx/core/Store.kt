@@ -166,6 +166,12 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE folders(id INTEGER PRIMARY KEY AUTOINCREMENT, place INTEGER NOT NULL, data TEXT NOT NULL)")
       version = 7
     }
+    if (version < 8) inTransaction {
+      // Закритий ключ OpenPGP лежить зашифрованим ключем пристрою, як і пароль
+      execSQL("CREATE TABLE pgp_secret(one INTEGER PRIMARY KEY CHECK(one=1), record BLOB NOT NULL)")
+      execSQL("CREATE TABLE pgp_keys(jid TEXT NOT NULL, device INTEGER NOT NULL, fingerprint TEXT NOT NULL, record BLOB NOT NULL, trust INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(jid, device)) WITHOUT ROWID")
+      version = 8
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -536,6 +542,16 @@ class Store(private val file: File) {
   }
   val omemo = Peers("omemo")
   val pq = Peers("pq")
+
+  // OpenPGP
+
+  fun pgpSecret() = blob("SELECT record FROM pgp_secret")
+  fun hasPgpSecret() = pgpSecret() != null
+  fun setPgpSecret(record: ByteArray?) = if (record == null) run("DELETE FROM pgp_secret") else run("INSERT OR REPLACE INTO pgp_secret VALUES(1,?)", record)
+  fun pgpKeys(jid: String) = list("SELECT jid,device,fingerprint,record,trust FROM pgp_keys WHERE jid=? ORDER BY device", jid) {
+    PgpKeyRow(it.getString(0), it.getInt(1), it.getString(2), it.getBlob(3), KeyTrust.entries[it.getInt(4)])
+  }
+  fun setPgpKey(k: PgpKeyRow) = run("INSERT OR REPLACE INTO pgp_keys VALUES(?,?,?,?,?)", k.jid, k.device, k.fingerprint, k.data, k.trust.ordinal)
 
   // PQ-OMEMO2
 

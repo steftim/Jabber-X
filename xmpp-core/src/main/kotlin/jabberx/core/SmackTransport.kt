@@ -187,7 +187,11 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     c.addSyncStanzaListener({ stanza -> onMessage(stanza as Message) }, StanzaTypeFilter.MESSAGE)
     c.addSyncStanzaListener({ stanza ->
       val p = stanza as Presence
-      if (!rooms.onPresence(p)) rooms.onVCardHash(p)
+      if (!rooms.onPresence(p)) {
+        rooms.onVCardHash(p)
+        val from = p.from?.asBareJid()
+        if (from != null && p.type == Presence.Type.available) PgpXml.signed(p)?.let { listener.onSigned(from.toString(), it, p.status.orEmpty()) }
+      }
     }, StanzaTypeFilter.PRESENCE)
     // Кінець сторінки архіву має оброблятися після її повідомлень, тому той самий впорядкований шлях
     c.addSyncStanzaListener({ stanza -> onIq(stanza as IQ) }, StanzaTypeFilter.IQ)
@@ -210,7 +214,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
         // Без підтримки на сервері відповіддю буде помилка, вона нічого не змінює
         if (!resumed) connection.sendIqRequestAsync(Carbon.Enable())
         // Присутність надсилається останньою: після неї сервер віддає накопичені повідомлення
-        if (!resumed) connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().ofType(Presence.Type.available).build())
+        if (!resumed) connection.sendStanza(presence().build())
         if (!resumed) rooms.loadBookmarks()
         listener.onOnline(resumed)
       }
@@ -221,6 +225,19 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       }
     })
     return c
+  }
+
+  @Volatile private var signed: String? = null
+  private fun presence() = connection.stanzaFactory.buildPresenceStanza().ofType(Presence.Type.available).also { p -> signed?.let { p.addExtension(PgpXml.signed(it)) } }
+
+  override fun setSigned(signed: String?) = run("setSigned") {
+    if (this.signed == signed) return@run
+    this.signed = signed
+    if (connection.isAuthenticated) connection.sendStanza(presence().build())
+  }
+
+  override fun introduce(room: String, nick: String) = run("introduce") {
+    connection.sendStanza(presence().to(JidCreate.fullFrom("$room/$nick")).build())
   }
 
   private fun publishRoster(roster: Roster) = listener.onRoster(roster.entries.map(::rosterItem))
@@ -307,7 +324,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       sealed = sealed, quoteRange = extra.quoteRange)
   }
 
-  private fun sealed(message: Message) = if (PqXml.isIn(message)) PqXml.read(message) else OmemoXml.read(message)
+  private fun sealed(message: Message) = if (PqXml.isIn(message)) PqXml.read(message) else OmemoXml.read(message) ?: PgpXml.read(message)
 
   override fun moderate(room: String, id: String, done: (String?) -> Unit) = run("moderate", { done(it) }) { rooms.moderate(room, id, done) }
 

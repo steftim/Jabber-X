@@ -139,11 +139,12 @@ internal object Annotations {
     val reply = o.reply
     val quote = quoteOf(o)
     if (o.sealed == null) m.setBody(text(o)) else {
-      m.addExtension(OmemoXml.write(o.sealed))
+      val isPgp = o.sealed.isPgp
+      m.addExtension(if (isPgp) PgpXml.write(o.sealed) else OmemoXml.write(o.sealed))
       m.addExtension(StoreHint.INSTANCE)
       if (o.sealed.payload == null) return
-      m.addExtension(OmemoXml.method())
-      m.setBody(OmemoXml.FALLBACK)
+      m.addExtension(if (isPgp) PgpXml.method() else OmemoXml.method())
+      m.setBody(if (isPgp) PgpXml.FALLBACK else OmemoXml.FALLBACK)
     }
     if (reply != null) m.addExtension(element("reply", REPLY).addAttribute("to", reply.to).addAttribute("id", reply.id).build())
     if (quote.isNotEmpty()) {

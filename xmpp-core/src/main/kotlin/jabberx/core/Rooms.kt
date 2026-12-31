@@ -92,6 +92,8 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     if (p.type == Presence.Type.available) {
       val item = user.item
       listener.onOccupant(room, Occupant(nick, item?.jid?.asBareJid()?.toString().orEmpty(), rank(item?.affiliation), item?.role != MUCRole.visitor && item?.role != MUCRole.none, vCardHash(p)))
+      val jid = item?.jid?.asBareJid()
+      if (jid != null && !isSelf) PgpXml.signed(p)?.let { listener.onSigned(jid.toString(), it, p.status.orEmpty()) }
       if (isSelf && joining.remove(room)) listener.onRoomJoined(room, nick, MUCUser.Status.ROOM_CREATED_201 in user.status)
       return true
     }

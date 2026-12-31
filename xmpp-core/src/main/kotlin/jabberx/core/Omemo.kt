@@ -324,6 +324,8 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
     const val ON = 1
     /** PQ-OMEMO2. */
     const val PQ = 2
+    /** OpenPGP (XEP-0027). Вмикає його лише сама людина. */
+    const val PGP = 3
     private const val CHECKED = "pq_checked"
     private const val DAY = 24L * 3600 * 1000
     const val UNREADABLE = "🔒 This message is encrypted and can’t be read on this device."

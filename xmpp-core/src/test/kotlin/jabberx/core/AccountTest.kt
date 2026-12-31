@@ -119,6 +119,10 @@ class AccountTest {
     override fun removeContact(jid: String) {}
     override fun approveSubscription(jid: String) { approved.add(jid) }
     override fun setActive(active: Boolean) {}
+    @Volatile var signature: String? = null
+    val introduced = CopyOnWriteArrayList<String>()
+    override fun setSigned(signed: String?) { signature = signed }
+    override fun introduce(room: String, nick: String) { introduced.add("$room/$nick") }
     val pushes = CopyOnWriteArrayList<String>()
     override fun enablePush(node: String, done: (String, String) -> Unit) { pushes.add("+$node"); if (node == "bad") done("", "no gateway") else done("push.example.org", "") }
     override fun disablePush(service: String, node: String) { pushes.add("-$node@$service") }
@@ -670,6 +674,99 @@ class AccountTest {
   // Відповіді, виправлення, реакції, видалення
 
   private val BOB = "bob@example.org"
+  // OpenPGP
+
+  /** Співрозмовник з іншою програмою: ключ існує лише в нього. */
+  private inner class PgpPerson(val jid: String) {
+    val key = PgpCrypto.generate(jid)
+    val fingerprint = PgpCrypto.fingerprint(key)
+    val public = PgpCrypto.publicText(key)
+    /** Ключ нашого облікового запису так, як його отримала б ця людина. */
+    fun mine() = PgpCrypto.certificates((request(ExportPgpKey("")) as TdApi.Text).text.toByteArray()).single()
+    fun open(o: Outgoing) = PgpCrypto.openText(String(o.sealed!!.payload!!), key, listOf(mine()))
+    fun read(o: Outgoing): String { assertEquals(Scheme.PGP, o.sealed!!.scheme); return open(o).let { assertEquals(PgpCrypto.Signature.GOOD, it.signature); String(it.data) } }
+    fun send(text: String, id: String = "g${tick++}", replaces: String = "", by: org.bouncycastle.openpgp.api.OpenPGPKey = key, peer: String = jid) =
+      ChatMessage(peer, false, id, "", "", System.currentTimeMillis(), replaces = replaces, isRoom = "@rooms." in peer, nick = if ("@rooms." in peer) jid.substringBefore('@') else "",
+        author = if ("@rooms." in peer) jid else "", sealed = Sealed(0, emptyList(), ByteArray(0), PgpCrypto.sealText(text, listOf(mine()), by).toByteArray(), isPgp = true))
+  }
+  private fun usePgp(chatId: Long) = request(SetChatEncryption(chatId, ChatEncryption.OPENPGP))
+  private fun trust(p: PgpPerson, trust: KeyTrust) = assertTrue(request(SetKeyTrust(p.jid, p.fingerprint.take(8).toLong(16).toInt() and Int.MAX_VALUE, ChatEncryption.OPENPGP, trust)) is TdApi.Ok)
+
+  @Test fun openPgpChatWaitsForEveryKeyToBeConfirmed() {
+    trustsNewKeys = false
+    val bob = PgpPerson(BOB); signInEncrypted(); roster(BOB); val c = chat(BOB)
+    assertNull(transport.signature); assertTrue(request(ExportPgpKey("")) is TdApi.Error)
+    // Без власного ключа нічого не йде, але людину питають, що робити
+    usePgp(c.id); send(c.id, "рано"); assertTrue(transport.sent.isEmpty()); assertTrue("no OpenPGP key" in lastError()); assertEquals(1, seen<UpdateCannotEncrypt>().size)
+    assertTrue(request(CreatePgpKey()) is TdApi.Ok); assertTrue(request(CreatePgpKey()) is TdApi.Error)
+    assertEquals(PgpCrypto.Signature.GOOD, PgpCrypto.signer(transport.signature!!, "", listOf(bob.mine()))!!.second)
+    // Номер ключа з присутності допомагає зрозуміти, якого саме ключа бракує
+    transport.listener.onSigned(BOB, PgpCrypto.sign("тут", bob.key), "тут"); settle()
+    send(c.id, "ще рано"); assertTrue(lastError(), bob.fingerprint.takeLast(16).uppercase().chunked(4).joinToString(" ") in lastError())
+    // Власний ключ надсилається й тоді, коли шифрувати ще нема для кого
+    request(SendPgpKey(c.id)).let { assertTrue(it.toString(), it is TdApi.Messages) }; assertEquals(PgpCrypto.fingerprint(bob.mine()), Pgp.keyIn(transport.sent.single().third))
+    // Ключ прийшов повідомленням: видно відбиток, а не стіну літер, і довіри ще немає
+    request(TdApi.OpenChat(c.id)); receive(BOB, "k", bob.public)
+    assertTrue(history(c.id).first(), bob.fingerprint.uppercase().chunked(4).joinToString(" ") in history(c.id).first())
+    assertEquals(bob.fingerprint, seen<UpdateNewKeys>().last().keys.single().fingerprint); assertEquals(ChatEncryption.OPENPGP, seen<UpdateNewKeys>().last().keys.single().mode)
+    send(c.id, "привіт"); assertTrue(transport.sealed.isEmpty()); assertTrue(seen<UpdateNewKeys>().last().isSending)
+    trust(bob, KeyTrust.TRUSTED); assertEquals("привіт", bob.read(transport.sealed.single())); assertTrue(rows(c.id).first().isEncrypted)
+    assertEquals("", encryption(c.id).problem)
+    // Повторно надісланий ключ довіри не скидає, а новий знову питає
+    receive(BOB, "k2", bob.public); send(c.id, "два"); assertEquals("два", bob.read(transport.sealed.last()))
+    val other = PgpPerson(BOB); receive(BOB, "k3", other.public); val count = transport.sealed.size
+    send(c.id, "три"); assertEquals(count, transport.sealed.size)
+    trust(other, KeyTrust.DISTRUSTED); assertEquals("три", bob.read(transport.sealed.last())); assertThrows(Exception::class.java) { other.read(transport.sealed.last()) }
+    // Людина перейшла на ключ, якого в нас немає
+    transport.listener.onSigned(BOB, PgpCrypto.sign("", PgpPerson(BOB).key), ""); settle(); assertTrue("another OpenPGP key" in encryption(c.id).problem)
+  }
+
+  @Test fun openPgpMessagesAreReadAndProtected() {
+    val bob = PgpPerson(BOB); val eve = PgpPerson("eve@example.org"); signInEncrypted(); roster(BOB); val c = chat(BOB)
+    val early = ChatMessage(BOB, false, "e0", "", "", System.currentTimeMillis(), sealed = Sealed(0, emptyList(), ByteArray(0), "x".toByteArray(), isPgp = true))
+    act(early); assertEquals(Pgp.NO_KEY, history(c.id).first())
+    request(CreatePgpKey()); request(AddPgpKey(c.id, bob.public.toByteArray()))
+    act(bob.send("вітаю", "b1")); assertEquals("вітаю", history(c.id).first()); assertTrue(rows(c.id).first().isEncrypted)
+    // Отримане через OpenPGP саме нічого не перемикає
+    assertEquals(ChatEncryption.OMEMO, encryption(c.id).mode)
+    act(bob.send("вітаю всіх", replaces = "b1")); assertEquals("вітаю всіх", history(c.id).first())
+    // Підписане не можна виправити ні відкрито, ні чужим ключем, ні без підпису
+    act(action(replaces = "b1", body = "підробка")); assertEquals("вітаю всіх", history(c.id)[1])
+    act(eve.send("підробка 2", replaces = "b1", peer = BOB)); assertEquals("вітаю всіх", history(c.id).last { "вітаю" in it })
+    // Файл усередині повідомлення
+    val f = SealedFile.create().at("https://files.example.org/z/photo.jpg"); act(bob.send(f.link)); assertTrue(rows(c.id).first().content is TdApi.MessagePhoto)
+    act(bob.send("для іншого").let { it.copy(sealed = Sealed(0, emptyList(), ByteArray(0), PgpCrypto.sealText("ні", listOf(eve.key.toCertificate()), bob.key).toByteArray(), isPgp = true)) })
+    assertEquals(Omemo.UNREADABLE, history(c.id).first())
+    trust(bob, KeyTrust.DISTRUSTED); act(bob.send("недовірене")); assertEquals(Pgp.DISTRUSTED, history(c.id).first())
+    // Чужі ключі: сміття й приватна адреса кімнати
+    assertTrue(request(AddPgpKey(c.id, "дурниця".toByteArray())) is TdApi.Error); assertTrue(request(AddPgpKey(chat(ROOM).id, bob.public.toByteArray())) is TdApi.Error)
+  }
+
+  @Test fun openPgpKeyMovesBetweenDevices() {
+    val bob = PgpPerson(BOB); signInEncrypted(); val c = chat(BOB); request(CreatePgpKey()); val mine = PgpCrypto.fingerprint(bob.mine())
+    val text = (request(ExportPgpKey("пароль")) as TdApi.Text).text; assertTrue("PRIVATE KEY" in text)
+    request(DeletePgpKey()); assertNull(transport.signature); assertTrue(encryption(0).keys.none { it.mode == ChatEncryption.OPENPGP })
+    assertEquals(ImportPgpKey.ERROR_PASSPHRASE, (request(ImportPgpKey(text.toByteArray(), "")) as TdApi.Error).code)
+    assertEquals(400, (request(ImportPgpKey(bob.public.toByteArray(), "")) as TdApi.Error).code)
+    assertTrue(request(ImportPgpKey(text.toByteArray(), "пароль")) is TdApi.Ok); assertEquals(mine, encryption(0).keys.single { it.mode == ChatEncryption.OPENPGP }.fingerprint)
+    // Ключі й вибір переживають перезапуск
+    request(AddPgpKey(c.id, bob.public.toByteArray())); usePgp(c.id); send(c.id, "до"); assertEquals("до", bob.read(transport.sealed.last()))
+    request(TdApi.Close()); open()
+    assertNotNull(transport.signature); send(c.id, "після"); assertEquals("після", bob.read(transport.sealed.last())); assertEquals(mine, bob.open(transport.sealed.last()).signer)
+  }
+
+  @Test fun openPgpRoomNeedsTheKeyOfEveryMember() {
+    val room = "private@rooms.example.org"; val bob = PgpPerson(BOB); signInEncrypted(); request(CreatePgpKey()); val c = chat(room); usePgp(c.id)
+    // Номер ключа в кімнаті видно лише там, де ввімкнено OpenPGP
+    assertEquals(listOf("$room/alice"), transport.introduced.distinct())
+    send(c.id, "рано"); assertTrue("don’t have the OpenPGP key" in lastError())
+    request(AddPgpKey(chat(BOB).id, bob.public.toByteArray())); send(c.id, "усім"); assertEquals("усім", bob.read(transport.sealed.last { it.isRoom }))
+    act(bob.send("і я", peer = room)); assertEquals("і я", history(c.id).first())
+    transport.listener.onOccupant(room, Occupant("carol", "carol@example.org", Rank.MEMBER, true)); settle()
+    val count = transport.sealed.size; send(c.id, "далі"); assertEquals(count, transport.sealed.size); assertTrue("carol" in lastError())
+    val open = chat(ROOM); usePgp(open.id); send(open.id, "публічно"); assertTrue("open to anyone" in lastError()); assertTrue(transport.introduced.none { it.startsWith(ROOM) })
+  }
+
   private fun act(m: ChatMessage) { transport.listener.onMessage(m); settle() }
   private fun action(peer: String = BOB, outgoing: Boolean = false, id: String = "act${tick++}", body: String = "", number: String = "", millis: Long = System.currentTimeMillis(),
     replaces: String = "", retracts: String = "", reactsTo: String = "", reactions: List<String> = emptyList(), nick: String = "", moderated: Boolean = false, occupant: String = "", reply: Reply? = null) =
