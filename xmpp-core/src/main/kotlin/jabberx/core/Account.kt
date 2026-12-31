@@ -1183,7 +1183,7 @@ class Account(
     isSynced = false
     isCaughtUp = false
     val id = ++syncId
-    if (store.option(ARCHIVE_TIME) == null && store.newestMillis() == 0L) {
+    if (store.option(ARCHIVE_TIME) == null && (store.newestMillis() == 0L || store.option(BACKFILL_PAGES) != null)) {
       store.setOption(BACKFILL_PAGES, FIRST_PAGES.toString())
       loadRecent(id, "")
     } else {
@@ -1228,18 +1228,21 @@ class Account(
         if (failure == ArchiveFailure.EXPIRED) store.setOption(BACKFILL_BEFORE, "")
         return@queryArchive finishSync(failure)
       }
+      ingestOlder(page.messages)
+      // Лише після збереження: інакше після збою посередині сторінка не завантажилась би вже ніколи
       if (before.isEmpty()) {
         rememberArchive(page.last)
         isCaughtUp = true
       }
-      ingestOlder(page.messages)
       page.messages.groupBy { it.peer }.forEach { (jid, list) ->
         store.peer(jid)?.let { store.setArchiveFirst(it.id, list.first().archiveId) }
       }
       val left = (store.option(BACKFILL_PAGES)?.toIntOrNull() ?: 0) - 1
       val isLast = page.complete || page.first.isEmpty() || left <= 0
-      store.setOption(BACKFILL_PAGES, left.toString())
-      store.setOption(BACKFILL_BEFORE, if (isLast) "" else page.first)
+      store.transaction {
+        store.setOption(BACKFILL_PAGES, left.toString())
+        store.setOption(BACKFILL_BEFORE, if (isLast) "" else page.first)
+      }
       if (isLast) finishSync() else loadRecent(id, page.first)
     }
   }

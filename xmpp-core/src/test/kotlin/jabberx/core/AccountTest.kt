@@ -20,13 +20,14 @@ class AccountTest {
   /** Архів сервера спільний для всіх з'єднань тесту. */
   private val archive = CopyOnWriteArrayList<ChatMessage>()
   private var oldest = 0
+  @Volatile private var isArchiveSilent = false
 
   private inner class FakeTransport(val credentials: Credentials, val listener: TransportListener) : Transport {
     val delivered = CopyOnWriteArrayList<String>()
     val displayed = CopyOnWriteArrayList<String>()
     val queries = CopyOnWriteArrayList<ArchiveQuery>()
     /** Сервер не відповідає на запити архіву. */
-    var isSilent = false
+    @Volatile var isSilent = isArchiveSilent
     override fun sendDelivered(to: String, stanzaId: String) { delivered.add(stanzaId) }
     override fun sendDisplayed(to: String, stanzaId: String) { displayed.add(stanzaId) }
     override fun queryArchive(query: ArchiveQuery) {
@@ -1801,6 +1802,21 @@ class AccountTest {
     breakTable("account", false)
     assertTrue(signIn() is TdApi.Ok)
     assertFalse(transport.isClosed)
+  }
+
+  @Test fun firstHistoryIsLoadedAgainIfItWasNotSaved() {
+    for (i in 1..250) archived(BOB, "$i")
+    isArchiveSilent = true; signIn()
+    // Нове повідомлення не означає, що історію вже завантажено
+    receive(BOB, "live", "нове")
+    breakTable("messages", true)
+    transport.isSilent = false; reconnect()
+    breakTable("messages", false)
+    isArchiveSilent = false
+    request(TdApi.Close()); open()
+    val c = chat(BOB)
+    assertEquals(251, (request(TdApi.GetChatHistory(c.id, 0, 0, 1, false)) as TdApi.Messages).totalCount)
+    assertEquals(listOf("нове", "250", "249"), history(c.id, limit = 3))
   }
 
   @Test fun logOutErasesEverything() {
