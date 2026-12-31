@@ -185,6 +185,7 @@ static void fastBlurMore(int imageWidth, int imageHeight, int imageStride, void 
         }
     #undef update
     }
+    free(rgb);
 }
 
 static void fastBlur(int imageWidth, int imageHeight, int imageStride, void *pixels, int radius) {
