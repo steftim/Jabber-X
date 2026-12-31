@@ -1843,6 +1843,19 @@ class AccountTest {
     assertEquals(emptyList<String>(), found(TdApi.MessageSenderUser(1)))
   }
 
+  @Test fun searchKnowsHowMuchIsFound() {
+    signIn(); val c = chat(BOB)
+    for (i in 1..45) receive(BOB, "m$i", if (i % 9 == 0) "інше $i" else "слово $i")
+    var from = 0L
+    val sizes = ArrayList<Int>()
+    do {
+      val page = request(TdApi.SearchChatMessages(c.id, null, "СЛОВО", null, from, 0, 20, null)) as TdApi.FoundChatMessages
+      assertEquals(40, page.totalCount)
+      sizes += page.messages.size; from = page.nextFromMessageId
+    } while (from != 0L)
+    assertEquals(40, sizes.sum())
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

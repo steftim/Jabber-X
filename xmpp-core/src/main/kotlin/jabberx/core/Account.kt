@@ -1862,6 +1862,9 @@ class Account(
 
   private fun chats(ids: List<Long>, limit: Int) = TdApi.Chats(ids.size, ids.take(limit).toLongArray())
 
+  /** Останній пошук у чаті та скільки всього він знаходить: наступні сторінки не рахують заново. */
+  private var counted: Pair<List<Any?>, Int>? = null
+
   private fun search(q: TdApi.SearchChatMessages): TdApi.Object {
     val isTextSearch = q.filter == null || q.filter is TdApi.SearchMessagesFilterEmpty
     val kinds = if (isTextSearch) emptyList() else kindsOf(q.filter)
@@ -1870,7 +1873,12 @@ class Account(
     val limit = q.limit.coerceIn(1, 100)
     val from = q.senderId?.let { authorIn(q.chatId, it) ?: return TdApi.FoundChatMessages(0, emptyArray(), 0) }
     val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, q.query.orEmpty(), kinds, from)
-    return TdApi.FoundChatMessages(rows.size, rows.map(::message).toTypedArray(), if (rows.size < limit) 0 else rows.last().id)
+    // Інтерфейс гортає далі, лише поки знає, що знайдено більше, ніж показано
+    val key = listOf(q.chatId, q.query.orEmpty(), kinds, from?.isMe, from?.id)
+    if (q.fromMessageId == 0L || key != counted?.first) {
+      counted = key to if (q.fromMessageId == 0L && q.offset == 0 && rows.size < limit) rows.size else store.count(q.chatId, q.query.orEmpty(), kinds, from)
+    }
+    return TdApi.FoundChatMessages(counted!!.second, rows.map(::message).toTypedArray(), if (rows.size < limit) 0 else rows.last().id)
   }
 
   /** null: ця людина нічого не могла написати в цьому чаті. */

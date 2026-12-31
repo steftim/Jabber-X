@@ -470,18 +470,32 @@ class Store(private val file: File) {
     )
   }
 
+  fun count(chatId: Long, query: String, kinds: List<Media.Kind>, author: Author?): Int {
+    val where = "chat_id=?${only(kinds, author)}"
+    if (query.isEmpty()) return one("SELECT COUNT(*) FROM messages WHERE $where", chatId) { it.getInt(0) } ?: 0
+    var count = 0
+    scan(where, query, chatId) { count++; true }
+    return count
+  }
+
   /** Порівнює текст у Kotlin: SQLite без ICU не зводить регістр кирилиці. */
+  private fun scan(where: String, query: String, vararg args: Any, take: (MessageRow) -> Boolean) =
+    db.rawQuery("SELECT $MESSAGE FROM messages WHERE $where", args.map { it.toString() }.toTypedArray()).use { c ->
+      while (c.moveToNext()) {
+        val row = messageOf(c)
+        val text = if (row.media != null) file(row.media.file)?.name.orEmpty() else if (row.service) row.text else Styling.decode(row.text, row.isPlain).text
+        if (text.contains(query, ignoreCase = true) && !take(row)) break
+      }
+    }
+
   private fun find(where: String, query: String, skip: Int, limit: Int, vararg args: Any): List<MessageRow> {
     if (limit <= 0) return emptyList()
     if (query.isEmpty()) return list("SELECT $MESSAGE FROM messages WHERE $where LIMIT ? OFFSET ?", *args, limit, skip, map = ::messageOf)
     val found = ArrayList<MessageRow>()
     var left = skip
-    db.rawQuery("SELECT $MESSAGE FROM messages WHERE $where", args.map { it.toString() }.toTypedArray()).use { c ->
-      while (found.size < limit && c.moveToNext()) {
-        val row = messageOf(c)
-        val text = if (row.media != null) file(row.media.file)?.name.orEmpty() else if (row.service) row.text else Styling.decode(row.text, row.isPlain).text
-        if (text.contains(query, ignoreCase = true) && left-- <= 0) found += row
-      }
+    scan(where, query, *args) {
+      if (left-- <= 0) found += it
+      found.size < limit
     }
     return found
   }
