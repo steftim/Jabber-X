@@ -166,11 +166,11 @@ public class ImageCache {
       }
       for (int i = 0; i < instanceKeys.size(); i++) {
         if (instanceKeys.valueAt(i).remove(key)) {
-          rotations.remove(key);
           references.remove(key);
-          return;
+          break;
         }
       }
+      rotations.remove(key);
     }
   }
 
