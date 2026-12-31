@@ -9421,7 +9421,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
       }
     };
     if (chat != null) {
-      captionView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(chat));
+      captionView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(tdlib, chat));
     }
     captionView.setHighlightColor(ColorUtils.alphaColor(0.2f, Theme.fillingTextSelectionColor()));
     captionView.setHighlightColor(getForcedTheme().getColor(ColorId.textSelectionHighlight));

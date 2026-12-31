@@ -74,6 +74,7 @@ import org.thunderdog.challegram.unsorted.AppContext;
 import org.thunderdog.challegram.unsorted.DeviceTokenRetrieverInstance;
 import org.thunderdog.challegram.unsorted.Passcode;
 import org.thunderdog.challegram.unsorted.Settings;
+import org.thunderdog.challegram.util.FeatureAvailability;
 import org.thunderdog.challegram.util.ChangeLogList;
 import org.thunderdog.challegram.util.DrawableProvider;
 import org.thunderdog.challegram.util.LocalNetwork;
@@ -3848,7 +3849,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canArchiveOrUnarchiveChat (TdApi.Chat chat) {
-    if (chat == null)
+    if (!FeatureAvailability.Released.CHAT_ARCHIVE || chat == null)
       return false;
     TdApi.ChatList[] chatLists = chat.chatLists;
     if (chatLists != null) {
@@ -10398,6 +10399,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         updateAnimatedEmojiMessageClicked((TdApi.UpdateAnimatedEmojiMessageClicked) update);
         break;
       }
+      case jabberx.core.UpdateNewKeys.CONSTRUCTOR: {
+        listeners.updateNewKeys((jabberx.core.UpdateNewKeys) update);
+        break;
+      }
       case jabberx.core.UpdateChatEncryption.CONSTRUCTOR: {
         jabberx.core.UpdateChatEncryption encryption = (jabberx.core.UpdateChatEncryption) update;
         if (encryption.isEncrypted) {
@@ -11827,7 +11832,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canPinMessages (TdApi.Chat chat) {
-    if (chat == null || chat.id == 0 || ChatId.isSecret(chat.id))
+    if (!FeatureAvailability.Released.PINNED_MESSAGES || chat == null || chat.id == 0 || ChatId.isSecret(chat.id))
       return false;
     if (isUserChat(chat.id))
       return true;

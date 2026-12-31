@@ -180,6 +180,10 @@ public class AppUpdater implements
   }
 
   private void checkForTelegramChannelUpdates () {
+    if (!BuildConfig.IN_APP_UPDATES_AVAILABLE) {
+      // The channel belongs to another app
+      return;
+    }
     setState(State.CHECKING);
     Tdlib tdlib = context.hasTdlib() ? context.currentTdlib() : null;
     if (tdlib == null || tdlib.context().inRecoveryMode() || !tdlib.isAuthorized()) {

@@ -480,7 +480,7 @@ public class CallController extends ViewController<CallController.Arguments> imp
 
     ImageView brandIcon = new ImageView(context);
     brandIcon.setScaleType(ImageView.ScaleType.CENTER);
-    brandIcon.setImageResource(R.drawable.deproko_logo_telegram_18);
+    brandIcon.setImageResource(R.drawable.jabberx_logo_18);
     brandIcon.setLayoutParams(lp);
     brandWrap.addView(brandIcon);
 

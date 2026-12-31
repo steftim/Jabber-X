@@ -1243,10 +1243,7 @@ public class Settings {
   private Integer _chatTranslateMode;
 
   public int getChatTranslateMode () {
-    if (_chatTranslateMode == null) {
-      _chatTranslateMode = pmc.getInt(KEY_CHAT_TRANSLATE_MODE, TRANSLATE_MODE_POPUP);
-    }
-    return _chatTranslateMode;
+    return TRANSLATE_MODE_NONE; // XMPP servers do not translate messages
   }
 
   public void setChatTranslateMode (int mode) {
@@ -3028,8 +3025,8 @@ public class Settings {
     return getIncognitoMode() == INCOGNITO_CHAT_SECRET; // TODO more chat options ?
   }
 
-  public boolean needsIncognitoMode (TdApi.Chat chat) {
-    return (getIncognitoMode() == INCOGNITO_CHAT_SECRET && chat != null && ChatId.isSecret(chat.id));
+  public boolean needsIncognitoMode (Tdlib tdlib, TdApi.Chat chat) {
+    return needsIncognitoMode() && chat != null && tdlib.isChatEncrypted(chat.id);
   }
 
   private int getIncognitoMode () {

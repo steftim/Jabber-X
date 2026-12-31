@@ -458,6 +458,11 @@ public class UI {
     if (string != null) {
       Log.critical("TDLib Error: %s", Log.generateException(2), string);
       int errorCode = TD.errorCode(obj);
+      if (errorCode == 501) {
+        // The interface of the upstream app has more features than XMPP
+        showToast(R.string.XmppNotSupported, Toast.LENGTH_SHORT);
+        return;
+      }
       if (errorCode != 401 && errorCode != 406 && !(errorCode == 500 && "Client is closed".equals(TD.errorText(obj)))) {
         showToast(string, Toast.LENGTH_SHORT);
       }

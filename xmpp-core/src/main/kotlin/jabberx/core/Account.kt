@@ -677,6 +677,7 @@ class Account(
     // До синхронізації невідомо, чи сервер не прийняв їх ще до розриву
     if (!isConnected || !isSynced) return
     val plans = HashMap<Long, Omemo.Plan>()
+    val undecided = HashMap<Long, List<EncryptionKey>>()
     fun planOf(peer: PeerRow) = plans.getOrPut(peer.id) { omemo.plan(peer) }
     /** Відмова оформлюється окремо: повідомлення могло ще не з'явитися в інтерфейсі. */
     fun refuse(stanzaId: String, reason: String) = CoreThread.post {
@@ -689,6 +690,7 @@ class Account(
       val plan = planOf(peer)
       if (plan is Omemo.Plan.Wait) { m.media?.let { files.expectUpload(it.file) }; continue }
       if (plan is Omemo.Plan.Fail) { m.media?.let { files.cancelUpload(it.file) }; refuse(m.stanzaId, plan.reason); continue }
+      if (plan is Omemo.Plan.Ask) { m.media?.let { files.expectUpload(it.file) }; undecided[m.chatId] = plan.keys; continue }
       val isSealed = plan is Omemo.Plan.Encrypt
       val file = m.media?.let { store.file(it.file) }
       if (m.media != null) {
@@ -720,10 +722,44 @@ class Account(
       // Реакції й видалення в цьому форматі OMEMO передаються відкрито
       val plan = if (o.kind == OutboxRow.Kind.EDIT) planOf(peer) else Omemo.Plan.Plain
       if (plan is Omemo.Plan.Wait) continue
+      if (plan is Omemo.Plan.Ask) { undecided[o.chatId] = plan.keys; continue }
       if (plan is Omemo.Plan.Fail) { refuse(o.stanzaId, plan.reason); continue }
       handed.add(o.stanzaId)
       send(changes.toSend(o, peer), plan, if (o.kind == OutboxRow.Kind.EDIT) store.byRef(o.chatId, o.target).firstOrNull { it.outgoing } else null)
     }
+    // Те, що ще завантажується, поточного питання не скасовує
+    waitingForTrust.keys.retainAll { it in undecided || plans[it] is Omemo.Plan.Wait }
+    for ((chatId, keys) in undecided) {
+      val question = waitingChanges(chatId) to keys.map { it.jid to it.fingerprint }
+      if (waitingForTrust.put(chatId, question) != question) askTrust(chatId, keys, true)
+    }
+  }
+
+  /** Повідомлення, що чекають на рішення про нові ключі, разом із самими ключами: про те саме двічі не питаємо. */
+  private val waitingForTrust = HashMap<Long, Any>()
+  private val askedKeys = HashSet<Pair<String, String>>()
+
+  private fun waitingChanges(chatId: Long) =
+    store.pending().filter { it.chatId == chatId && it.stanzaId !in handed }.map { it.stanzaId } +
+      store.outbox().filter { it.chatId == chatId && it.kind == OutboxRow.Kind.EDIT && it.stanzaId !in handed }.map { it.stanzaId }
+
+  private fun askTrust(chatId: Long, keys: List<EncryptionKey>, isSending: Boolean) {
+    keys.forEach { askedKeys += it.jid to it.fingerprint }
+    emit(UpdateNewKeys(chatId, keys.toTypedArray(), isSending))
+  }
+
+  /** Питає про ключі відкритого чату, навіть якщо людина ще нічого не пише. */
+  private fun askAboutKeys(chatId: Long, isOpening: Boolean) {
+    if (chatId !in openChats) return
+    val keys = omemo.undecided(store.peer(chatId) ?: return)
+    if (keys.isEmpty()) return
+    val isSending = chatId in waitingForTrust
+    if (isSending && isOpening || keys.any { (it.jid to it.fingerprint) !in askedKeys }) askTrust(chatId, keys, isSending)
+  }
+
+  private fun skipNewKeys(chatId: Long) {
+    if (waitingForTrust.remove(chatId) == null) return
+    waitingChanges(chatId).forEach { onRejected(it, "The new encryption key has not been confirmed.") }
   }
 
   private fun send(o: Outgoing, plan: Omemo.Plan, m: MessageRow?) {
@@ -820,6 +856,7 @@ class Account(
     batch.edited.filter { it !in new }.forEach { (chatId, id) -> changes.emitEdited(chatId, id) }
     batch.reacted.filter { it !in new }.forEach { (chatId, id) -> changes.emitReactions(chatId, id) }
     if (isSynced && isConnected && list.any { it.sealed != null }) omemo.settle()
+    if (origin == Origin.LIVE) fresh.filter { it.isEncrypted }.map { it.chatId }.distinct().forEach { askAboutKeys(it, false) }
     if (fresh.isEmpty()) return
     updateCounters()
     // Лише для нового: стара історія не повинна породжувати сотні запитів
@@ -1393,6 +1430,11 @@ class Account(
     }
 
     // Наліпок ще немає; на помилку панель смайлів показала б повідомлення
+    is TdApi.GetStorageStatistics -> files.statistics()
+    is TdApi.GetStorageStatisticsFast -> files.total().let { (size, count) -> TdApi.StorageStatisticsFast(size, count, store.size(), 0, 0) }
+    // Інтерфейс лише прибирає все вибране; межі за віком і розміром не підтримуються
+    is TdApi.OptimizeStorage -> if (q.size != 0L || q.count != 0) invalid("Not supported") else files.clean(q.fileTypes, q.chatIds, q.excludeChatIds).let { if (q.returnDeletedFileStatistics) it else files.statistics() }
+    is TdApi.GetInstalledBackgrounds -> TdApi.Backgrounds(emptyArray())
     is TdApi.GetInstalledStickerSets -> TdApi.StickerSets(0, emptyArray())
     is TdApi.GetTrendingStickerSets -> TdApi.TrendingStickerSets(0, emptyArray(), false)
     is TdApi.GetFavoriteStickers, is TdApi.GetRecentStickers -> TdApi.Stickers(emptyArray())
@@ -1431,7 +1473,8 @@ class Account(
     }
     is TdApi.SearchChats -> chats(searchChats(q.query.orEmpty()), q.limit)
     is TdApi.SearchChatsOnServer, is TdApi.SearchPublicChats -> TdApi.Chats(0, LongArray(0))
-    is TdApi.OpenChat -> { openChats.add(q.chatId); TdApi.Ok() }
+    is TdApi.OpenChat -> { openChats.add(q.chatId); CoreThread.post { if (!isClosed) askAboutKeys(q.chatId, true) }; TdApi.Ok() }
+    is SkipNewKeys -> { skipNewKeys(q.chatId); TdApi.Ok() }
     is TdApi.CloseChat -> { openChats.remove(q.chatId); TdApi.Ok() }
     is TdApi.ToggleChatIsPinned -> withChat(q.chatId) {
       store.setPinned(it.id, if (q.isPinned) store.chats().maxOf { c -> c.pinned } + 1 else 0)

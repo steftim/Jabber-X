@@ -17,6 +17,8 @@ class FileRow(
   val size: Long, val name: String, val mime: String,
 )
 
+class StoredFile(val id: Int, val url: String, val path: String, val size: Long, val chatId: Long, val kind: String)
+
 /**
  * Файли облікового запису: створення інтерфейсом, вивантаження, завантаження. Викликається в [CoreThread],
  * самі передавання йдуть у власних потоках.
@@ -375,6 +377,40 @@ class Files(
     // Чужі файли, вибрані користувачем, не чіпаємо
     if (f.path.isNotEmpty() && File(f.path).parentFile == directory && !store.isPathShared(id, f.path)) File(f.path).delete()
     if (f.url.isEmpty()) store.deleteFile(id) else { store.setFilePath(id, "", f.size); publish(id) }
+  }
+
+  // Сховище
+
+  /** Файл, який вибрала сама людина, або той, що саме передається, сховищу не належить. */
+  private fun cached() = store.storedFiles().filter { File(it.path).parentFile == directory && it.id !in active }
+
+  private fun typeOf(f: StoredFile): TdApi.FileType = when {
+    f.url.startsWith(AVATAR) -> TdApi.FileTypeProfilePhoto()
+    f.kind == Media.Kind.PHOTO.name -> TdApi.FileTypePhoto()
+    f.kind == Media.Kind.VIDEO.name -> TdApi.FileTypeVideo()
+    f.kind == Media.Kind.ANIMATION.name -> TdApi.FileTypeAnimation()
+    f.kind == Media.Kind.VOICE.name -> TdApi.FileTypeVoiceNote()
+    f.kind == Media.Kind.AUDIO.name -> TdApi.FileTypeAudio()
+    else -> TdApi.FileTypeDocument()
+  }
+
+  private fun statistics(all: List<StoredFile>) = TdApi.StorageStatistics(all.sumOf { it.size }, all.size, all.groupBy { it.chatId }.map { (chatId, files) ->
+    TdApi.StorageStatisticsByChat(chatId, files.sumOf { it.size }, files.size, files.groupBy { typeOf(it).constructor }.values.map { same ->
+      TdApi.StorageStatisticsByFileType(typeOf(same.first()), same.sumOf { it.size }, same.size)
+    }.toTypedArray())
+  }.sortedByDescending { it.size }.toTypedArray())
+
+  fun statistics() = statistics(cached())
+  fun total() = cached().let { it.sumOf(StoredFile::size) to it.size }
+
+  /** Прибирає вибрані файли з пристрою; повідомлення лишаються, файли можна завантажити знову. */
+  fun clean(types: Array<TdApi.FileType>?, chatIds: LongArray?, except: LongArray?): TdApi.StorageStatistics {
+    val chosen = cached().filter { f ->
+      (types.isNullOrEmpty() || types.any { it.constructor == typeOf(f).constructor }) &&
+        (chatIds == null || chatIds.isEmpty() || f.chatId in chatIds) && (except == null || f.chatId !in except)
+    }
+    chosen.forEach { delete(it.id) }
+    return statistics(chosen)
   }
 
   private fun reporter(id: Int, w: Work): (Long, Long) -> Unit {

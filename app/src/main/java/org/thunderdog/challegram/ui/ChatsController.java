@@ -1304,7 +1304,6 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
       int canArchive = 0, canUnarchive = 0;
       int canMarkAsRead = 0, canMarkAsUnread = 0;
       int canReportSpam = 0;
-      int canBlock = 0, canUnblock = 0;
       int canClearHistory = 0;
       for (int i = 0; i < selectedChats.size(); i++) {
         TdApi.Chat chat = selectedChats.valueAt(i);
@@ -1325,12 +1324,6 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
         }
         if (tdlib.canReportChatSpam(chat))
           canReportSpam++;
-        TdApi.BlockList blockList = tdlib.chatBlockList(chat);
-        if (blockList != null && blockList.getConstructor() == TdApi.BlockListMain.CONSTRUCTOR) {
-          canUnblock++;
-        } else {
-          canBlock++;
-        }
       }
 
       if (selectedChats.size() < tdlib.getCounter(chatList()).totalChatCount) {
@@ -1371,16 +1364,6 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
         ids.append(R.id.more_btn_report);
         strings.append(R.string.Report);
         icons.append(R.drawable.baseline_report_24);
-      }
-
-      if (canUnblock > 0) {
-        ids.append(R.id.more_btn_unblock);
-        strings.append(R.string.Unblock);
-        icons.append(R.drawable.baseline_block_24);
-      } else if (canBlock == selectedChats.size()) {
-        ids.append(R.id.more_btn_block);
-        strings.append(R.string.BlockContact);
-        icons.append(R.drawable.baseline_block_24);
       }
 
       if (canClearHistory == selectedChats.size()) {

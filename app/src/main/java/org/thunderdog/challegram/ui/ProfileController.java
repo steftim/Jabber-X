@@ -613,11 +613,6 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       }
     }
 
-    if (mode == Mode.USER && user.id != myUserId && !TD.isBot(user)) {
-      ids.append(R.id.btn_newSecretChat);
-      strings.append(R.string.StartEncryptedChat);
-    }
-
     if (isBot) {
       if (Td.hasUsername(user)) {
         ids.append(R.id.more_btn_share);
@@ -628,22 +623,9 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       strings.append(R.string.ShareContact);
     }
 
-    //if (!isBot || !((TdApi.UserTypeBot) user.type).isInline) {
-    boolean isFullyBlocked = tdlib.chatFullyBlocked(chatId);
-    if (!user.isSupport || isFullyBlocked) {
-      ids.append(R.id.more_btn_block);
-      strings.append(isFullyBlocked ? isBot ? R.string.UnblockBot : R.string.Unblock : isBot ? R.string.BlockBot : R.string.BlockContact);
-    }
-    //}
-
     if (tdlib.canSetPasscode(chat)) {
       ids.append(R.id.btn_setPasscode);
       strings.append(R.string.PasscodeTitle);
-    }
-
-    if (!tdlib.chatFullyBlocked(chatId)) {
-      ids.append(R.id.more_btn_privacy);
-      strings.append(R.string.EditPrivacy);
     }
 
     if (TD.isContact(user)) {

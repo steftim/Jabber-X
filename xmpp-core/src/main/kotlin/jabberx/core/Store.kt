@@ -244,6 +244,11 @@ class Store(private val file: File) {
   fun setFileUrl(id: Int, url: String) = run("UPDATE files SET url=? WHERE id=?", url, id)
   fun setFileType(id: Int, name: String, mime: String) = run("UPDATE files SET name=?, mime=? WHERE id=?", name, mime, id)
   fun deleteFile(id: Int) = run("DELETE FROM files WHERE id=?", id)
+  fun size() = file.length() + File(file.path + "-wal").length()
+  /** Файли на пристрої, які можна завантажити знову; власник: чат першого повідомлення з файлом. */
+  fun storedFiles() = list("SELECT f.id,f.url,f.path,f.size,coalesce(m.chat_id,0),coalesce(m.kind,'') FROM files f LEFT JOIN messages m ON m.file=f.id WHERE f.path<>'' AND f.url<>'' GROUP BY f.id") {
+    StoredFile(it.getInt(0), it.getString(1), it.getString(2), it.getLong(3), it.getLong(4), it.getString(5))
+  }
   fun messagesWithFile(id: Int) = list("SELECT $MESSAGE FROM messages WHERE file=?", id, map = ::messageOf)
 
   fun setRoster(id: Long, name: String, inRoster: Boolean, subscribed: Boolean) =

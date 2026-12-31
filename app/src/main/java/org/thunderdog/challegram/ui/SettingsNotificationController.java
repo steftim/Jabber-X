@@ -91,6 +91,7 @@ import org.thunderdog.challegram.util.RingtoneItem;
 import org.thunderdog.challegram.util.SimpleStringItem;
 import org.thunderdog.challegram.util.StringList;
 import org.thunderdog.challegram.util.text.Text;
+import org.thunderdog.challegram.util.FeatureAvailability;
 import org.thunderdog.challegram.v.CustomRecyclerView;
 import org.thunderdog.challegram.widget.InfiniteRecyclerView;
 import org.thunderdog.challegram.widget.PopupLayout;
@@ -1467,6 +1468,7 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
         canDisablePinned = tdlib.notifications().arePinnedMessagesDisabled(customChatId); // This is needed, because in beta version it was possible for a while
       }
       boolean canDisableMentions = tdlib.canDisableMentions(customChatId);
+      canDisablePinned = canDisablePinned && FeatureAvailability.Released.PINNED_MESSAGES;
       if (canDisablePinned || canDisableMentions) {
         items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.Prioritize));
       }
@@ -1533,10 +1535,6 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
 
         switch (scope.getConstructor()) {
           case TdApi.NotificationSettingsScopePrivateChats.CONSTRUCTOR: {
-            items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-            items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_hideSecretChats, 0, R.string.ShowSecret));
-            items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-            items.add(secretInfo = new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Settings.instance().needHideSecretChats() ? R.string.ShowSecretOff : R.string.ShowSecretOn));
             break;
           }
           case TdApi.NotificationSettingsScopeGroupChats.CONSTRUCTOR: {
@@ -1545,11 +1543,6 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
             items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_events_mentions, 0, R.string.Mentions).setData(tdlib.notifications().scopeGroup()));
             items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
             items.add(mentionsInfo = new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, !tdlib.notifications().defaultDisableMentions(tdlib.notifications().scopeGroup()) ? R.string.MentionsOff : R.string.MentionsOn));
-
-            items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-            items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_events_pinnedMessages, 0, R.string.PinnedMessages).setData(tdlib.notifications().scopeGroup()));
-            items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-            items.add(pinnedMessagesInfo = new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, !tdlib.notifications().defaultDisablePinnedMessages(tdlib.notifications().scopeGroup()) ? R.string.PinnedMessagesOff : R.string.PinnedMessagesOn));
             // items.add(new SettingItem(SettingItem.TYPE_HEADER, 0, 0, R.string.NotificationAdvanced));
             break;
           }
@@ -1610,8 +1603,6 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
         items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_notifications_snooze, R.drawable.baseline_person_24, R.string.PrivateChats).setData(tdlib.notifications().scopePrivate()));
         items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
         items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_notifications_snooze, R.drawable.baseline_group_24, R.string.Groups).setData(tdlib.notifications().scopeGroup()));
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_notifications_snooze, R.drawable.baseline_bullhorn_24, R.string.Channels).setData(tdlib.notifications().scopeChannel()));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
         items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
@@ -1628,11 +1619,6 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
         }
 
         items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_archiveSettings, 0, R.string.ArchiveSettings));
-        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.ArchiveSettingsDesc));
-
-        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
         items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_inApp_chatSounds, 0, R.string.InChatSound));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
         items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.InChatSoundInfo));
@@ -1644,16 +1630,6 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
 
       if (scope == null) {
         // items.add(new SettingItem(SettingItem.TYPE_HEADER, 0, 0, R.string.Events));
-
-        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_events_contactJoined, 0, R.string.EventNewContact2));
-        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.EventNewContactInfo));
-
-        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_events_sentScheduled, 0, R.string.EventScheduledMessage));
-        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.EventScheduledMessageDesc));
 
         items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.UnknownChats));
 
@@ -2071,8 +2047,6 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
 
   private static void addBadgeCounterItems (List<ListItem> items) {
     items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_appBadgeCountMuted, 0, R.string.BadgeCounterMuted).setIntValue(Settings.BADGE_FLAG_MUTED));
-    items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-    items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_appBadgeCountArchive, 0, R.string.BadgeCounterArchive).setIntValue(Settings.BADGE_FLAG_ARCHIVED));
     items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
     items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_appBadgeCountMessages, 0, R.string.BadgeCounterMessages).setIntValue(Settings.BADGE_FLAG_MESSAGES));
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));

@@ -26,9 +26,9 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 enum class KeyTrust {
-  /** Новий ключ людини, пристрій якої вже перевіряли вручну: спершу треба підтвердити. */
+  /** Новий ключ: перш ніж для нього шифрувати, треба спитати людину. */
   UNDECIDED,
-  /** Прийнято без перевірки. */
+  /** Людина прийняла його, не звіряючи відбитка. */
   TRUSTED,
   /** Відбиток звірено вручну. */
   VERIFIED,
@@ -180,16 +180,12 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
   override fun getIdentityKeyPair() = identity
   override fun getLocalRegistrationId() = device
 
-  /** Довіряємо новим ключам, доки жоден ключ людини не перевірено вручну. */
+  /** Кожен новий ключ чекає на згоду людини. */
   override fun saveIdentity(a: SignalProtocolAddress, key: IdentityKey): Boolean {
     val new = key.serialize()
     val old = store.device(a.name, a.deviceId)
     if (old?.identity != null && old.identity.contentEquals(new)) return false
-    val trust = when {
-      old?.identity != null && old.trust != KeyTrust.TRUSTED -> if (old.trust == KeyTrust.DISTRUSTED) KeyTrust.DISTRUSTED else KeyTrust.UNDECIDED
-      store.devices(a.name).any { it.trust == KeyTrust.VERIFIED } -> KeyTrust.UNDECIDED
-      else -> KeyTrust.TRUSTED
-    }
+    val trust = if (old?.trust == KeyTrust.DISTRUSTED) KeyTrust.DISTRUSTED else KeyTrust.UNDECIDED
     store.setDevice(DeviceRow(a.name, a.deviceId, new, trust, old?.isActive ?: true, System.currentTimeMillis()))
     return old?.identity != null
   }

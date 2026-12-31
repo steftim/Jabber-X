@@ -229,13 +229,7 @@ public class SettingsCacheController extends RecyclerViewController<SettingsData
       }
     }*/
 
-    items.add(new ListItem(VIEW_TYPE, R.id.btn_keepMedia, 0, R.string.KeepMedia));
-    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-    items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Strings.replaceBoldTokens(Lang.getString(R.string.KeepMediaInfo), ColorId.background_textLight), false));
-    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
     items.add(new ListItem(VIEW_TYPE, R.id.btn_settings, 0, R.string.SettingsAndThemes));
-    items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-    items.add(new ListItem(VIEW_TYPE, R.id.btn_languageSettings, 0, R.string.LanguageDatabase));
     items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
     if (needCameraEntry()) {
       items.add(new ListItem(VIEW_TYPE, R.id.btn_camera, 0, R.string.InAppCameraCache));

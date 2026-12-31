@@ -630,8 +630,10 @@ android {
           buildConfigBool("${subVariant.flavor.uppercase()}_FLAVOR", sdkIndex == subSdkIndex)
         }
 
-        buildConfigBool("CALLS_AVAILABLE", !variant.isLegacy)
-
+        // XMPP calls (Jingle) are not supported yet
+        buildConfigBool("CALLS_AVAILABLE", false)
+        buildConfigBool("IN_APP_UPDATES_AVAILABLE", false)
+        buildConfigBool("VP9_ENCODER_AVAILABLE", !variant.isLegacy)
 
         val selectedMinSdk = maxOf(
           variant.minSdk,

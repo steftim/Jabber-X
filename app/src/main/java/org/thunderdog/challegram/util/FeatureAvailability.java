@@ -48,7 +48,9 @@ public final class FeatureAvailability {
   @Retention(RetentionPolicy.SOURCE)
   @SuppressWarnings("ConstantConditions")
   public @interface Released {
-    boolean CHAT_FOLDERS = BuildConfig.ORIGINAL_VERSION_CODE >= ReleaseVersionCode.CHAT_FOLDERS;
+    boolean CHAT_FOLDERS = false; // XMPP has no folders
+    boolean CHAT_ARCHIVE = false; // The XMPP core has one list of chats
+    boolean PINNED_MESSAGES = false; // The XMPP core does not pin messages
   }
 
   public static long recoverAvailableFeaturesForAppVersionCode (int versionCode) {

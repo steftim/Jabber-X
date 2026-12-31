@@ -259,7 +259,7 @@ final class GifConverter {
 
   static boolean canEncodeSticker () {
     // The encoder of VP9 is in the library of calls
-    return BuildConfig.CALLS_AVAILABLE;
+    return BuildConfig.VP9_ENCODER_AVAILABLE;
   }
 
   private static boolean encodeSticker (String sourcePath, String destinationPath, int width,

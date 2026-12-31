@@ -71,7 +71,6 @@ import org.thunderdog.challegram.tool.Intents;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
-import org.thunderdog.challegram.ui.CreatePollController;
 import org.thunderdog.challegram.ui.MessagesController;
 import org.thunderdog.challegram.ui.SetSenderController;
 import org.thunderdog.challegram.unsorted.Settings;
@@ -196,7 +195,7 @@ public class MediaLayout extends FrameLayoutFix implements
     this.avatarPickerMode = avatarPickerMode;
   }
 
-  private boolean rtl, needVote;
+  private boolean rtl;
 
   private ItemsAdapter itemsAdapter;
 
@@ -215,7 +214,6 @@ public class MediaLayout extends FrameLayoutFix implements
     this.mode = mode;
     this.target = target;
     this.rtl = Lang.rtl();
-    this.needVote = false;
     final MediaBottomBar.BarItem[] items;
     final int index;
 
@@ -244,29 +242,11 @@ public class MediaLayout extends FrameLayoutFix implements
         break;
       }
       default: {
-        this.needVote = tdlib().canSendPolls(getTargetChatId());
-        if (rtl) {
-          items = new MediaBottomBar.BarItem[]{
-            needVote ?
-              new MediaBottomBar.BarItem(R.drawable.baseline_poll_24, R.string.CreatePoll, ColorId.attachInlineBot) :
-              new MediaBottomBar.BarItem(R.drawable.deproko_baseline_bots_24, R.string.InlineBot, ColorId.attachInlineBot),
-            new MediaBottomBar.BarItem(R.drawable.baseline_location_on_24, R.string.Location, ColorId.attachLocation, Screen.dp(1f)),
-            new MediaBottomBar.BarItem(R.drawable.baseline_image_24, R.string.Gallery, ColorId.attachPhoto),
-            new MediaBottomBar.BarItem(R.drawable.baseline_insert_drive_file_24, R.string.File, ColorId.attachFile),
-            new MediaBottomBar.BarItem(R.drawable.baseline_person_24, R.string.AttachContact, ColorId.attachContact, Screen.dp(1f))
-          };
-        } else {
-          items = new MediaBottomBar.BarItem[]{
-            new MediaBottomBar.BarItem(R.drawable.baseline_person_24, R.string.AttachContact, ColorId.attachContact, Screen.dp(1f)),
-            new MediaBottomBar.BarItem(R.drawable.baseline_insert_drive_file_24, R.string.File, ColorId.attachFile),
-            new MediaBottomBar.BarItem(R.drawable.baseline_image_24, R.string.Gallery, ColorId.attachPhoto),
-            new MediaBottomBar.BarItem(R.drawable.baseline_location_on_24, R.string.Location, ColorId.attachLocation, Screen.dp(1f)),
-            needVote ?
-              new MediaBottomBar.BarItem(R.drawable.baseline_poll_24, R.string.CreatePoll, ColorId.attachInlineBot) :
-              new MediaBottomBar.BarItem(R.drawable.deproko_baseline_bots_24, R.string.InlineBot, ColorId.attachInlineBot)
-          };
-        }
-        index = 2;
+        // Contacts, locations and polls cannot be sent over XMPP
+        MediaBottomBar.BarItem filesItem = new MediaBottomBar.BarItem(R.drawable.baseline_insert_drive_file_24, R.string.File, ColorId.attachFile);
+        MediaBottomBar.BarItem galleryItem = new MediaBottomBar.BarItem(R.drawable.baseline_image_24, R.string.Gallery, ColorId.attachPhoto);
+        items = rtl ? new MediaBottomBar.BarItem[] {galleryItem, filesItem} : new MediaBottomBar.BarItem[] {filesItem, galleryItem};
+        index = rtl ? 0 : 1;
         mode = MODE_DEFAULT;
         break;
       }
@@ -476,11 +456,8 @@ public class MediaLayout extends FrameLayoutFix implements
       index = controllers.length - index - 1;
     }
     switch (index) {
-      case 0: return new MediaBottomContactsController(this);
-      case 1: return new MediaBottomFilesController(this);
-      case 2: return new MediaBottomGalleryController(this);
-      case 3: return new MediaBottomLocationController(this);
-      case 4: return new MediaBottomInlineBotsController(this);
+      case 0: return new MediaBottomFilesController(this);
+      case 1: return new MediaBottomGalleryController(this);
       default: throw new IllegalArgumentException("Unknown index passed: " + index);
     }
   }
@@ -639,7 +616,7 @@ public class MediaLayout extends FrameLayoutFix implements
     switch (code) {
       case BaseActivity.REQUEST_FINE_LOCATION: {
         if (granted) {
-          MediaBottomLocationController c = (MediaBottomLocationController) getControllerForIndex(inSpecificMode() ? 0 : 3);
+          MediaBottomLocationController c = (MediaBottomLocationController) getControllerForIndex(0);
           c.onLocationPermissionOk();
         } else {
           ViewController<?> c = UI.getCurrentStackItem(getContext());
@@ -693,37 +670,14 @@ public class MediaLayout extends FrameLayoutFix implements
       return false;
     }
 
-    switch (toIndex) {
-      case 1: {
-        if (!ignorePermissionsRequest && UI.getContext(getContext()).permissions().requestReadExternalStorage(Permissions.ReadType.ALL, grantType -> {
-          // ignore grantType
-          if (bottomBar != null) {
-            bottomBar.setSelectedIndex(toIndex, true);
-          }
-        })) {
-          return false;
+    if (toIndex == (mode == MODE_CUSTOM_ADAPTER || rtl ? 1 : 0)) {
+      if (!ignorePermissionsRequest && UI.getContext(getContext()).permissions().requestReadExternalStorage(Permissions.ReadType.ALL, grantType -> {
+        // ignore grantType
+        if (bottomBar != null) {
+          bottomBar.setSelectedIndex(toIndex, true);
         }
-        break;
-      }
-      case 4: {
-        if (needVote) {
-          if (target != null && target.isFocused()) {
-            long chatId = getTargetChatId();
-            if (chatId != 0) {
-              CreatePollController c = new CreatePollController(target.context(), target.tdlib());
-              c.setArguments(new CreatePollController.Args(
-                chatId,
-                target.getMessageTopicId(),
-                target.getInputSuggestedPostInfo(null),
-                target
-              ));
-              parent.navigateTo(c);
-              hide(false);
-            }
-          }
-          return false;
-        }
-        break;
+      })) {
+        return false;
       }
     }
 

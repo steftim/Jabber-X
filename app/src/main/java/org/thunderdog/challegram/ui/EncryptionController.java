@@ -10,7 +10,9 @@ import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.tool.UI;
+import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.v.CustomRecyclerView;
+import org.thunderdog.challegram.widget.PopupLayout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +27,7 @@ import jabberx.core.SetAvatarOpen;
 import jabberx.core.SetChatEncryption;
 import jabberx.core.SetEncryptByDefault;
 import jabberx.core.SetKeyTrust;
+import jabberx.core.SkipNewKeys;
 import jabberx.core.XmppSettings;
 import me.vkryl.core.collection.IntList;
 
@@ -192,6 +195,36 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     } else if (id == R.id.btn_omemoKey) {
       showKey((EncryptionKey) ((ListItem) v.getTag()).getData());
     }
+  }
+
+  /** Питає, чи довіряти новим ключам; доки відповіді немає, повідомлення чекає. */
+  public static PopupLayout askAboutKeys (ViewController<?> c, long chatId, EncryptionKey[] keys, boolean isSending) {
+    StringBuilder info = new StringBuilder(Lang.getString(isSending ? R.string.XmppNewKeysSending : R.string.XmppNewKeys));
+    // Довгий перелік зручніше читати на екрані ключів
+    for (int i = 0; i < Math.min(keys.length, 3); i++) {
+      info.append("\n\n").append(keys[i].isOwn ? Lang.getString(R.string.XmppOwnKeys) : keys[i].name).append('\n').append(format(keys[i].fingerprint));
+    }
+    if (keys.length > 3) {
+      info.append("\n\n…");
+    }
+    return c.showOptions(info.toString(), new int[] {R.id.btn_keyTrust, R.id.btn_omemoKey, isSending ? R.id.btn_cancel : R.id.btn_keyDistrust}, new String[] {
+      Lang.getString(keys.length > 1 ? R.string.XmppNewKeysTrustAll : R.string.XmppNewKeysTrust),
+      Lang.getString(R.string.XmppNewKeysReview),
+      Lang.getString(isSending ? R.string.XmppNewKeysSkip : R.string.XmppKeyDistrust)
+    }, new int[] {OptionColor.BLUE, OptionColor.NORMAL, OptionColor.RED}, new int[] {R.drawable.baseline_check_circle_24, R.drawable.baseline_vpn_key_24, R.drawable.baseline_block_24}, (itemView, id) -> {
+      if (id == R.id.btn_keyTrust || id == R.id.btn_keyDistrust) {
+        for (EncryptionKey key : keys) {
+          c.tdlib().send(new SetKeyTrust(key.jid, key.device, id == R.id.btn_keyTrust ? KeyTrust.TRUSTED : KeyTrust.DISTRUSTED), (ok, error) -> { });
+        }
+      } else if (id == R.id.btn_omemoKey) {
+        EncryptionController screen = new EncryptionController(c.context(), c.tdlib());
+        screen.setArguments(chatId);
+        c.navigateTo(screen);
+      } else if (id == R.id.btn_cancel) {
+        c.tdlib().send(new SkipNewKeys(chatId), (ok, error) -> { });
+      }
+      return true;
+    });
   }
 
   private void showKey (EncryptionKey key) {

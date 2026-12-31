@@ -146,148 +146,17 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
       items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_xmppPrivacy, R.drawable.baseline_vpn_key_24, R.string.XmppPrivacy));
       items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_passcode, R.drawable.baseline_lock_24, R.string.PasscodeTitle));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-      if (SettingsPasskeysController.isAvailable(tdlib)) {
-        items.add(new ListItem(
-          ListItem.TYPE_VALUED_SETTING,
-          R.id.btn_passkeys,
-          R.drawable.baseline_vpn_key_24,
-          R.string.Passkeys
-        ));
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-      }
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_2fa, R.drawable.mrgrigri_baseline_textbox_password_24, R.string.TwoStepVerification));
-      if (passwordState != null && !StringUtils.isEmpty(passwordState.loginEmailAddressPattern)) {
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_loginEmail, R.drawable.baseline_alternate_email_24, R.string.LoginEmail));
-      }
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
       items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.PrivacyTitle));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_blockedSenders, R.drawable.baseline_remove_circle_24, R.string.BlockedSenders));
-    }
-
-    TdApi.UserPrivacySetting[] privacySettings = new TdApi.UserPrivacySetting[] {
-      new TdApi.UserPrivacySettingShowStatus(),
-      new TdApi.UserPrivacySettingShowProfilePhoto(),
-      new TdApi.UserPrivacySettingShowProfileAudio(),
-      new TdApi.UserPrivacySettingShowBirthdate(),
-      new TdApi.UserPrivacySettingShowBio(),
-      new TdApi.UserPrivacySettingShowPhoneNumber(),
-      new TdApi.UserPrivacySettingAllowFindingByPhoneNumber(),
-      new TdApi.UserPrivacySettingShowLinkInForwardedMessages(),
-      new TdApi.UserPrivacySettingAllowChatInvites(),
-      new TdApi.UserPrivacySettingAllowPrivateVoiceAndVideoNoteMessages(),
-      new TdApi.UserPrivacySettingAllowCalls(),
-      new TdApi.UserPrivacySettingAllowPeerToPeerCalls()
-    };
-    for (TdApi.UserPrivacySetting privacySetting : privacySettings) {
-      if (!items.isEmpty()) {
-        if (privacySetting.getConstructor() == TdApi.UserPrivacySettingShowStatus.CONSTRUCTOR) {
-          items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-          /*items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-          items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));*/
-          // TODO visualise how other see me
-        } else if (privacySetting.getConstructor() == TdApi.UserPrivacySettingAllowFindingByPhoneNumber.CONSTRUCTOR) {
-          items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-          items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.EditPrivacyHint));
-          items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-        } else {
-          items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-        }
-      }
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_privacyRule, SettingsPrivacyKeyController.getIcon(privacySetting), SettingsPrivacyKeyController.getName(privacySetting, false, false)).setData(privacySetting).setLongId(privacySetting.getConstructor()));
-      getPrivacy(privacySetting);
-      if (privacySetting.getConstructor() == TdApi.UserPrivacySettingAllowPrivateVoiceAndVideoNoteMessages.CONSTRUCTOR) {
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_newChatsPrivacy, R.drawable.baseline_chat_bubble_24, R.string.PrivacyMessagePreview));
-        tdlib.send(new TdApi.GetNewChatPrivacySettings(), (newChatPrivacySettings, error) -> runOnUiThreadOptional(() -> {
-          if (newChatPrivacySettings != null) {
-            setNewChatsPrivacy(newChatPrivacySettings);
-          }
-        }));
-      }
-    }
-    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-    items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.PeerToPeerInfo));
-
-    if (!isOnlyPrivacy()) {
-      items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.Contacts));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_suggestContacts, 0, R.string.SuggestContacts));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_resetContacts, 0, R.string.SyncContactsDelete));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_syncContacts, 0, R.string.SyncContacts));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, R.id.btn_syncContactsInfo, 0, getSyncContactsInfoRes()));
-
-      items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.PrivacyBots));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_clearPaymentAndShipping, 0, R.string.PrivacyPaymentsClear, false));
-    /*items.add(new SettingItem(SettingItem.TYPE_SEPARATOR_FULL));
-    items.add(new SettingItem(SettingItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_loggedWebsites, 0, R.string.WebSessionsTitle));*/
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      // items.add(new SettingItem(SettingItem.TYPE_DESCRIPTION, 0, 0, R.string.PrivacyBotsInfo));
-
-      items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.SecretChats));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_secretLinkPreviews, 0, R.string.SecretWebPage));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.SecretWebPageInfo));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_hideSecretChats, 0, R.string.HideSecret));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(secretInfo = new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Settings.instance().needHideSecretChats() ? R.string.HideSecretOn : R.string.HideSecretOff));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_incognitoMode, 0, R.string.IncognitoKeyboard));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.IncognitoKeyboardInfo));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_mapProvider, 0, R.string.MapPreviewProvider));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.MapPreviewProviderInfo));
-
-      items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.PrivacyAdvanced));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_clearAllDrafts, 0, R.string.PrivacyDeleteCloudDrafts));
-    /*items.add(new SettingItem(SettingItem.TYPE_SEPARATOR_FULL));
-    items.add(new SettingItem(SettingItem.TYPE_VALUED_SETTING, R.id.btn_mapProviderCloud, 0, R.string.MapPreviewProviderCloud));*/
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_accountTTL, 0, R.string.DeleteAccountIfAwayFor2));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.DeleteAccountHelp));
-
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_deleteAccount, 0, R.string.DeleteMyAccount).setTextColorId(ColorId.textNegative));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.DeleteMyAccountInfo));
     }
-
 
     adapter.setItems(items, false);
     recyclerView.setAdapter(adapter);
-
-    Log.ensureReturnType(TdApi.GetBlockedMessageSenders.class, TdApi.MessageSenders.class);
-    tdlib.send(new TdApi.GetBlockedMessageSenders(new TdApi.BlockListMain(), 0, 1), (blockedSenders) -> runOnUiThreadOptional(() ->
-      setBlockedSenders(blockedSenders)
-    ), UI::showError);
-    fetchSessions();
-    tdlib.send(new TdApi.GetPasswordState(), (passwordState) -> runOnUiThreadOptional(() ->
-      setPasswordState(passwordState, true)
-    ), UI::showError);
-    tdlib.send(new TdApi.GetAccountTtl(), (accountTtl) -> runOnUiThreadOptional(() ->
-      setAccountTTL(accountTtl)
-    ), UI::showError);
-    if (!isOnlyPrivacy() && SettingsPasskeysController.isAvailable(tdlib)) {
-      tdlib.send(new TdApi.GetLoginPasskeys(), (result) -> runOnUiThreadOptional(() ->
-        setPasskeys(result.passkeys)
-      ), UI::showError);
-    }
-    tdlib.send(new TdApi.GetConnectedWebsites(), (websites) -> runOnUiThreadOptional(() ->
-      setWebsites(websites)
-    ), UI::showError);
 
     tdlib.cache().putGlobalUserDataListener(this);
     tdlib.contacts().addStatusListener(this);

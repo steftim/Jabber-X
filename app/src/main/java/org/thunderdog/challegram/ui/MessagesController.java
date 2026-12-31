@@ -785,7 +785,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
           return r;
         }
       };
-      inputView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(chat));
+      inputView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(tdlib, chat));
       inputView.setId(R.id.msg_input);
       inputView.setTextColor(Theme.textAccentColor());
       addThemePaintColorListener(inputView.getPlaceholderPaint(), ColorId.textPlaceholder);
@@ -2861,7 +2861,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
         inputView.setEnabled(enabled);
       }
       if (enabled) {
-        inputView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(chat));
+        inputView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(tdlib, chat));
       }
     }
 
@@ -11166,11 +11166,30 @@ public class MessagesController extends ViewController<MessagesController.Argume
     });
   }
 
+  private PopupLayout newKeysPopup;
+
+  @Override
+  public void onNewEncryptionKeys (long chatId, jabberx.core.EncryptionKey[] keys, boolean isSending) {
+    runOnUiThreadOptional(() -> {
+      if (getChatId() != chatId || inPreviewMode()) {
+        return;
+      }
+      if (newKeysPopup != null && !newKeysPopup.isWindowHidden()) {
+        // Питання оновилося: наприклад, поки людина думала, з'явився ще один ключ
+        newKeysPopup.hideWindow(true);
+      }
+      newKeysPopup = EncryptionController.askAboutKeys(this, chatId, keys, isSending);
+    });
+  }
+
   @Override
   public void onChatEncryptionChanged (long chatId, boolean isEncrypted) {
     runOnUiThreadOptional(() -> {
       if (getHeaderChatId() == chatId) {
         headerCell.setShowLock(isEncrypted);
+        if (inputView != null) {
+          inputView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(tdlib, chat));
+        }
       }
     });
   }

@@ -75,7 +75,6 @@ import org.thunderdog.challegram.ui.CreateGroupController;
 import org.thunderdog.challegram.ui.EditChatFolderController;
 import org.thunderdog.challegram.ui.EditChatFolderInviteLinkController;
 import org.thunderdog.challegram.ui.EditNameController;
-import org.thunderdog.challegram.ui.IntroController;
 import org.thunderdog.challegram.ui.ListItem;
 import org.thunderdog.challegram.ui.MainController;
 import org.thunderdog.challegram.ui.MessagesController;
@@ -672,11 +671,8 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
       navigation.insertController(c, 0);
       return;
     }
-    if (IntroController.isIntroAttemptedButFailed() || !IntroController.hasDefaultGlConfig()) {
-      navigation.initController(new JidController(this, account.tdlib()));
-    } else {
-      navigation.initController(new IntroController(this, account.tdlib()));
-    }
+    // The animated intro tells about Telegram
+    navigation.initController(new JidController(this, account.tdlib()));
   }
 
   // Stack initialization (authorized)

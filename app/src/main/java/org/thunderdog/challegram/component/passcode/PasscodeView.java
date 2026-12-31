@@ -168,7 +168,7 @@ public class PasscodeView extends View {
 
   public void setDisplayLogo () {
     // iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG | Paint.FILTER_BITMAP_FLAG);
-    icon = Drawables.load(R.drawable.deproko_logo_telegram_passcode_56);
+    icon = Drawables.load(R.drawable.jabberx_logo_56);
   }
 
   public void layoutIcon () {

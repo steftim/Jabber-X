@@ -233,31 +233,21 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       ColorId.circleButtonActiveIcon,
       new int[]{
         R.id.btn_float_compose,
-        R.id.btn_float_newSecretChat,
-        R.id.btn_float_newChannel,
         R.id.btn_float_newGroup,
         R.id.btn_float_newChat
       }, new int[]{
         R.drawable.baseline_create_24,
-        R.drawable.baseline_lock_24,
-        R.drawable.baseline_bullhorn_24,
         R.drawable.baseline_group_24,
         R.drawable.baseline_person_24
       }, new int[]{
         ColorId.circleButtonRegular,
-        ColorId.circleButtonNewSecret,
-        ColorId.circleButtonNewChannel,
         ColorId.circleButtonNewGroup,
         ColorId.circleButtonNewChat
       }, new int[] {
         ColorId.circleButtonRegularIcon,
-        ColorId.circleButtonNewSecretIcon,
-        ColorId.circleButtonNewChannelIcon,
         ColorId.circleButtonNewGroupIcon,
         ColorId.circleButtonNewChatIcon
       }, new int[]{
-        R.string.NewSecretChat,
-        R.string.NewChannel,
         R.string.NewGroup,
         R.string.NewChat
       }, false);
@@ -1508,7 +1498,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   @Override
   protected int getPagerItemCount () {
-    return hasFolders() ? pagerChatLists.size() : 2;
+    return hasFolders() ? pagerChatLists.size() : BuildConfig.CALLS_AVAILABLE ? 2 : 1;
   }
 
   protected long getPagerItemId (int position) {
@@ -1810,6 +1800,9 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     if (hasFolders()) {
       throw new UnsupportedOperationException();
     }
+    if (!BuildConfig.CALLS_AVAILABLE) {
+      return new CharSequence[] {getMenuSectionName(MAIN_PAGER_ITEM_ID, 0, false, ChatFolderStyle.LABEL_ONLY, true)};
+    }
     return new CharSequence[] {
       getMenuSectionName(MAIN_PAGER_ITEM_ID, /* pagerItemPosition */ 0, /* hasFolders */ false, ChatFolderStyle.LABEL_ONLY, /* upperCase */ true),
       Lang.uppercase(Lang.getString(R.string.Calls))/*, UI.getString(R.string.Contacts).toUpperCase()*/
@@ -1869,7 +1862,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   private List<ViewPagerTopView.Item> getDefaultSectionItems () {
     if (defaultSectionItems == null) {
       String callsItem = Lang.uppercase(Lang.getString(R.string.Calls));
-      defaultSectionItems = Arrays.asList(
+      defaultSectionItems = !BuildConfig.CALLS_AVAILABLE ? Arrays.asList(getDefaultMainItem()) : Arrays.asList(
         getDefaultMainItem(),
         new ViewPagerTopView.Item(callsItem)
       );

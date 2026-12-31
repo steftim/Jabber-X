@@ -243,8 +243,6 @@ public class SettingsDataController extends RecyclerViewController<SettingsDataC
     } else {
       rawItems = new ListItem[] {
         new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_storageUsage, R.drawable.baseline_data_usage_24, R.string.StorageUsage),
-        new ListItem(ListItem.TYPE_SEPARATOR_FULL),
-        new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_dataUsageTotal, R.drawable.baseline_import_export_24, R.string.NetworkUsage),
         new ListItem(ListItem.TYPE_SHADOW_BOTTOM),
 
         new ListItem(ListItem.TYPE_SHADOW_TOP),
@@ -254,20 +252,11 @@ public class SettingsDataController extends RecyclerViewController<SettingsDataC
         new ListItem(ListItem.TYPE_SHADOW_BOTTOM),
         new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.DataSaverDesc),
 
-        new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.Connection),
-        new ListItem(ListItem.TYPE_SHADOW_TOP),
-        new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_lessDataForCalls, 0, R.string.VoipUseLessData),
-        new ListItem(ListItem.TYPE_SEPARATOR_FULL),
-        new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_proxy, 0, R.string.Proxy),
-        new ListItem(ListItem.TYPE_SHADOW_BOTTOM),
-
         new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.AutomaticMediaDownload),
         new ListItem(ListItem.TYPE_SHADOW_TOP),
         new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_inPrivateChats, 0, R.string.InPrivateChats),
         new ListItem(ListItem.TYPE_SEPARATOR_FULL),
         new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_inGroupChats, 0, R.string.InGroups),
-        new ListItem(ListItem.TYPE_SEPARATOR_FULL),
-        new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_inChannelChats, 0, R.string.InChannels),
         new ListItem(ListItem.TYPE_SEPARATOR_FULL),
         new ListItem(ListItem.TYPE_SETTING, R.id.btn_showAdvanced, 0, R.string.Advanced),
         new ListItem(ListItem.TYPE_SHADOW_BOTTOM),
@@ -295,7 +284,6 @@ public class SettingsDataController extends RecyclerViewController<SettingsDataC
     switch (mode) {
       case MODE_NONE: {
         tdlib.client().send(new TdApi.GetStorageStatisticsFast(), this);
-        tdlib.client().send(new TdApi.GetNetworkStatistics(), this);
 
         TdlibManager.instance().global().addConnectionListener(this);
         Settings.instance().addProxyListener(this);

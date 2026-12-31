@@ -181,9 +181,15 @@ class AccountTest {
     directory.deleteRecursively()
   }
 
+  /** Чи погоджується людина з кожним новим ключем. */
+  @Volatile private var trustsNewKeys = true
+
   private fun open() {
     updates.clear()
-    session = Session(updates::add)
+    session = Session { u ->
+      updates.add(u)
+      if (trustsNewKeys && u is UpdateNewKeys) CoreThread.post { u.keys.forEach { k -> session.handle(SetKeyTrust(k.jid, k.device, KeyTrust.TRUSTED)) {} } }
+    }
     CoreThread.post(session::start)
     request(TdApi.SetTdlibParameters().apply { databaseDirectory = directory.path })
     settle()
@@ -398,20 +404,50 @@ class AccountTest {
     act(bob.send("знову працює")); assertEquals("знову працює", history(c.id).first())
   }
 
+  @Test fun newKeysAreConfirmedBeforeSending() {
+    trustsNewKeys = false
+    val bob = Device(BOB).publish(); signIn(); val c = chat(BOB)
+    fun questions() = seen<UpdateNewKeys>()
+    send(c.id, "раз"); assertTrue(transport.sent.isEmpty()); assertTrue(transport.sealed.isEmpty())
+    val q = questions().single(); assertTrue(q.isSending); assertEquals(c.id, q.chatId)
+    assertEquals(DeviceRow.fingerprintOf(bob.keys.publicKey), q.keys.single().fingerprint); assertEquals(KeyTrust.UNDECIDED, q.keys.single().trust)
+    transport.listener.onDevices(BOB, Pep.devices[BOB]!!); settle(); assertEquals(1, questions().size)
+    // Ще одне повідомлення і повернення до чату питають знову
+    send(c.id, "два"); assertEquals(2, questions().size)
+    request(TdApi.OpenChat(c.id)); assertEquals(3, questions().size)
+    request(SetKeyTrust(BOB, bob.keys.device, KeyTrust.TRUSTED))
+    assertEquals(listOf("раз", "два"), transport.sealed.map(bob::read)); assertEquals(3, questions().size)
+    // Ключ незнайомого пристрою: повідомлення видно, запит з'являється, але нічого не затримано
+    val new = Device(BOB, "новий").publish(); transport.listener.onDevices(BOB, Pep.devices[BOB]!!); settle()
+    act(new.send("я з нового")); assertEquals("я з нового", history(c.id).first())
+    assertEquals(4, questions().size); assertFalse(questions().last().isSending)
+    act(new.send("ще")); assertEquals(4, questions().size)
+    // Відмова не надсилає нічого й не вимикає шифрування
+    val before = transport.sent.size
+    send(c.id, "три"); assertEquals(5, questions().size); assertTrue(questions().last().isSending)
+    request(SkipNewKeys(c.id)); assertEquals(before, transport.sent.size); assertTrue(lastError(), "not been confirmed" in lastError())
+    send(c.id, "чотири"); assertEquals(6, questions().size)
+    request(SetKeyTrust(BOB, new.keys.device, KeyTrust.DISTRUSTED))
+    assertEquals("чотири", bob.read(transport.sealed.last())); assertEquals("Unreadable", new.read(transport.sealed.last()))
+    // Вимкнене шифрування ні про що не питає
+    Device(BOB, "третій").publish(); transport.listener.onDevices(BOB, Pep.devices[BOB]!!); settle()
+    request(SetChatEncryption(c.id, false)); send(c.id, "відкрито"); assertEquals("відкрито", transport.sent.last().third); assertEquals(6, questions().size)
+  }
+
   @Test fun verificationRequiresConfirmingNewKeys() {
     val bob = Device(BOB).publish(); signIn(); val c = chat(BOB); send(c.id, "раз")
+    trustsNewKeys = false
     val key = encryption(c.id).keys.single { it.jid == BOB }
     assertEquals(DeviceRow.fingerprintOf(bob.keys.publicKey), key.fingerprint); assertEquals(KeyTrust.TRUSTED, key.trust)
     request(SetKeyTrust(BOB, key.device, KeyTrust.VERIFIED))
     val new = Device(BOB, "новий").publish(); transport.listener.onDevices(BOB, Pep.devices[BOB]!!); settle()
-    send(c.id, "два")
-    assertEquals("Unreadable", new.read(transport.sealed.last())); assertEquals("два", bob.read(transport.sealed.last()))
-    request(SetKeyTrust(BOB, new.keys.device, KeyTrust.TRUSTED)); send(c.id, "три"); assertEquals("три", new.read(transport.sealed.last()))
+    val sealed = transport.sealed.size; send(c.id, "два"); assertEquals(sealed, transport.sealed.size)
+    request(SetKeyTrust(BOB, new.keys.device, KeyTrust.TRUSTED)); assertEquals("два", bob.read(transport.sealed.last())); send(c.id, "три"); assertEquals("три", new.read(transport.sealed.last()))
     request(SetKeyTrust(BOB, new.keys.device, KeyTrust.DISTRUSTED)); send(c.id, "чотири"); assertEquals("Unreadable", new.read(transport.sealed.last()))
     act(new.send("підступ")); assertEquals(Omemo.DISTRUSTED, history(c.id).first())
     // Лишився самий новий ключ: без згоди не пишемо
     val third = Device(BOB, "третій").publish(alone = true); transport.listener.onDevices(BOB, listOf(third.keys.device)); settle()
-    val before = transport.sent.size; send(c.id, "п’ять"); assertEquals(before, transport.sent.size); assertTrue(lastError(), "new encryption key" in lastError())
+    val before = transport.sent.size; send(c.id, "п’ять"); assertEquals(before, transport.sent.size); assertTrue(seen<UpdateNewKeys>().last().isSending)
   }
 
   @Test fun privateRoomIsEncryptedForEveryMember() {
@@ -758,6 +794,31 @@ class AccountTest {
     val path = File((request(TdApi.GetFile(d.document.id)) as TdApi.File).local.path)
     request(TdApi.DeleteMessages(c.id, longArrayOf(c.lastMessage!!.id), false))
     assertFalse(path.exists())
+  }
+
+  @Test fun storageIsCountedAndCleaned() {
+    signIn(); roster("bob@example.org")
+    fun receive(name: String, mime: String): TdApi.File {
+      val url = "https://files.example.org/x/$name"; FakeWeb.files[url] = name.toByteArray(); receiveFile("bob@example.org", url, mime)
+      val id = when (val m = seen<TdApi.UpdateNewMessage>().last().message.content) { is TdApi.MessagePhoto -> m.photo.sizes.last().photo.id; else -> (m as TdApi.MessageDocument).document.document.id }
+      request(TdApi.DownloadFile(id, 1, 0, 0, false))
+      eventually("завантаження") { (request(TdApi.GetFile(id)) as TdApi.File).local.isDownloadingCompleted }
+      return request(TdApi.GetFile(id)) as TdApi.File
+    }
+    val photo = receive("1.jpg", "image/jpeg"); val paper = receive("22.pdf", "application/pdf"); val c = chat("bob@example.org")
+    val all = request(TdApi.GetStorageStatistics(0)) as TdApi.StorageStatistics
+    assertEquals(11, all.size); assertEquals(c.id, all.byChat.single().chatId); assertEquals(2, all.byChat.single().byFileType.size)
+    val fast = request(TdApi.GetStorageStatisticsFast()) as TdApi.StorageStatisticsFast
+    assertEquals(11, fast.filesSize); assertEquals(2, fast.fileCount); assertTrue(fast.databaseSize > 0)
+    fun clean(types: Array<TdApi.FileType>, chats: LongArray, except: LongArray) = request(TdApi.OptimizeStorage(0, 0, 0, 0, types, chats, except, false, 0)) as TdApi.StorageStatistics
+    assertEquals(2, clean(emptyArray(), longArrayOf(), longArrayOf(c.id)).count)
+    assertEquals(1, clean(arrayOf(TdApi.FileTypePhoto()), longArrayOf(c.id), longArrayOf()).count)
+    assertFalse(File(photo.local.path).exists()); assertTrue(File(paper.local.path).exists())
+    assertEquals(0, clean(emptyArray(), longArrayOf(), longArrayOf()).count); assertFalse(File(paper.local.path).exists())
+    // Файл можна завантажити знову
+    assertTrue((request(TdApi.GetFile(photo.id)) as TdApi.File).local.canBeDownloaded)
+    request(TdApi.DownloadFile(photo.id, 1, 0, 0, false))
+    eventually("повторне завантаження") { (request(TdApi.GetFile(photo.id)) as TdApi.File).local.isDownloadingCompleted }
   }
 
   @Test fun strangersFileIsOnlyALinkUntilTheyBecomeContact() {

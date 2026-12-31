@@ -85,6 +85,19 @@ class EncryptionKey(
   @JvmField val isOwn: Boolean,
 )
 
+/** Чи довіряти новим ключам. [isSending]: повідомлення вже чекає на рішення; відмовитися від надсилання: [SkipNewKeys]. */
+class UpdateNewKeys(@JvmField val chatId: Long, @JvmField val keys: Array<EncryptionKey>, @JvmField val isSending: Boolean) : TdApi.Update() {
+  override fun getConstructor() = CONSTRUCTOR
+  override fun toString() = "UpdateNewKeys { chatId = $chatId, keys = ${keys.size}, isSending = $isSending }"
+  companion object { const val CONSTRUCTOR = 0x6a78000e }
+}
+
+/** Людина відклала рішення: повідомлення, що чекали на нього, не надсилаються. */
+class SkipNewKeys(@JvmField val chatId: Long) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a78000f
+  override fun toString() = "SkipNewKeys { chatId = $chatId }"
+}
+
 class SetChatEncryption(@JvmField val chatId: Long, @JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a780007
   override fun toString() = "SetChatEncryption { chatId = $chatId, isEnabled = $isEnabled }"
