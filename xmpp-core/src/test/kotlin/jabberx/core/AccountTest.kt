@@ -1819,6 +1819,18 @@ class AccountTest {
     assertEquals(listOf("нове", "250", "249"), history(c.id, limit = 3))
   }
 
+  @Test fun fileCanBeAReply() {
+    signIn(); receive(BOB, "a", "питання"); val c = chat(BOB); val q = rows(c.id).single()
+    val to = TdApi.InputMessageReplyToMessage(q.id, null, 0, "")
+    val m = request(TdApi.SendMessage().apply { chatId = c.id; replyTo = to; inputMessageContent = document(TdApi.InputFileLocal(sourceFile("a.pdf").path), "підпис") }) as TdApi.Message
+    assertEquals(q.id, (m.replyTo as TdApi.MessageReplyToMessage).messageId)
+    eventually("надсилання") { transport.sent.size == 2 }
+    assertEquals("a", transport.replies[transport.attachments.indexOfFirst { it != null }]!!.id)
+    assertNull("Підпис уже не відповідь", transport.replies[transport.attachments.indexOfFirst { it == null }])
+    val album = request(TdApi.SendMessageAlbum().apply { chatId = c.id; replyTo = to; inputMessageContents = Array(2) { document(TdApi.InputFileLocal(sourceFile("$it.pdf").path)) } }) as TdApi.Messages
+    assertEquals(listOf(true, false), album.messages.map { it.replyTo != null })
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

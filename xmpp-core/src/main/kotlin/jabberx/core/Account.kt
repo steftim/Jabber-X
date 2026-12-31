@@ -584,7 +584,7 @@ class Account(
       }
       else -> return null
     }
-    val sent = send(chatId, store.file(media.file)?.url.orEmpty(), media)
+    val sent = send(chatId, store.file(media.file)?.url.orEmpty(), media, reply)
     store.file(media.file)?.takeIf { it.path.isNotEmpty() }?.let { examine(it) }
     // У XMPP файл із підписом інші клієнти показали б як голе посилання, тому підпис іде окремим повідомленням
     caption?.text?.trim()?.ifEmpty { null }?.let { send(chatId, it) }
