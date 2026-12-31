@@ -169,7 +169,7 @@ abstract class GenerateThemesTask : DefaultTask() {
     ) { kt ->
       kt.append("""
         /*
-         * This file is a part of Telegram X
+         * This file is a part of JabberX
          * Copyright © 2014 (tgx-android@pm.me)
          *
          * This program is free software: you can redistribute it and/or modify
@@ -222,7 +222,7 @@ abstract class GenerateThemesTask : DefaultTask() {
     ) { kt ->
       kt.append("""
         /*
-         * This file is a part of Telegram X
+         * This file is a part of JabberX
          * Copyright © 2014 (tgx-android@pm.me)
          *
          * This program is free software: you can redistribute it and/or modify
@@ -271,7 +271,7 @@ abstract class GenerateThemesTask : DefaultTask() {
     ) { kt ->
       kt.append("""
         /*
-         * This file is a part of Telegram X
+         * This file is a part of JabberX
          * Copyright © 2014 (tgx-android@pm.me)
          *
          * This program is free software: you can redistribute it and/or modify
@@ -320,7 +320,7 @@ abstract class GenerateThemesTask : DefaultTask() {
     ) { kt ->
       kt.append("""
         /*
-         * This file is a part of Telegram X
+         * This file is a part of JabberX
          * Copyright © 2014 (tgx-android@pm.me)
          *
          * This program is free software: you can redistribute it and/or modify
@@ -357,7 +357,7 @@ abstract class GenerateThemesTask : DefaultTask() {
     ) { kt ->
       kt.append("""
         /*
-         * This file is a part of Telegram X
+         * This file is a part of JabberX
          * Copyright © 2014 (tgx-android@pm.me)
          *
          * This program is free software: you can redistribute it and/or modify

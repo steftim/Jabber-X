@@ -8,7 +8,7 @@ import tgx.bridge.Extension
 import tgx.extension.hms.HuaweiDeviceTokenRetriever
 import tgx.extension.hms.obtainHuaweiAppId
 
-object TelegramXExtension : Extension("hms") {
+object JabberXExtension : Extension("hms") {
   override fun createNewTokenRetriever(context: Context): DeviceTokenRetriever? {
     val appId = obtainHuaweiAppId(context)
     return if (appId.isNotEmpty()) {

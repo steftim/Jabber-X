@@ -6,7 +6,7 @@
 -keep class tgx.bridge.PushManager
 -keep class tgx.bridge.PushManagerBridge
 -keep class tgx.bridge.PushManagerFactory
--keep class tgx.extension.TelegramXExtension
+-keep class tgx.extension.JabberXExtension
 
 -keep class org.thunderdog.challegram.unsorted.AppContext
 -keep class org.thunderdog.challegram.unsorted.AppState

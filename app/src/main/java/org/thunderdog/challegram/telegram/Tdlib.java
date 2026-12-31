@@ -1,5 +1,5 @@
 /*
- * This file is a part of Telegram X
+ * This file is a part of JabberX
  * Copyright © 2014 (tgx-android@pm.me)
  *
  * This program is free software: you can redistribute it and/or modify
@@ -5252,9 +5252,9 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   public static final long ADMIN_CHAT_ID = ChatId.fromSupergroupId(1112283549); // TGX Alpha and Admins
   public static final long TRANSLATORS_CHAT_ID = ChatId.fromSupergroupId(1126790716);
-  public static final long TESTER_CHAT_ID = ChatId.fromSupergroupId(1336679475); // Telegram X Android: t.me/tgandroidtests
-  public static final long READER_CHAT_ID = ChatId.fromSupergroupId(1136101327); // Telegram X: t.me/tgx_android
-  public static final long CLOUD_RESOURCES_CHAT_ID = ChatId.fromSupergroupId(1247387696); // Telegram X: Resources
+  public static final long TESTER_CHAT_ID = ChatId.fromSupergroupId(1336679475); // t.me/tgandroidtests
+  public static final long READER_CHAT_ID = ChatId.fromSupergroupId(1136101327); // t.me/tgx_android
+  public static final long CLOUD_RESOURCES_CHAT_ID = ChatId.fromSupergroupId(1247387696); // Resources
   public static final long TRENDING_STICKERS_CHAT_ID = ChatId.fromSupergroupId(1140222267); // Trending Stickers: t.me/TrendingStickers
 
   public boolean isRedTeam (long chatId) {
@@ -11456,7 +11456,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         int buildNo = 0;
         String version = null;
         String commit = null;
-        final String prefix = "Telegram-X-";
+        final String prefix = "JabberX-";
         if (!StringUtils.isEmpty(document.fileName) && document.fileName.startsWith(prefix)) {
           int i = document.fileName.indexOf('-', prefix.length());
           version = document.fileName.substring(prefix.length(), i == -1 ? document.fileName.length() : i);

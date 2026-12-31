@@ -1,5 +1,5 @@
 /*
- * This file is a part of Telegram X
+ * This file is a part of JabberX
  * Copyright © 2014 (tgx-android@pm.me)
  *
  * This program is free software: you can redistribute it and/or modify
@@ -1179,7 +1179,7 @@ public class SettingsController extends ViewController<Void> implements
 
   @Retention(RetentionPolicy.SOURCE)
   @IntDef({
-    SourceCodeType.TELEGRAM_X,
+    SourceCodeType.JABBERX,
     SourceCodeType.TDLIB,
     SourceCodeType.TGCALLS,
     SourceCodeType.WEBRTC,
@@ -1188,13 +1188,13 @@ public class SettingsController extends ViewController<Void> implements
     SourceCodeType.OPENSSL
   })
   private @interface SourceCodeType {
-    int TELEGRAM_X = 0, TDLIB = 1, TGCALLS = 2, WEBRTC = 3, FFMPEG = 4, WEBP = 5, OPENSSL = 6;
+    int JABBERX = 0, TDLIB = 1, TGCALLS = 2, WEBRTC = 3, FFMPEG = 4, WEBP = 5, OPENSSL = 6;
   }
 
   private void viewSourceCode (@SourceCodeType int sourceCodeType) {
     String url;
     switch (sourceCodeType) {
-      case SourceCodeType.TELEGRAM_X: {
+      case SourceCodeType.JABBERX: {
         AppBuildInfo appBuildInfo = Settings.instance().getCurrentBuildInformation();
         url = appBuildInfo.commitUrl();
         break;
@@ -1318,7 +1318,7 @@ public class SettingsController extends ViewController<Void> implements
         }
         showOptions(b.build(), (view, id) -> {
           if (id == R.id.btn_sourceCode) {
-            viewSourceCode(SourceCodeType.TELEGRAM_X);
+            viewSourceCode(SourceCodeType.JABBERX);
           } else if (id == R.id.btn_tdlib) {
             viewSourceCode(SourceCodeType.TDLIB);
           } else if (id == R.id.btn_openssl) {

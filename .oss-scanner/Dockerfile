@@ -1,4 +1,4 @@
-# Telegram X (https://github.com/TGX-Android/Telegram-X), an official alternative Telegram client for Android.
+# JabberX (https://github.com/steftim/Jabber-X), an XMPP client for Android.
 #
 # The image builds the app as README.md tells a developer to on Ubuntu: the debug build of the `latest` flavor for one
 # ABI, x86_64, with its native libraries unstripped. No keystore, no secrets and no google_services.file:
@@ -55,7 +55,7 @@ RUN TERM=xterm scripts/setup-rust.sh \
     && rustup default "$rust"
 
 # The scanner clones without submodules. git-checkout of TGX-Android/git-tools fetches the pinned commit of each one,
-# recursively and one commit deep, and with the profile of Telegram X leaves out what the build doesn't use, e.g. most
+# recursively and one commit deep, and with the profile of JabberX leaves out what the build doesn't use, e.g. most
 # of Chromium's third_party. Git LFS brings the prebuilt TDLib and OpenSSL of the tdlib submodule. A second run picks
 # up a submodule that a network error left out.
 RUN git lfs install --system \

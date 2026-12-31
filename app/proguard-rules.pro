@@ -20,7 +20,7 @@
 -renamesourcefileattribute SourceFile
 -keepattributes SourceFile,LineNumberTable
 
-# == TELEGRAM X ==
+# == JABBERX ==
 
 # Keep native bridge
 -keep class org.thunderdog.challegram.N { *; }

@@ -22185,8 +22185,8 @@ HSPLtgx/bridge/PushManagerBridge$$ExternalSyntheticLambda0;->invoke()Ljava/lang/
 Ltgx/bridge/PushManagerFactory;
 HSPLtgx/bridge/PushManagerFactory;->onCreatePushManager()Ltgx/bridge/PushManager;
 Ltgx/bridge/TokenRetrieverListener;
-Ltgx/extension/TelegramXExtension;
-HSPLtgx/extension/TelegramXExtension;-><init>()V
+Ltgx/extension/JabberXExtension;
+HSPLtgx/extension/JabberXExtension;-><init>()V
 Ltgx/flavor/NLoader;
 HSPLtgx/flavor/NLoader;->loadLibraries()V
 HSPLtgx/flavor/NLoader;->loadLibrary(Ljava/lang/String;)V

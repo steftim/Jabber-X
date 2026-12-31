@@ -2,7 +2,7 @@
 
 set(WEBRTC_DIR "${TGCALLS_DEPS_DIR}/webrtc")
 
-# Commit Telegram X currently relies on:
+# Commit JabberX currently relies on:
 # https://github.com/ali-fareed/webrtc/tree/f52456fd658c01de0551d23a44ebfffe0f35c128 (telegram-m159)
 
 # Source files list: the GN targets of M159 that the M123 list came from and the targets they

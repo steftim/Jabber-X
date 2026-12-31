@@ -1,5 +1,5 @@
 /*
- * This file is a part of Telegram X
+ * This file is a part of JabberX
  * Copyright © 2014 (tgx-android@pm.me)
  *
  * This program is free software: you can redistribute it and/or modify
@@ -504,7 +504,7 @@ public class FileProvider extends ContentProvider {
       }
 
       if (mostSpecific == null) {
-        // TELEGRAM X MODIFIED: TDLIB MEDIA DIRECTORIES
+        // JABBERX MODIFIED: TDLIB MEDIA DIRECTORIES
         mostSpecific = recoverTdlibEntry(file, path);
       }
 
@@ -537,7 +537,7 @@ public class FileProvider extends ContentProvider {
 
       File root = mRoots.get(tag);
       if (root == null) {
-        // TELEGRAM X MODIFIED: TDLIB MEDIA DIRECTORIES
+        // JABBERX MODIFIED: TDLIB MEDIA DIRECTORIES
         root = recoverTdlibRoot(tag);
       }
       if (root == null) {

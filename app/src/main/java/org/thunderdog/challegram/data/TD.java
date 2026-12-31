@@ -1,5 +1,5 @@
 /*
- * This file is a part of Telegram X
+ * This file is a part of JabberX
  * Copyright © 2014 (tgx-android@pm.me)
  *
  * This program is free software: you can redistribute it and/or modify
@@ -5136,7 +5136,7 @@ public class TD {
       // <tg-spoiler>...</tg-spoiler>, <span class="tg-spoiler">...</span>
       // <span style="font-weight: 700; font-style: italic; text-decoration: line-through">
       // <ins>, <kbd>, <samp>, <pre class="language-LANG">, <code class="hljs lang-LANG">
-      // Tags of earlier builds of Telegram X:
+      // Tags of earlier builds of the original app:
       // <tg-pre-code data-language="LANG">...</tg-pre-code>
       // <details>...</details>
       if (opening) {

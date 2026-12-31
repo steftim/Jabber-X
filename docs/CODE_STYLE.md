@@ -1,6 +1,6 @@
 # Code style
 
-Rules for code of Telegram X, for people and AI agents alike. Formatting settings are in [`.editorconfig`](/.editorconfig), which Android Studio applies. New code follows these rules even where older code around it doesn't.
+Rules for code of JabberX, for people and AI agents alike. Formatting settings are in [`.editorconfig`](/.editorconfig), which Android Studio applies. New code follows these rules even where older code around it doesn't.
 
 ## Formatting
 

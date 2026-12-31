@@ -1,20 +1,12 @@
-# [Telegram X](https://play.google.com/store/apps/details?id=org.thunderdog.challegram) — a slick experimental Telegram client based on [TDLib](https://core.telegram.org/tdlib).
+# JabberX — an XMPP client for Android
 
-![Telegram X](/images/feature.png)
+JabberX works with any XMPP server and doesn't need Google services: a connection of its own delivers messages and notifications. It's under development, and there are no releases yet.
 
-This is the complete source code and the build instructions for the official alternative Android client for the Telegram messenger, based on the [Telegram API](https://core.telegram.org/api) and the [MTProto](https://core.telegram.org/mtproto) secure protocol via [TDLib](https://github.com/TGX-Android/tdlib).
+**Works now:** sign-in with JID and password, contacts, private chats and groups (MUC), files, photos, voice messages, avatars, history of the server (MAM), several devices (Carbons), delivery and read marks, replies, edits, reactions, deletion for everyone, text formatting.
 
-* [**Telegram X** on Google Play](http://play.google.com/store/apps/details?id=org.thunderdog.challegram) ([subscribe to beta](https://play.google.com/apps/testing/org.thunderdog.challegram))
-* [APKs and Build Info](https://t.me/tgx_log)
-* [Bot to verify APK hash](https://t.me/tgx_bot)
+**Planned:** OMEMO in all chats, UnifiedPush, post-quantum OMEMO 2, OpenPGP, calls.
 
-<details>
-<summary>Other sources</summary>
-
-* [**Telegram X** on Huawei AppGallery](https://appgallery.huawei.com/app/C101754199)
-* [**GitHub Releases**](https://github.com/TGX-Android/Telegram-X/releases)
-
-</details>
+The interface comes from the open source code of [TGX-Android/Telegram-X](https://github.com/TGX-Android/Telegram-X), modified since December 2026: TDLib and services of Google are replaced by the XMPP core in [`xmpp-core`](/xmpp-core), based on [Smack](https://github.com/igniterealtime/Smack). JabberX isn't affiliated with Telegram or the authors of the original app.
 
 ## Build instructions
 
@@ -57,22 +49,11 @@ This is the complete source code and the build instructions for the official alt
 
 ### Building
 
-1. `$ git clone --recursive https://github.com/TGX-Android/Telegram-X tgx`
-2. In case you forgot the `--recursive` flag, `cd` into `tgx` directory and run: `$ git submodule update --init --recursive`
-3. Open project via **[Android Studio](https://developer.android.com/studio/)** or build manually from the command line: `./gradlew assembleLatestDebug`
-4. If build fails, follow the instructions provided in the error message.
-
-#### Publishing
-
-1. [Obtain Telegram API credentials](https://core.telegram.org/api/obtaining_api_id)
-2. Create `local.properties` file in the root project folder using any text editor:<br/><pre># Location where you have Android SDK installed
-   sdk.dir=YOUR_ANDROID_SDK_FOLDER
-   \# Home of rustup with Rust of version.rust, printed by scripts/setup-rust.sh
-   rust.dir=YOUR_RUSTUP_HOME_FOLDER
-   \# Telegram API credentials obtained at previous step
-   telegram.api_id=YOUR_TELEGRAM_API_ID
-   telegram.api_hash=YOUR_TELEGRAM_API_HASH</pre>
-3. [Setup Firebase](https://firebase.google.com/docs/android/setup) and replace `google-services.json` with the one that's suitable for your `app.id`
+1. `$ git clone --recursive -b jabberx https://github.com/steftim/Jabber-X jabberx`
+2. In case you forgot the `--recursive` flag, `cd` into `jabberx` directory and run: `$ git submodule update --init --recursive`
+3. Copy `local.properties.sample` to `local.properties` and set `sdk.dir` and `rust.dir`
+4. Open project via **[Android Studio](https://developer.android.com/studio/)** or build manually from the command line: `./gradlew assembleLatestDebug`
+5. If build fails, follow the instructions provided in the error message.
 
 ### Commands
 
@@ -114,44 +95,9 @@ Builds of tlottie for `arm64-v8a` are optimized by the profile of its drawing, `
 
 </details>
 
-## Reproducing public builds
-
-In order to verify that there is no additional source code injected inside official APKs, you must use one of the following versions of **Ubuntu**:
-
-* **21.04**: for builds published before [26th May 2023](https://github.com/TGX-Android/Telegram-X/commit/e9a054a0f469a98a13f7e0d751539687fef8759b)
-* **22.04.2 LTS**: for builds published before 27th September 2025
-* **24.04 LTS**: for builds published before 1st October 2026
-* **26.04 LTS**: for any newer releases
-
-And update its configuration:
-
-1. Create user called `vk` with the home directory located at `/home/vk`
-2. Clone `tgx` repository to `/home/vk/tgx`
-3. Check out the specific commit you want to verify
-4. In rare cases of builds that include unmerged pull requests, you must follow actions performed by [Publisher's](https://github.com/TGX-Android/Publisher/blob/main/main.js) `fetchPr` and `squashPr` tasks
-5. `cd` into `tgx` folder and install dependencies: `# apt install $(cat reproducible-builds/dependencies.txt)`, then Rust with its targets of Android by `scripts/setup-rust.sh` as in the requirements above
-6. Follow up the build instruction from the previous section
-7. Run `$ apkanalyzer apk compare --different-only <remote-apk> <reproduced-apk>`
-8. If only signature files and metadata differ, build reproduction is successful.
-
-## Verifying side-loaded APKs
-
-If you downloaded **Telegram X** APK from somewhere and would like to simply verify whether it's an original APK without any injected malicious source code, you need to get checksum (`SHA-256`, `SHA-1` or `MD5`) of the downloaded APK file and find whether it corresponds to any known **Telegram X** version.
-
-In order to obtain **SHA-256** of the APK:
-
-* `$ sha256sum <path-to-apk>` on **Ubuntu**
-* `$ shasum -a 256 <path-to-apk>` on **macOS**
-* `$ certutil -hashfile <path-to-apk> SHA256` on **Windows**
-
-Once obtained, there are three ways to find out the commit for the specific checksum:
-
-* Sending checksum to [`@tgx_bot`](https://t.me/tgx_bot)
-* Searching for a checksum in [`@tgx_log`](https://t.me/tgx_log). You can do so without need in installing any Telegram client by using this URL format: [`https://t.me/s/tgx_log?q={checksum}`](https://t.me/s/tgx_log?q=c541ebb0a3ae7bb6e6bd155530f375d567b8aef1761fdd942fb5d69af62e24ae) (click to see in action). Note: unpublished builds cannot be verified this way.
-
 ## License
 
-`Telegram X` is licensed under the terms of the GNU General Public License v3.0.
+`JabberX` is licensed under the terms of the GNU General Public License v3.0.
 
 For more information, see [LICENSE](/LICENSE) file.
 
@@ -159,10 +105,8 @@ License of components and third-party dependencies it relies on might differ, ch
 
 ### Third-party dependencies
 
-List of third-party components used in **Telegram X** can be found [here](/docs/THIRDPARTY.md). Additionally you can check the specific commit of the third-party component used, for example, [here](/app/jni/thirdparty) and [here](/thirdparty).
+List of third-party components used in **JabberX** can be found [here](/docs/THIRDPARTY.md). Additionally you can check the specific commit of the third-party component used, for example, [here](/app/jni/thirdparty) and [here](/thirdparty).
 
 ## Contributions
 
-**Telegram X** welcomes contributions. Check out [pull request template](/docs/PULL_REQUEST_TEMPLATE.md), [code style](/docs/CODE_STYLE.md) and [guide for contributors](/docs/GUIDE.md) to learn more about Telegram X internals before creating the first pull request.
-
-If you are a regular user and experience a problem with Telegram X, the best place to look for solution is [Telegram X chat](https://t.me/tgandroidtests) — a community with over 4 thousand members. Please do not use this repository to ask questions: if you have general issue with Telegram, refer to [FAQ](http://telegram.org/faq) or contact [Telegram Support](https://telegram.org/faq#telegram-support).
+Check out [pull request template](/docs/PULL_REQUEST_TEMPLATE.md), [code style](/docs/CODE_STYLE.md) and [guide for contributors](/docs/GUIDE.md) before creating the first pull request.

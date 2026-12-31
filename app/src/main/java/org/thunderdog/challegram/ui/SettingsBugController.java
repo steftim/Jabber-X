@@ -1,5 +1,5 @@
 /*
- * This file is a part of Telegram X
+ * This file is a part of JabberX
  * Copyright © 2014 (tgx-android@pm.me)
  *
  * This program is free software: you can redistribute it and/or modify
@@ -83,7 +83,7 @@ import me.vkryl.core.StringUtils;
 import me.vkryl.core.collection.IntList;
 import me.vkryl.core.lambda.RunnableBool;
 import me.vkryl.core.unit.ByteUnit;
-import tgx.extension.TelegramXExtension;
+import tgx.extension.JabberXExtension;
 import tgx.td.ChatPosition;
 import tgx.td.Td;
 
@@ -805,7 +805,7 @@ public class SettingsBugController extends RecyclerViewController<SettingsBugCon
           items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.Experiment_NoEdgeToEdgeInfo));
         }
 
-        if (TelegramXExtension.INSTANCE.isNotEmpty()) {
+        if (JabberXExtension.INSTANCE.isNotEmpty()) {
           if (!items.isEmpty()) {
             items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
           }
