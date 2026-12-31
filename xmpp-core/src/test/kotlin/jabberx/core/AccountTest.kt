@@ -1912,6 +1912,22 @@ class AccountTest {
     assertEquals(transport.queries.last().id, transport.forgotten.single())
   }
 
+  @Test fun bigTablesAreReadByIndex() {
+    val store = Store(File(directory, "plan.db"))
+    val search = store.plan("SELECT * FROM messages WHERE (id<5 OR (id=5 AND chat_id<5)) AND date>=0 ORDER BY id DESC, chat_id DESC")
+    assertTrue("$search", search.any { "messages_time" in it } && search.none { "TEMP B-TREE" in it })
+    val path = store.plan("SELECT 1 FROM files WHERE path='x' AND id<>1")
+    assertTrue("$path", path.any { "files_path" in it })
+    store.close()
+  }
+
+  @Test fun filesAreFoundByName() {
+    signIn(); val c = chat(BOB)
+    sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("Звіт.pdf").path)))
+    val found = request(TdApi.SearchMessages(TdApi.ChatListMain(), "звіт", "", 10, null, null, 0, 0)) as TdApi.FoundMessages
+    assertEquals(1, found.messages.size)
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

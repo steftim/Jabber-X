@@ -178,6 +178,12 @@ class Store(private val file: File) {
       for (c in listOf("default_preview", "preview")) execSQL("ALTER TABLE chats ADD COLUMN $c INTEGER NOT NULL DEFAULT 1")
       version = 9
     }
+    if (version < 10) inTransaction {
+      // Пошук у всіх чатах іде від нових до старих, а очищення сховища шукає сусідні записи з тим самим файлом
+      execSQL("CREATE INDEX messages_time ON messages(id, chat_id)")
+      execSQL("CREATE INDEX files_path ON files(path)")
+      version = 10
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -188,6 +194,9 @@ class Store(private val file: File) {
       endTransaction()
     }
   }
+
+  /** Як SQLite виконає запит; для тестів. */
+  internal fun plan(sql: String) = list("EXPLAIN QUERY PLAN $sql") { it.getString(3) }
 
   fun <T> transaction(block: () -> T): T = db.inTransaction(block)
 
@@ -480,10 +489,10 @@ class Store(private val file: File) {
 
   /** Порівнює текст у Kotlin: SQLite без ICU не зводить регістр кирилиці. */
   private fun scan(where: String, query: String, vararg args: Any, take: (MessageRow) -> Boolean) =
-    db.rawQuery("SELECT $MESSAGE FROM messages WHERE $where", args.map { it.toString() }.toTypedArray()).use { c ->
+    db.rawQuery("SELECT $MESSAGE,(SELECT name FROM files WHERE files.id=messages.file) FROM messages WHERE $where", args.map { it.toString() }.toTypedArray()).use { c ->
       while (c.moveToNext()) {
         val row = messageOf(c)
-        val text = if (row.media != null) file(row.media.file)?.name.orEmpty() else if (row.service) row.text else Styling.decode(row.text, row.isPlain).text
+        val text = if (row.media != null) c.getString(c.columnCount - 1).orEmpty() else if (row.service) row.text else Styling.decode(row.text, row.isPlain).text
         if (text.contains(query, ignoreCase = true) && !take(row)) break
       }
     }
