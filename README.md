@@ -2,9 +2,9 @@
 
 JabberX works with any XMPP server and doesn't need Google services: a connection of its own delivers messages and notifications. It's under development, and there are no releases yet.
 
-**Works now:** sign-in with JID and password, contacts, private chats and groups (MUC), files, photos, voice messages, avatars, history of the server (MAM), several devices (Carbons), delivery and read marks, replies, edits, reactions, deletion for everyone, text formatting.
+**Works now:** sign-in with JID and password, contacts, private chats and groups (MUC), files, photos, voice messages, avatars, history of the server (MAM), several devices (Carbons), delivery and read marks, replies, edits, reactions, deletion for everyone, text formatting, UnifiedPush, chat folders. Encryption: OMEMO (on by default), experimental post-quantum OMEMO 2, and OpenPGP (XEP-0027).
 
-**Planned:** OMEMO in all chats, UnifiedPush, post-quantum OMEMO 2, OpenPGP, calls.
+**Planned:** calls.
 
 The interface comes from the open source code of [TGX-Android/Telegram-X](https://github.com/TGX-Android/Telegram-X), modified since December 2026: TDLib and services of Google are replaced by the XMPP core in [`xmpp-core`](/xmpp-core), based on [Smack](https://github.com/igniterealtime/Smack). JabberX isn't affiliated with Telegram or the authors of the original app.
 
