@@ -192,6 +192,8 @@ interface Transport {
   fun sendDisplayed(to: String, stanzaId: String)
   /** Відповідь приходить у [TransportListener.onArchivePage] або onArchiveFailed. */
   fun queryArchive(query: ArchiveQuery)
+  /** На цей запит більше не чекають: отримане для нього не потрібне. */
+  fun forgetArchive(queryId: String)
   fun addContact(jid: String, name: String)
   fun removeContact(jid: String)
   fun approveSubscription(jid: String)

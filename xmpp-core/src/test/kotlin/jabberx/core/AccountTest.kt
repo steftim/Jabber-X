@@ -32,6 +32,8 @@ class AccountTest {
     @Volatile var isSilent = isArchiveSilent
     override fun sendDelivered(to: String, stanzaId: String) { delivered.add(stanzaId) }
     override fun sendDisplayed(to: String, stanzaId: String) { displayed.add(stanzaId) }
+    val forgotten = CopyOnWriteArrayList<String>()
+    override fun forgetArchive(queryId: String) { forgotten.add(queryId) }
     override fun queryArchive(query: ArchiveQuery) {
       queries.add(query)
       if (isSilent) return
@@ -1898,6 +1900,16 @@ class AccountTest {
     media.delete()
     request(TdApi.DownloadFile(id, 1, 0, 0, false))
     eventually("аватар") { file().isDownloadingCompleted }
+  }
+
+  @Test fun unansweredArchiveQueryIsForgotten() {
+    signIn(); val c = chat(BOB)
+    transport.isSilent = true
+    Account.archiveSeconds = 0.1
+    try {
+      request(TdApi.GetChatHistory(c.id, 0, 0, 10, false))
+    } finally { Account.archiveSeconds = 30.0 }
+    assertEquals(transport.queries.last().id, transport.forgotten.single())
   }
 
   @Test fun logOutErasesEverything() {

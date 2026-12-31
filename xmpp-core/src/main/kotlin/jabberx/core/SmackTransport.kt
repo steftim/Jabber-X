@@ -350,6 +350,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     }
   }
 
+  override fun forgetArchive(queryId: String) { archived.remove(queryId) }
+
   private fun onIq(iq: IQ) {
     if (iq.type != IQ.Type.result && iq.type != IQ.Type.error || iq.stanzaId == null) return
     val id = iq.stanzaId

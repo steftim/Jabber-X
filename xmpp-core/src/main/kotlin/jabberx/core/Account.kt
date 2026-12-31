@@ -1153,10 +1153,11 @@ class Account(
     transport?.queryArchive(ArchiveQuery(id, with, after, before, startMillis, limit, room))
     CoreThread.postDelayed({
       if (id in queries) {
+        transport?.forgetArchive(id)
         onArchiveFailed(id, ArchiveFailure.NO_ANSWER)
         if (isConnected) transport?.ping()
       }
-    }, 30.0)
+    }, archiveSeconds)
   }
 
   override fun onArchivePage(queryId: String, page: ArchivePage) {
@@ -1918,6 +1919,8 @@ class Account(
 
   companion object {
     private const val PAGE = 100
+    /** Скільки чекати на відповідь архіву; тести не чекають так довго. */
+    @Volatile internal var archiveSeconds = 30.0
     /** Скільки сторінок архіву завантажити після першого входу. Решта довантажується під час гортання. */
     private const val FIRST_PAGES = 10
     /** Скільки сторінок поспіль може складатися з уже відомого або самих позначок. */
