@@ -45,8 +45,8 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
     ))
     val isExperimentalBuild =
       isExampleBuild ||
-      keystoreFilePath == null ||
-      properties.getProperty("app.experimental", "false") == "true"
+      // Releases are signed after the build, so without a keystore the property decides
+      properties.getProperty("app.experimental")?.toBoolean() ?: (keystoreFilePath == null)
     val applicationExtension = getOrDefault(properties, "tgx.extension", defaults).also {
       require(it == "none" || it == "hms")
     }
@@ -163,6 +163,8 @@ abstract class AppConfigurationSource : ValueSource<ApplicationConfig, AppConfig
       build = BuildVersions(version),
       majorVersion =
         version.getOrThrow("version.major").toInt(),
+      versionName =
+        properties.getProperty("app.version_name").takeIf { !it.isNullOrEmpty() },
       nativeLibraryVersion =
         version.getProperty("version.jni"),
       leveldbVersion =

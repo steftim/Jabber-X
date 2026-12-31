@@ -911,9 +911,9 @@ android {
 
         baseVersionName = output.versionName.get()
         val modifiedVersionName = "$baseVersionName.$baseVersionCode$flavorVersionNameSuffix$abiSuffix$buildTypeSuffix"
-        output.versionName.set(modifiedVersionName)
+        output.versionName.set(config.versionName ?: modifiedVersionName)
 
-        val cleanVersionName = modifiedVersionName.replace(Regex("-arm(?=-|$)"), "")
+        val cleanVersionName = (config.versionName?.let { "$it$flavorVersionNameSuffix$abiSuffix$buildTypeSuffix" } ?: modifiedVersionName).replace(Regex("-arm(?=-|$)"), "")
 
         val fileName = "${config.outputFileNamePrefix}-${cleanVersionName}"
         if (output is VariantOutputImpl) {
@@ -931,7 +931,7 @@ android {
           "int", baseVersionCode, null
         ))
         put("ORIGINAL_VERSION_NAME", BuildConfigField(
-          "String", "\"$baseVersionName.$baseVersionCode\"", null
+          "String", "\"${config.versionName ?: "$baseVersionName.$baseVersionCode"}\"", null
         ))
 
         var openSslVersionFull = ""

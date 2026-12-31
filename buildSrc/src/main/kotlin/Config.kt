@@ -92,6 +92,8 @@ data class ApplicationConfig(
 
   val applicationVersion: Int,
   val majorVersion: Int,
+  // Whole version name of a release, e.g. 0.1.0
+  val versionName: String?,
 
   val isExperimentalBuild: Boolean,
   val isHuaweiBuild: Boolean,
