@@ -650,7 +650,7 @@ android {
         )
         externalNativeBuild.cmake {
           targets += "tgxjni"
-          if (!variant.isLegacy) {
+          if (callsAvailable && !variant.isLegacy) {
             targets += "tgcallsjni"
           }
           arguments(
