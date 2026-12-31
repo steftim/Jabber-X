@@ -4,10 +4,16 @@ set -e
 PROPERTY_NAME=${1:-version.app}
 VERSION_FILE=${2:-version.properties}
 
-git fetch origin -q && git reset -q --hard origin/main
-
 if [[ ! -f "$VERSION_FILE" ]]; then
   echo "version.properties not found! (Are you in the root folder?)" >&2; exit 1
+fi
+
+if [[ -n $(git status --porcelain --untracked-files=no --ignore-submodules=dirty) ]]; then
+  echo "Error: commit or stash your changes first" >&2; exit 1
+fi
+git fetch -q
+if ! git merge-base --is-ancestor '@{upstream}' HEAD; then
+  echo "Error: the branch is behind $(git rev-parse --abbrev-ref '@{upstream}'), update it first" >&2; exit 1
 fi
 
 CURRENT_VERSION=$(cat "$VERSION_FILE" | grep "${PROPERTY_NAME}=" | cut -c 13-)
