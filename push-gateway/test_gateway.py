@@ -4,7 +4,8 @@ import http_ece
 from aiohttp import web
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from gateway import PublicResolver, Refused, Sender, is_public
+from slixmpp.xmlstream import ET
+from gateway import DISCO, PUBSUB, PUSH, STANZAS, Gateway, PublicResolver, Refused, Sender, is_public
 
 b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -81,6 +82,58 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.refused(sender, self.node("https://localhost/x")), "remote-server-timeout")
         await sender.session.close()
         self.assertTrue(is_public("1.1.1.1"))
+
+
+class StanzaTest(unittest.IsolatedAsyncioTestCase):
+    async def ask(self, kind, payload, allowed=(), refusal=None, sender="example.org"):
+        self.pushed, self.answers = [], []
+        test = self
+        class FakeSender:
+            async def push(self, node):
+                test.pushed.append(node)
+                if refusal: raise refusal
+        gateway = Gateway("push.example.org", "secret", "localhost", 0, FakeSender(), allowed)
+        gateway.send = gateway.send_raw = lambda stanza, *_, **__: self.answers.append(stanza)
+        iq = gateway.make_iq(id="q1", ito="push.example.org", ifrom=sender, itype=kind)
+        iq.xml.append(ET.fromstring(payload))
+        await gateway.on_iq(iq)
+        if not self.answers: return None
+        answer, = self.answers
+        self.assertEqual((answer["id"], str(answer["to"]), str(answer["from"])), ("q1", sender, "push.example.org"))
+        return answer
+
+    def error(self, answer):
+        self.assertEqual(answer["type"], "error")
+        error = answer.xml.find("{jabber:component:accept}error")
+        return error.get("type"), [e.tag for e in error]
+
+    PUBLISH = f"<pubsub xmlns='{PUBSUB}'><publish node='abc'/></pubsub>"
+
+    async def test_disco(self):
+        answer = await self.ask("get", f"<query xmlns='{DISCO}'/>")
+        self.assertEqual(answer["type"], "result")
+        self.assertIn(PUSH, [f.get("var") for f in answer.xml.iter(f"{{{DISCO}}}feature")])
+
+    async def test_publish(self):
+        answer = await self.ask("set", self.PUBLISH)
+        self.assertEqual((answer["type"], self.pushed), ("result", ["abc"]))
+
+    async def test_refusals(self):
+        gone = await self.ask("set", self.PUBLISH, refusal=Refused("item-not-found"))
+        self.assertEqual(self.error(gone)[1], [f"{{{STANZAS}}}item-not-found"])
+        late = await self.ask("set", self.PUBLISH, refusal=Refused("remote-server-timeout", "wait"))
+        self.assertEqual(self.error(late), ("wait", [f"{{{STANZAS}}}remote-server-timeout"]))
+        unknown = await self.ask("get", "<query xmlns='jabber:iq:version'/>")
+        self.assertEqual(self.error(unknown)[1], [f"{{{STANZAS}}}service-unavailable"])
+
+    async def test_foreign_servers(self):
+        answer = await self.ask("set", self.PUBLISH, allowed=("example.net",))
+        self.assertEqual(self.error(answer), ("auth", [f"{{{STANZAS}}}forbidden"]))
+        self.assertEqual(self.pushed, [])
+        self.assertEqual((await self.ask("set", self.PUBLISH, allowed=("example.org",)))["type"], "result")
+
+    async def test_answers_are_not_answered(self):
+        self.assertIsNone(await self.ask("result", self.PUBLISH))
 
 
 if __name__ == "__main__": unittest.main()
