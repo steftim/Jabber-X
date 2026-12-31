@@ -1,5 +1,5 @@
 """python3 -m unittest test_gateway"""
-import base64, json, os, unittest
+import asyncio, base64, json, os, unittest
 import http_ece
 from aiohttp import web
 from cryptography.hazmat.primitives import serialization
@@ -41,11 +41,20 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(http_ece.decrypt(body, private_key=self.key, auth_secret=self.auth, version="aes128gcm"), b"{}")
 
     async def test_burst_is_merged(self):
-        import asyncio
-        for _ in range(10): await self.sender.push(self.node())
+        await self.sender.push(self.node())
+        burst = asyncio.gather(*(self.sender.push(self.node()) for _ in range(9)))
+        await asyncio.sleep(0)
         self.assertEqual(len(self.got), 1)
-        await asyncio.sleep(0.5)
+        await burst
         self.assertEqual(len(self.got), 2)
+
+    async def test_delayed_refusal_reaches_everyone(self):
+        await self.sender.push(self.node())
+        self.status = 410
+        results = await asyncio.gather(*(self.sender.push(self.node()) for _ in range(3)), return_exceptions=True)
+        self.assertEqual([r.condition for r in results], ["item-not-found"] * 3)
+        self.assertEqual(len(self.got), 2)
+        self.assertFalse(self.sender.waiting)
 
     async def test_gone(self):
         self.status = 410

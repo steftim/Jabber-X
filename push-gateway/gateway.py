@@ -54,7 +54,7 @@ class PublicResolver(AbstractResolver):
 class Sender:
     def __init__(self, allow_private=False, interval=2.0):
         self.allow_private, self.interval = allow_private, interval
-        self.last, self.waiting, self.session = {}, set(), None
+        self.last, self.waiting, self.session = {}, {}, None
 
     def parse(self, node):
         try:
@@ -75,21 +75,20 @@ class Sender:
         return url, key, auth
 
     async def push(self, node):
-        """One request per endpoint and interval; what comes in between is covered by one more at its end."""
+        """One request per endpoint and interval; what comes in between is covered by one more at its end and shares its result."""
         target = self.parse(node)
         url, now = target[0], time.monotonic()
-        if url in self.waiting: return
+        if url in self.waiting: return await asyncio.shield(self.waiting[url])
         delay = self.last.get(url, -self.interval) + self.interval - now
         if delay > 0:
-            self.waiting.add(url)
-            asyncio.get_running_loop().call_later(delay, lambda: asyncio.ensure_future(self.later(target)))
-            return
+            self.waiting[url] = asyncio.ensure_future(self.later(delay, target))
+            return await asyncio.shield(self.waiting[url])
         await self.send(*target)
 
-    async def later(self, target):
-        self.waiting.discard(target[0])
-        try: await self.send(*target)
-        except Refused as e: log.warning("delayed push refused: %s", e)
+    async def later(self, delay, target):
+        await asyncio.sleep(delay)
+        del self.waiting[target[0]]
+        await self.send(*target)
 
     async def send(self, url, key, auth):
         now = time.monotonic()
