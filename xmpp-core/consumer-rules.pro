@@ -12,3 +12,5 @@
 -dontwarn org.bouncycastle.**
 # Реалізацію кривої curve25519-java знаходить за назвою класу
 -keep class org.whispersystems.curve25519.** { *; }
+# Функції бібліотеки jabberx_pq знаходять клас за назвою
+-keep class jabberx.core.PqNative { native <methods>; }

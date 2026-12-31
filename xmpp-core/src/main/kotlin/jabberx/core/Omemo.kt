@@ -1,18 +1,25 @@
 package jabberx.core
 
 import android.util.Log
+import org.jivesoftware.smack.packet.Message
+import org.jivesoftware.smackx.chat_markers.element.ChatMarkersElements
+import org.jivesoftware.smackx.receipts.DeliveryReceipt
 import java.util.UUID
 
 /**
- * Рішення щодо шифрування: коли, для кого, що робити з непрочитним. Частина [Account], викликається в [CoreThread].
+ * Рішення щодо шифрування: для кого, що робити з непрочитним. Частина [Account], викликається в [CoreThread].
  *
+ * Кожен вид шифрування має власний екземпляр з окремими ключами, сеансами й номером пристрою.
  * Головне правило: чат, у якому шифрування вже було, ніколи сам не повертається до відкритого тексту.
  */
-internal class Omemo(private val a: Account) {
+internal class Omemo(private val a: Account, private val scheme: Scheme) {
   private val store get() = a.store
   private val transport get() = a.transport
   private val me get() = a.me.jid
-  val keys by lazy { OmemoKeys(store) }
+  private val table get() = if (isPq) store.pq else store.omemo
+  private val isPq = scheme == Scheme.PQ
+  val keys: KeyRing by lazy { if (isPq) PqKeys(store, me) else OmemoKeys(store) }
+  val isAvailable get() = !isPq || PqNative.isAvailable
 
   /** Чиї списки пристроїв отримано в цьому з'єднанні. */
   private val known = HashSet<String>()
@@ -24,16 +31,15 @@ internal class Omemo(private val a: Account) {
   private val healed = HashSet<Pair<String, Int>>()
   /** Кому відповісти, щоб відправник перестав додавати до повідомлень дані для початку сеансу. */
   private val toConfirm = LinkedHashSet<Pair<String, Int>>()
+  /** Ключі храповика, на які вже відповіли. */
+  private val beaten = HashSet<String>()
   private var isPublished = false
   private var announced = 0
-
-  var isDefault: Boolean
-    get() = store.option(ENABLED) != "false"
-    set(value) = store.setOption(ENABLED, value.toString())
 
   // Власні ключі
 
   fun connected() {
+    if (!isAvailable) return
     for (set in listOf(known, asked, unusable, healed)) set.clear()
     misses.clear()
     isPublished = false
@@ -42,7 +48,7 @@ internal class Omemo(private val a: Account) {
   }
 
   private fun askOwn() {
-    transport?.fetchDevices(me, a.later { list ->
+    transport?.fetchDevices(scheme, me, a.later { list ->
       if (!a.isConnected || isPublished) return@later
       if (list == null) {
         CoreThread.postDelayed({ if (a.isConnected && !isPublished) askOwn() }, 30.0)
@@ -50,10 +56,14 @@ internal class Omemo(private val a: Account) {
       }
       known += me
       setDevices(me, list)
-      transport?.fetchBundle(me, keys.device, a.later { old ->
+      // Набір PQ-OMEMO2 важить близько 80 КБ, тож цілим звіряється не частіше разу на добу
+      val checked = store.option(CHECKED)?.toLongOrNull() ?: 0L
+      if (isPq && keys.device in list && !keys.hasUsed() && System.currentTimeMillis() - checked in 0..DAY) return@later announce()
+      transport?.fetchBundle(scheme, me, keys.device, a.later { old ->
         keys.refill()
         val new = keys.bundle()
-        val isSame = old != null && old.signedId == new.signedId && old.identity.contentEquals(new.identity) && old.preKeys.keys == new.preKeys.keys
+        val isSame = old != null && old.signedId == new.signedId && old.identity.contentEquals(new.identity) && old.preKeys.keys == new.preKeys.keys &&
+          old.pq?.last?.id == new.pq?.last?.id && old.pq?.keys?.map { it.id }?.toSet() == new.pq?.keys?.map { it.id }?.toSet()
         // Спершу ключі, потім номер: інакше хтось побачить пристрій без ключів
         if (isSame) announce() else publish(new) { announce() }
       })
@@ -61,20 +71,20 @@ internal class Omemo(private val a: Account) {
   }
 
   private fun publish(b: Bundle, then: () -> Unit) {
-    transport?.publishBundle(keys.device, b, a.later { error ->
-      if (error == null) then() else Log.w(TAG, "OMEMO: ключі не опубліковано: $error")
+    transport?.publishBundle(scheme, keys.device, b, a.later { error ->
+      if (error == null) { if (isPq) store.setOption(CHECKED, System.currentTimeMillis().toString()); then() } else Log.w(TAG, "$scheme: ключі не опубліковано: $error")
     })
   }
 
-  private fun ownDevices() = store.devices(me).filter { it.isActive }.map { it.device }
+  private fun ownDevices() = table.devices(me).filter { it.isActive }.map { it.device }
 
   private fun announce() {
     isPublished = true
     val list = ownDevices()
     // Два клієнти могли б нескінченно виправляти список один за одним
     if (keys.device in list || announced++ >= 5) return
-    transport?.publishDevices(list + keys.device, a.later { error ->
-      if (error != null) Log.w(TAG, "OMEMO: пристрій не оголошено: $error")
+    transport?.publishDevices(scheme, list + keys.device, a.later { error ->
+      if (error != null) Log.w(TAG, "$scheme: пристрій не оголошено: $error")
       else setDevices(me, list + keys.device)
     })
   }
@@ -88,23 +98,23 @@ internal class Omemo(private val a: Account) {
   }
 
   private fun setDevices(jid: String, list: List<Int>) = store.transaction {
-    val old = store.devices(jid).associateBy { it.device }
+    val old = table.devices(jid).associateBy { it.device }
     val now = System.currentTimeMillis()
     for (id in list) {
       val d = old[id]
-      if (d == null) store.setDevice(DeviceRow(jid, id, null, KeyTrust.UNDECIDED, true, now))
-      else if (!d.isActive) store.setDevice(DeviceRow(jid, id, d.identity, d.trust, true, now))
+      if (d == null) table.setDevice(DeviceRow(jid, id, null, KeyTrust.UNDECIDED, true, now))
+      else if (!d.isActive) table.setDevice(DeviceRow(jid, id, d.identity, d.trust, true, now))
     }
-    for (d in old.values) if (d.isActive && d.device !in list) store.setDevice(DeviceRow(jid, d.device, d.identity, d.trust, false, d.seen))
+    for (d in old.values) if (d.isActive && d.device !in list) table.setDevice(DeviceRow(jid, d.device, d.identity, d.trust, false, d.seen))
   }
 
   /** Прибирає власний пристрій, яким більше не користуються. */
   fun removeOwn(device: Int, done: (String?) -> Unit) {
     val rest = ownDevices() - device
-    transport?.publishDevices(rest, a.later { error ->
+    transport?.publishDevices(scheme, rest, a.later { error ->
       if (error == null) {
         setDevices(me, rest)
-        transport?.removeBundle(device)
+        transport?.removeBundle(scheme, device)
       }
       done(error)
     }) ?: done("No connection")
@@ -116,15 +126,16 @@ internal class Omemo(private val a: Account) {
     object Plain : Plan
     /** Ключі ще завантажуються; після відповіді черга переглядається знову. */
     object Wait : Plan
-    class Encrypt(val to: List<Pair<String, Int>>) : Plan
+    class Encrypt(val scheme: Scheme, val to: List<Pair<String, Int>>) : Plan
     /** Повідомлення чекає, доки людина вирішить, чи довіряти новим ключам. */
     class Ask(val keys: List<EncryptionKey>) : Plan
     class Fail(val reason: String) : Plan
   }
 
-  fun plan(peer: PeerRow, mode: Int = store.chat(peer.id)!!.encryption): Plan {
-    if (peer.id == a.me.id || peer.kind == Store.OCCUPANT || mode == OFF || mode == AUTO && !isDefault) return Plan.Plain
-    val isRequired = mode == ON
+  /** [isRequired]: відкритим текстом надсилати не можна. */
+  fun plan(peer: PeerRow, isRequired: Boolean): Plan {
+    if (peer.id == a.me.id || peer.kind == Store.OCCUPANT) return Plan.Plain
+    if (!isAvailable) return Plan.Fail("Post-quantum encryption does not work on this device.")
     val people = if (!peer.isRoom) listOf(peer.jid) else {
       if (!a.groups.isDescribed(peer.id)) return Plan.Wait
       a.groups.readers(peer.id) ?: return if (isRequired) Plan.Fail("This group is open to anyone or hides addresses, so messages in it can’t be encrypted. You can turn encryption off for this chat.") else Plan.Plain
@@ -134,7 +145,7 @@ internal class Omemo(private val a: Account) {
     for (jid in people + me) if (jid !in known) {
       val count = misses[jid] ?: 0
       // Раніше отриманий список теж годиться: без відповіді новішого немає звідки взяти
-      if (count > 0 && (jid == me || store.devices(jid).any { it.isActive })) continue
+      if (count > 0 && (jid == me || table.devices(jid).any { it.isActive })) continue
       if (count >= 3) {
         misses.remove(jid)
         return Plan.Fail("The server of ${nameOf(jid)} does not respond, so it is unknown whether the message can be encrypted. Try again later.")
@@ -143,11 +154,13 @@ internal class Omemo(private val a: Account) {
     }
     if ((people + me).any { it in asked }) return Plan.Wait
 
-    val devices = people.associateWith { jid -> store.devices(jid).filter { it.isActive } }
+    val devices = people.associateWith { jid -> table.devices(jid).filter { it.isActive } }
     devices.entries.firstOrNull { it.value.isEmpty() }?.let { (jid, _) ->
-      return if (isRequired) Plan.Fail("${nameOf(jid)} can’t read encrypted messages. You can turn encryption off for this chat.") else Plan.Plain
+      return if (!isRequired) Plan.Plain else Plan.Fail(
+        if (isPq) "${nameOf(jid)} can’t read messages with post-quantum encryption. You can choose another encryption for this chat."
+        else "${nameOf(jid)} can’t read encrypted messages. You can turn encryption off for this chat.")
     }
-    val all = devices.values.flatten() + store.devices(me).filter { it.isActive && it.device != keys.device }
+    val all = devices.values.flatten() + table.devices(me).filter { it.isActive && it.device != keys.device }
     for (d in all) {
       val id = d.jid to d.device
       if (d.trust != KeyTrust.DISTRUSTED && !keys.hasSession(d.jid, d.device) && id !in unusable) askBundle(id)
@@ -164,24 +177,24 @@ internal class Omemo(private val a: Account) {
         else -> "The encryption keys of ${nameOf(jid)} are not available. Try again or turn encryption off for this chat."
       })
     }
-    return Plan.Encrypt(all.filter(::canRead).map { it.jid to it.device })
+    return Plan.Encrypt(scheme, all.filter(::canRead).map { it.jid to it.device })
   }
 
   private fun isNew(d: DeviceRow) = d.identity != null && d.trust == KeyTrust.UNDECIDED
-  private fun keyOf(d: DeviceRow) = EncryptionKey(d.jid, nameOf(d.jid), d.device, d.fingerprint, d.trust, false, d.jid == me)
+  private fun keyOf(d: DeviceRow) = EncryptionKey(d.jid, nameOf(d.jid), d.device, keys.fingerprint(d), d.trust, false, d.jid == me, isPq)
 
   /** Уже відомі ключі учасників чату, про які людину ще не питали. */
   fun undecided(peer: PeerRow): List<EncryptionKey> {
-    if (peer.id == a.me.id || peer.kind == Store.OCCUPANT || store.chat(peer.id)?.encryption == OFF) return emptyList()
+    if (peer.id == a.me.id || peer.kind == Store.OCCUPANT || !isAvailable) return emptyList()
     val people = if (peer.isRoom) a.groups.readers(peer.id) ?: return emptyList() else listOf(peer.jid)
-    return (people + me).flatMap { store.devices(it) }.filter { it.isActive && isNew(it) }.map(::keyOf)
+    return (people + me).flatMap { table.devices(it) }.filter { it.isActive && isNew(it) }.map(::keyOf)
   }
 
   private fun nameOf(jid: String) = store.peer(jid)?.let(a::displayName) ?: jid
 
   private fun askDevices(jid: String) {
     if (!asked.add(jid)) return
-    transport?.fetchDevices(jid, a.later { list ->
+    transport?.fetchDevices(scheme, jid, a.later { list ->
       if (!asked.remove(jid) || !a.isConnected) return@later
       if (list != null) return@later onDevices(jid, list)
       misses[jid] = (misses[jid] ?: 0) + 1
@@ -191,7 +204,7 @@ internal class Omemo(private val a: Account) {
 
   private fun askBundle(id: Pair<String, Int>) {
     if (!asked.add(id)) return
-    transport?.fetchBundle(id.first, id.second, a.later { b ->
+    transport?.fetchBundle(scheme, id.first, id.second, a.later { b ->
       if (!asked.remove(id) || !a.isConnected) return@later
       if (!begin(id, b)) unusable += id
       a.flushPending()
@@ -202,20 +215,28 @@ internal class Omemo(private val a: Account) {
     if (b != null) store.transaction { keys.start(id.first, id.second, b) }
     b != null
   } catch (e: Exception) {
-    Log.w(TAG, "OMEMO: ключі ${id.first}/${id.second}: ${e.message}")
+    Log.w(TAG, "$scheme: ключі ${id.first}/${id.second}: ${e.message}")
     false
   }
 
   fun seal(o: Outgoing, plan: Plan): Outgoing =
-    if (plan !is Plan.Encrypt) o else o.copy(sealed = store.transaction { keys.seal(Annotations.text(o).toByteArray(), plan.to) })
+    if (plan !is Plan.Encrypt) o else o.copy(sealed = store.transaction { keys.seal(o, o.to, plan.to) })
+
+  /** Позначка доставки чи прочитання; false, якщо зашифрувати її зараз не вийде. */
+  fun sendMark(o: Outgoing, peer: PeerRow): Boolean {
+    val plan = plan(peer, true) as? Plan.Encrypt ?: return false
+    transport?.sendMessage(seal(o, plan))
+    return true
+  }
 
   /** Для екрана налаштувань: чекає на ключі, але недовго. */
   fun describe(peer: PeerRow?, attempts: Int = 20, done: (ChatEncryption) -> Unit) {
-    val plan = if (peer == null) Plan.Plain else if (!a.isConnected) Plan.Fail("No connection") else plan(peer, ON)
+    val plan = if (peer == null) Plan.Plain else if (!isAvailable) plan(peer, true) else if (!a.isConnected) Plan.Fail("No connection") else plan(peer, true)
     if (plan is Plan.Wait && attempts > 0) return CoreThread.postDelayed({ if (!a.isClosed) describe(peer, attempts - 1, done) }, 0.4)
     val people = if (peer == null || peer.id == a.me.id || peer.kind == Store.OCCUPANT) emptyList() else if (peer.isRoom) a.groups.readers(peer.id).orEmpty() else listOf(peer.jid)
-    val own = EncryptionKey(me, a.displayName(a.me), keys.device, DeviceRow.fingerprintOf(keys.publicKey), KeyTrust.VERIFIED, true, true)
-    val others = (people + me).flatMap { jid -> store.devices(jid) }.filter { it.isActive && !(it.jid == me && it.device == keys.device) }.map(::keyOf)
+    if (!isAvailable) return done(ChatEncryption(OFF, if (peer == null) "" else (plan as Plan.Fail).reason, emptyArray(), false))
+    val own = EncryptionKey(me, a.displayName(a.me), keys.device, keys.ownFingerprint, KeyTrust.VERIFIED, true, true, isPq)
+    val others = (people + me).flatMap { jid -> table.devices(jid) }.filter { it.isActive && !(it.jid == me && it.device == keys.device) }.map(::keyOf)
     val mode = peer?.let { store.chat(it.id)?.encryption } ?: AUTO
     val problem = when (plan) {
       is Plan.Fail -> plan.reason
@@ -224,13 +245,13 @@ internal class Omemo(private val a: Account) {
       is Plan.Ask -> "New keys need your confirmation before a message can be sent."
       is Plan.Encrypt -> ""
     }
-    done(ChatEncryption(if (mode == AUTO) isDefault && (problem.isEmpty() || plan is Plan.Ask) else mode == ON, problem, (others + own).toTypedArray()))
+    done(ChatEncryption(if (mode != AUTO) mode else if (a.encryptsByDefault && (problem.isEmpty() || plan is Plan.Ask)) ON else OFF, problem, (others + own).toTypedArray(), PqNative.isAvailable))
   }
 
   fun setTrust(jid: String, device: Int, trust: KeyTrust): Boolean {
-    val d = store.device(jid, device) ?: return false
+    val d = table.device(jid, device) ?: return false
     if (d.identity == null && trust != KeyTrust.DISTRUSTED) return false
-    store.setDevice(DeviceRow(jid, device, d.identity, trust, d.isActive, d.seen))
+    table.setDevice(DeviceRow(jid, device, d.identity, trust, d.isActive, d.seen))
     a.flushPending()
     return true
   }
@@ -249,6 +270,7 @@ internal class Omemo(private val a: Account) {
       if (store.same(peer.id, outgoing, m) != null) return if (m.replaces.isEmpty()) m.copy(body = UNREADABLE) else null
       if (m.replaces.isNotEmpty() && store.isAlias(peer.id, m.stanzaId, m.archiveId)) return null
     }
+    if (!isAvailable) return if (m.isShown) m.copy(body = UNREADABLE) else null
     // Те, що надіслав цей пристрій, він не може відкрити сам
     if (outgoing && s.device == keys.device) return null
     val jid = when {
@@ -256,47 +278,66 @@ internal class Omemo(private val a: Account) {
       author != null -> author.jid.takeIf { author.kind == Store.PERSON }
       else -> m.peer.takeIf { '/' !in it }
     }
-    val result = if (jid == null) OmemoKeys.Opened.Unreadable(false, "hidden address") else keys.open(jid, s)
+    val address = if (outgoing || m.isRoom) m.peer else me
+    val result = if (jid == null) Opened.Unreadable(false, "hidden address") else keys.open(jid, address, s, m.millis)
     if (jid != null) {
       val id = jid to s.device
       val isAcquainted = outgoing || m.isRoom || peer?.inRoster == true
       // Незнайомець не повинен дізнаватися, що ми в мережі
-      if (isAcquainted && result !is OmemoKeys.Opened.Unreadable && s.keys.any { it.device == keys.device && it.isPreKey }) toConfirm += id
-      if (isAcquainted && !isHistory && result is OmemoKeys.Opened.Unreadable && result.isBroken) heal(id)
+      if (isAcquainted && result !is Opened.Unreadable && s.keys.any { it.device == keys.device && it.isPreKey }) toConfirm += id
+      if (isAcquainted && !isHistory && result is Opened.Unreadable && result.isBroken) heal(id)
+      val ratchet = (result as? Opened.Text)?.ratchet
+      if (isAcquainted && ratchet != null && table.device(jid, s.device)?.isUsable == true && beaten.add(ratchet.joinToString())) toConfirm += id
     }
     return when (result) {
-      OmemoKeys.Opened.Empty, OmemoKeys.Opened.Duplicate -> null
-      is OmemoKeys.Opened.Unreadable -> {
-        Log.w(TAG, "OMEMO: не розшифровано від $jid/${s.device}: ${result.reason}")
-        if (s.payload == null || m.replaces.isNotEmpty()) null else m.copy(body = UNREADABLE)
+      Opened.Empty, Opened.Duplicate -> null
+      is Opened.Unreadable -> {
+        Log.w(TAG, "$scheme: не розшифровано від $jid/${s.device}: ${result.reason}")
+        if (m.isShown) m.copy(body = UNREADABLE) else null
       }
-      is OmemoKeys.Opened.Text -> {
-        if (store.device(jid!!, s.device)?.trust == KeyTrust.DISTRUSTED) return if (m.replaces.isEmpty()) m.copy(body = DISTRUSTED) else null
-        if (peer != null && !isHistory && isDefault && store.chat(peer.id)?.encryption == AUTO) a.setEncryption(peer.id, ON)
-        val (body, quote) = if (m.reply == null || m.quoteRange == null) result.text to "" else Annotations.split(result.text, m.quoteRange)
-        val file = SealedFile.parse(body.trim())
-        m.copy(body = if (file != null) body.trim() else body, reply = m.reply?.copy(quote = quote), attachment = file?.attachment())
+      is Opened.Text -> {
+        val opened = if (result.message == null) opened(m, result.text) else opened(m, result.message, result.signer)
+        if (table.device(jid!!, s.device)?.trust == KeyTrust.DISTRUSTED) return if (opened.isAction || opened.body.isEmpty()) null else m.copy(body = DISTRUSTED)
+        opened
       }
     }
+  }
+
+  /** Чи варто згадувати про повідомлення, якого не вийшло відкрити. Вміст PQ-OMEMO2 може бути й самою позначкою прочитання. */
+  private val ChatMessage.isShown get() = replaces.isEmpty() && sealed!!.payload != null && (!isPq || isRoom || markable || wantsReceipt)
+
+  private fun opened(m: ChatMessage, text: String): ChatMessage {
+    val (body, quote) = if (m.reply == null || m.quoteRange == null) text to "" else Annotations.split(text, m.quoteRange)
+    val file = SealedFile.parse(body.trim())
+    return m.copy(body = if (file != null) body.trim() else body, reply = m.reply?.copy(quote = quote), attachment = file?.attachment())
+  }
+
+  private fun opened(m: ChatMessage, inner: Message, signer: String): ChatMessage {
+    val extra = Annotations.read(inner)
+    val file = Attachments.read(inner, extra.body, true)
+    return m.copy(body = file?.url ?: extra.body, attachment = file, reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts,
+      reactsTo = extra.reactsTo, reactions = extra.reactions, isPlain = extra.isPlain, signer = signer,
+      deliveredId = DeliveryReceipt.from(inner)?.id ?: ChatMarkersElements.ReceivedExtension.from(inner)?.id.orEmpty(),
+      displayedId = ChatMarkersElements.DisplayedExtension.from(inner)?.id.orEmpty())
   }
 
   /** Починає сеанс наново і повідомляє про це відправника: його наступні повідомлення вже відкриються. */
   private fun heal(id: Pair<String, Int>) {
     if (!healed.add(id)) return
-    transport?.fetchBundle(id.first, id.second, a.later { b -> if (begin(id, b)) confirm(id) })
+    transport?.fetchBundle(scheme, id.first, id.second, a.later { b -> if (begin(id, b)) confirm(id) })
   }
 
   private fun confirm(id: Pair<String, Int>) {
-    if (store.device(id.first, id.second)?.trust == KeyTrust.DISTRUSTED || !keys.hasSession(id.first, id.second)) return
-    val s = store.transaction { keys.seal(null, listOf(id)) }
+    if (table.device(id.first, id.second)?.trust == KeyTrust.DISTRUSTED || !keys.hasSession(id.first, id.second)) return
+    val s = store.transaction { keys.seal(null, id.first, listOf(id)) }
     transport?.sendMessage(Outgoing(id.first, UUID.randomUUID().toString(), false, sealed = s))
   }
 
   /** Усе пропущене прочитано: використані одноразові ключі більше не знадобляться. */
   fun settle() {
     toConfirm.toList().also { toConfirm.clear() }.forEach(::confirm)
-    if (!isPublished || store.usedPreKeys() == 0) return
-    store.dropUsedPreKeys()
+    if (!isPublished || !keys.hasUsed()) return
+    keys.dropUsed()
     keys.refill()
     publish(keys.bundle()) {}
   }
@@ -305,7 +346,10 @@ internal class Omemo(private val a: Account) {
     const val AUTO = -1
     const val OFF = 0
     const val ON = 1
-    private const val ENABLED = "omemo"
+    /** PQ-OMEMO2. */
+    const val PQ = 2
+    private const val CHECKED = "pq_checked"
+    private const val DAY = 24L * 3600 * 1000
     const val UNREADABLE = "🔒 This message is encrypted and can’t be read on this device."
     const val DISTRUSTED = "🔒 This message came from a device you don’t trust."
   }

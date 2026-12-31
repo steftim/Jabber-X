@@ -234,31 +234,36 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
   private fun publish(node: String, item: String, content: String, options: String, done: (String?) -> Unit) =
     ask(null, IQ.Type.set, "pubsub", PUBSUB, "<publish node='$node'><item id='${esc(item)}'>$content</item></publish>$options") { _, e -> done(e) }
 
-  /** Змінює, кому видно вміст уже створеного вузла. */
-  private fun setAccess(node: String, model: String, done: (String?) -> Unit) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner",
+  /** Змінює, кому видно вміст уже створеного вузла і скільки записів він тримає. */
+  private fun setAccess(node: String, model: String, keepsAll: Boolean = false, done: (String?) -> Unit) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner",
     "<configure node='$node'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>$PUBSUB#node_config</value></field>" +
+      (if (keepsAll) "<field var='pubsub#max_items'><value>max</value></field>" else "") +
       "<field var='pubsub#access_model'><value>$model</value></field></x></configure>") { _, e -> done(e) }
 
-  /** Публікує для всіх. Вузол, створений з іншим доступом, спершу відкривається. */
-  fun publishOpen(node: String, item: String, content: String, done: (String?) -> Unit) {
-    val open = options("persist_items" to "true", "access_model" to "open")
+  /** Публікує для всіх. Вузол, створений з іншим доступом, спершу відкривається. [keepsAll]: записів у вузлі багато, старі не витісняються. */
+  fun publishOpen(node: String, item: String, content: String, keepsAll: Boolean = false, done: (String?) -> Unit) {
+    val common = arrayOf("persist_items" to "true", "access_model" to "open")
+    val open = if (keepsAll) options(*common, "max_items" to "max") else options(*common)
     publish(node, item, content, open) { refused ->
-      if (refused == null) done(null) else setAccess(node, "open") { publish(node, item, content, open) { again ->
+      if (refused == null) done(null) else setAccess(node, "open", keepsAll) { publish(node, item, content, open) { again ->
         // Сервер без підтримки умов публікації
         if (again == null) done(null) else publish(node, item, content, "", done)
       } }
     }
   }
 
+  fun retract(node: String, item: String) =
+    ask(null, IQ.Type.set, "pubsub", PUBSUB, "<retract node='$node' notify='true'><item id='${esc(item)}'/></retract>") { _, _ -> }
+
   fun deleteNode(node: String) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner", "<delete node='$node'/>") { _, _ -> }
 
   /** Відмову відрізняє від мовчання: лише перша означає, що пристроїв немає. */
-  fun fetchDevices(jid: String, done: (List<Int>?) -> Unit) {
-    val iq = RawIq("pubsub", PUBSUB, "<items node='${OmemoXml.DEVICES}'/>")
+  fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit) {
+    val iq = RawIq("pubsub", PUBSUB, "<items node='${if (scheme == Scheme.PQ) PqXml.DEVICES else OmemoXml.DEVICES}'/>")
     iq.type = IQ.Type.get
     iq.to = JidCreate.from(jid)
     connection.sendIqRequestAsync(iq).onSuccess { reply ->
-      done(items(reply as IQ).lastOrNull()?.let { OmemoXml.devices(tree(it)) }.orEmpty())
+      done(items(reply as IQ).lastOrNull()?.let { devices(scheme, it) }.orEmpty())
     }.onError { e ->
       when ((e as? XMPPException.XMPPErrorException)?.stanzaError?.condition) {
         null, StanzaError.Condition.remote_server_timeout, StanzaError.Condition.resource_constraint, StanzaError.Condition.internal_server_error -> done(null)
@@ -267,8 +272,12 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     }
   }
 
-  fun fetchBundle(jid: String, device: Int, done: (Bundle?) -> Unit) =
-    ask(jid, IQ.Type.get, "pubsub", PUBSUB, "<items node='${OmemoXml.BUNDLES}$device'/>") { reply, _ -> done(items(reply).lastOrNull()?.let { OmemoXml.bundle(tree(it)) }) }
+  private fun devices(scheme: Scheme, item: PayloadItem<*>) = if (scheme == Scheme.PQ) PqXml.devices(tree(item)) else OmemoXml.devices(tree(item))
+
+  fun fetchBundle(scheme: Scheme, jid: String, device: Int, done: (Bundle?) -> Unit) =
+    if (scheme == Scheme.PQ) ask(jid, IQ.Type.get, "pubsub", PUBSUB, "<items node='${PqXml.BUNDLES}'><item id='$device'/></items>") { reply, _ ->
+      done(items(reply).firstOrNull { it.id == device.toString() }?.let { PqXml.bundle(tree(it)) })
+    } else ask(jid, IQ.Type.get, "pubsub", PUBSUB, "<items node='${OmemoXml.BUNDLES}$device'/>") { reply, _ -> done(items(reply).lastOrNull()?.let { OmemoXml.bundle(tree(it)) }) }
 
   private fun items(iq: IQ?): List<PayloadItem<*>> =
     ((iq as? PubSub)?.getExtension<XmlElement>(PubSubElementType.ITEMS) as? ItemsExtension)?.items?.filterIsInstance<PayloadItem<*>>().orEmpty()
@@ -284,8 +293,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       (if (b.password.isEmpty()) "" else "<password>${esc(b.password)}</password>") + "</conference>",
     options("persist_items" to "true", "max_items" to "max", "send_last_published_item" to "never", "access_model" to "whitelist"), done)
 
-  fun removeBookmark(room: String) =
-    ask(null, IQ.Type.set, "pubsub", PUBSUB, "<retract node='$BOOKMARKS' notify='true'><item id='${esc(room)}'/></retract>") { _, _ -> }
+  fun removeBookmark(room: String) = retract(BOOKMARKS, room)
 
   private fun onEvent(from: String, event: EventElement) {
     val list = event.event as? ItemsExtension ?: return
@@ -294,7 +302,10 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
         list.items.filterIsInstance<RetractItem>().forEach { listener.onBookmarkRemoved(it.id) }
         list.items.filterIsInstance<PayloadItem<*>>().mapNotNull(::bookmark).ifEmpty { null }?.let { listener.onBookmarks(it, false) }
       }
-      OmemoXml.DEVICES -> list.items.filterIsInstance<PayloadItem<*>>().lastOrNull()?.let { listener.onDevices(from, OmemoXml.devices(tree(it))) }
+      OmemoXml.DEVICES, PqXml.DEVICES -> list.items.filterIsInstance<PayloadItem<*>>().lastOrNull()?.let {
+        val scheme = if (list.node == PqXml.DEVICES) Scheme.PQ else Scheme.OMEMO
+        listener.onDevices(scheme, from, devices(scheme, it))
+      }
       METADATA -> {
         val item = list.items.filterIsInstance<PayloadItem<*>>().firstOrNull() ?: return
         val info = tree(item)?.getElements("info", METADATA).orEmpty()

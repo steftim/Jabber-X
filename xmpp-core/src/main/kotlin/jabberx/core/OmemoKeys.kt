@@ -48,10 +48,11 @@ class DeviceRow(val jid: String, val device: Int, val identity: ByteArray?, val 
 }
 
 /** Ключі та сеанси власного пристрою: сам криптографічний протокол, без мережі. Викликається в [CoreThread]. */
-internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
+internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRing {
+  private val table = store.omemo
   private val identity: IdentityKeyPair
   /** Номер власного пристрою. */
-  val device: Int
+  override val device: Int
   private val random = SecureRandom()
 
   init {
@@ -69,12 +70,14 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
     }
   }
 
-  val publicKey: ByteArray get() = identity.publicKey.serialize()
+  override val publicKey: ByteArray get() = identity.publicKey.serialize()
+  override val ownFingerprint get() = DeviceRow.fingerprintOf(publicKey)
+  override fun fingerprint(d: DeviceRow) = d.fingerprint
 
   // Опубліковане
 
   /** Доповнює запас одноразових ключів і час від часу змінює підписаний. */
-  fun refill(now: Long = System.currentTimeMillis()) = store.transaction {
+  override fun refill(now: Long) = store.transaction {
     val left = store.preKeys().size
     if (left < PRE_KEYS) {
       var id = store.option(NEXT)?.toIntOrNull() ?: 1
@@ -93,26 +96,31 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
     }
   }
 
-  fun bundle(): Bundle {
+  override fun bundle(): Bundle {
     val signed = SignedPreKeyRecord(store.signedKeys().first().second)
     return Bundle(signed.id, signed.keyPair.publicKey.serialize(), signed.signature, publicKey,
       store.preKeys().associate { (id, record) -> id to PreKeyRecord(record).keyPair.publicKey.serialize() })
   }
 
+  override fun hasUsed() = store.usedPreKeys() > 0
+  override fun dropUsed() = store.dropUsedPreKeys()
+
   // Сеанси
 
   private fun address(jid: String, device: Int) = SignalProtocolAddress(jid, device)
 
-  fun hasSession(jid: String, device: Int) = store.session(jid, device) != null
+  override fun hasSession(jid: String, device: Int) = table.session(jid, device) != null
 
   /** Починає новий сеанс; виняток, якщо ключі пошкоджені або підпис хибний. */
-  fun start(jid: String, device: Int, b: Bundle) {
+  override fun start(jid: String, device: Int, b: Bundle) {
     val ids = b.preKeys.keys.toList()
     require(ids.isNotEmpty()) { "no one-time keys" }
     val id = ids[random.nextInt(ids.size)]
     SessionBuilder(this, address(jid, device)).process(PreKeyBundle(0, device, id, Curve.decodePoint(b.preKeys.getValue(id), 0),
       b.signedId, Curve.decodePoint(b.signedKey, 0), b.signature, IdentityKey(b.identity, 0)))
   }
+
+  override fun seal(o: Outgoing?, address: String, to: List<Pair<String, Int>>) = seal(o?.let(Annotations::text)?.toByteArray(), to)
 
   /** Шифрує [text] для пристроїв, з якими вже є сеанси. Без тексту повідомлення лише підтверджує сеанс. */
   fun seal(text: ByteArray?, to: List<Pair<String, Int>>): Sealed {
@@ -132,14 +140,7 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
     return Sealed(device, keys, iv, payload)
   }
 
-  sealed interface Opened {
-    class Text(val text: String) : Opened
-    /** Службове повідомлення сеансу. */
-    object Empty : Opened
-    object Duplicate : Opened
-    /** [isBroken]: сеанс зіпсовано, його варто почати заново. */
-    class Unreadable(val isBroken: Boolean, val reason: String) : Opened
-  }
+  override fun open(jid: String, address: String, s: Sealed, millis: Long) = open(jid, s)
 
   /** Кожне повідомлення відкривається лише раз: після цього його ключа вже немає. */
   fun open(jid: String, s: Sealed): Opened {
@@ -180,18 +181,10 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
   override fun getIdentityKeyPair() = identity
   override fun getLocalRegistrationId() = device
 
-  /** Кожен новий ключ чекає на згоду людини. */
-  override fun saveIdentity(a: SignalProtocolAddress, key: IdentityKey): Boolean {
-    val new = key.serialize()
-    val old = store.device(a.name, a.deviceId)
-    if (old?.identity != null && old.identity.contentEquals(new)) return false
-    val trust = if (old?.trust == KeyTrust.DISTRUSTED) KeyTrust.DISTRUSTED else KeyTrust.UNDECIDED
-    store.setDevice(DeviceRow(a.name, a.deviceId, new, trust, old?.isActive ?: true, System.currentTimeMillis()))
-    return old?.identity != null
-  }
+  override fun saveIdentity(a: SignalProtocolAddress, key: IdentityKey) = table.remember(a.name, a.deviceId, key.serialize())
   // Кому можна писати, вирішує Omemo ще до шифрування
   override fun isTrustedIdentity(a: SignalProtocolAddress, key: IdentityKey, d: IdentityKeyStore.Direction) = true
-  override fun getIdentity(a: SignalProtocolAddress) = store.device(a.name, a.deviceId)?.identity?.let { IdentityKey(it, 0) }
+  override fun getIdentity(a: SignalProtocolAddress) = table.device(a.name, a.deviceId)?.identity?.let { IdentityKey(it, 0) }
 
   override fun loadPreKey(id: Int) = PreKeyRecord(store.preKey(id) ?: throw InvalidKeyIdException("no key $id"))
   override fun storePreKey(id: Int, record: PreKeyRecord) = store.addPreKey(id, record.serialize())
@@ -199,12 +192,12 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore {
   /** Під час синхронізації той самий ключ може знадобитися ще раз, тому стирається він після неї. */
   override fun removePreKey(id: Int) = store.usePreKey(id)
 
-  override fun loadSession(a: SignalProtocolAddress) = store.session(a.name, a.deviceId)?.let(::SessionRecord) ?: SessionRecord()
-  override fun getSubDeviceSessions(name: String): List<Int> = store.devices(name).map { it.device }.filter { hasSession(name, it) }
-  override fun storeSession(a: SignalProtocolAddress, record: SessionRecord) = store.setSession(a.name, a.deviceId, record.serialize())
+  override fun loadSession(a: SignalProtocolAddress) = table.session(a.name, a.deviceId)?.let(::SessionRecord) ?: SessionRecord()
+  override fun getSubDeviceSessions(name: String): List<Int> = table.devices(name).map { it.device }.filter { hasSession(name, it) }
+  override fun storeSession(a: SignalProtocolAddress, record: SessionRecord) = table.setSession(a.name, a.deviceId, record.serialize())
   override fun containsSession(a: SignalProtocolAddress) = hasSession(a.name, a.deviceId)
-  override fun deleteSession(a: SignalProtocolAddress) = store.removeSession(a.name, a.deviceId)
-  override fun deleteAllSessions(name: String) = store.devices(name).forEach { store.removeSession(name, it.device) }
+  override fun deleteSession(a: SignalProtocolAddress) = table.removeSession(a.name, a.deviceId)
+  override fun deleteAllSessions(name: String) = table.devices(name).forEach { table.removeSession(name, it.device) }
 
   override fun loadSignedPreKey(id: Int) =
     SignedPreKeyRecord(store.signedKeys().firstOrNull { it.first == id }?.second ?: throw InvalidKeyIdException("no signed key $id"))

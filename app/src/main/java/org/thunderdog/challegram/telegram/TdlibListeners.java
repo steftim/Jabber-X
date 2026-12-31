@@ -1440,7 +1440,7 @@ public class TdlibListeners {
 
   void updateChatEncryption (jabberx.core.UpdateChatEncryption update) {
     runChatUpdate(update.chatId, listener ->
-      listener.onChatEncryptionChanged(update.chatId, update.isEncrypted)
+      listener.onChatEncryptionChanged(update.chatId, update.isEncrypted())
     );
   }
 

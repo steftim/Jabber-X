@@ -64,8 +64,16 @@ class MessageRow(
   val replyId: String = "", val replyTo: String = "", val quote: String = "",
   val occupant: String = "",
   val isPlain: Boolean = false,
-  val isEncrypted: Boolean = false,
-)
+  /** Чим зашифровано: Omemo.OFF, ON або PQ. */
+  val encryption: Int = 0,
+  /** Ключ особистості, яким підписано повідомлення PQ-OMEMO2: змінити його може лише власник того самого ключа. */
+  val signer: String = "",
+) {
+  val isEncrypted get() = encryption != 0
+}
+
+/** Власний ключ PQ-OMEMO2: [record] таємний, решту опубліковано. */
+class PqKeyRow(val kind: Store.PqKind, val id: Int, val record: ByteArray, val key: ByteArray, val signature: ByteArray, val millis: Long)
 
 /**
  * База одного облікового запису. Викликається лише в CoreThread.
@@ -138,6 +146,21 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE omemo_sessions(jid TEXT NOT NULL, device INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY(jid, device)) WITHOUT ROWID")
       execSQL("CREATE TABLE omemo_devices(jid TEXT NOT NULL, device INTEGER NOT NULL, identity BLOB, trust INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(jid, device)) WITHOUT ROWID")
       version = 5
+    }
+    if (version < 6) inTransaction {
+      // encryption: 1 означає OMEMO, 2 означає PQ-OMEMO2
+      execSQL("ALTER TABLE messages ADD COLUMN signer TEXT NOT NULL DEFAULT ''")
+      execSQL("ALTER TABLE waiting ADD COLUMN encryption INTEGER NOT NULL DEFAULT 0")
+      execSQL("ALTER TABLE waiting ADD COLUMN signer TEXT NOT NULL DEFAULT ''")
+      execSQL("ALTER TABLE reactions ADD COLUMN encryption INTEGER NOT NULL DEFAULT 0")
+      execSQL("ALTER TABLE outbox ADD COLUMN encryption INTEGER NOT NULL DEFAULT 0")
+      execSQL("CREATE TABLE pq_keys(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, record BLOB NOT NULL, public BLOB NOT NULL, signature BLOB NOT NULL, millis INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)")
+      execSQL("CREATE TABLE pq_sessions(jid TEXT NOT NULL, device INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY(jid, device)) WITHOUT ROWID")
+      execSQL("CREATE TABLE pq_devices(jid TEXT NOT NULL, device INTEGER NOT NULL, identity BLOB, trust INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(jid, device)) WITHOUT ROWID")
+      // Постквантовий ключ, побачений разом із цим ключем особистості вперше, іншим уже не стане
+      execSQL("CREATE TABLE pq_pins(jid TEXT NOT NULL, identity TEXT NOT NULL, key BLOB NOT NULL, PRIMARY KEY(jid, identity))")
+      execSQL("CREATE TABLE pq_starts(kem INTEGER NOT NULL, signed INTEGER NOT NULL, base TEXT NOT NULL, PRIMARY KEY(kem, signed, base)) WITHOUT ROWID")
+      version = 6
     }
   }
 
@@ -287,11 +310,11 @@ class Store(private val file: File) {
     c.getLong(0), c.getLong(1), c.getString(2), c.getInt(3) != 0, c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getInt(8),
     c.getString(9), c.getInt(10) != 0, c.getInt(11) != 0,
     c.getLong(12), Media.fromJson(c.getString(13)), c.getInt(14) != 0,
-    c.getLong(15), c.getString(16), c.getString(17), c.getString(18), c.getString(19), c.getInt(20) != 0, c.getInt(21) != 0,
+    c.getLong(15), c.getString(16), c.getString(17), c.getString(18), c.getString(19), c.getInt(20) != 0, c.getInt(21), c.getString(22),
   )
 
   /** Додає повідомлення і повертає його; номер підбирається вільний, від часу [millis] уперед або, з [backwards], назад. */
-  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false, sender: Long = 0, media: Media? = null, service: Boolean = false, reply: Reply? = null, occupant: String = "", isPlain: Boolean = false, isEncrypted: Boolean = false): MessageRow {
+  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false, sender: Long = 0, media: Media? = null, service: Boolean = false, reply: Reply? = null, occupant: String = "", isPlain: Boolean = false, encryption: Int = 0, signer: String = ""): MessageRow {
     var time = millis
     while (one("SELECT 1 FROM messages WHERE chat_id=? AND id BETWEEN ? AND ?", chatId, time shl 20, (time shl 20) + 1) { 1 } != null) time += if (backwards) -1 else 1
     val id = (time shl 20) or (if (state == PENDING) 1L else 0L)
@@ -301,7 +324,7 @@ class Store(private val file: File) {
       put("archive_id", archiveId); put("markable", markable.int); put("sender", sender); put("service", service.int)
       put("kind", media?.kind?.name.orEmpty()); put("file", media?.file ?: 0); put("media", media?.toJson().orEmpty())
       put("reply_id", reply?.id.orEmpty()); put("reply_to", reply?.to.orEmpty()); put("quote", reply?.quote.orEmpty())
-      put("occupant", occupant); put("plain", isPlain.int); put("encryption", isEncrypted.int)
+      put("occupant", occupant); put("plain", isPlain.int); put("encryption", encryption); put("signer", signer)
     })
     return message(chatId, id)!!
   }
@@ -322,7 +345,7 @@ class Store(private val file: File) {
       (m.stanzaId.isNotEmpty() && one("SELECT 1 FROM deleted WHERE chat_id=? AND stanza_id=? AND (archive_id='' OR ?='')", chatId, m.stanzaId, m.archiveId) { 1 } != null)
 
   fun setArchiveId(m: MessageRow, archiveId: String) = run("UPDATE messages SET archive_id=? WHERE chat_id=? AND id=?", archiveId, m.chatId, m.id)
-  fun setEncrypted(m: MessageRow, isEncrypted: Boolean) = run("UPDATE messages SET encryption=? WHERE chat_id=? AND id=?", isEncrypted.int, m.chatId, m.id)
+  fun setEncrypted(m: MessageRow, encryption: Int, signer: String = "") = run("UPDATE messages SET encryption=?, signer=? WHERE chat_id=? AND id=?", encryption, signer, m.chatId, m.id)
   fun setText(m: MessageRow, text: String) = run("UPDATE messages SET text=? WHERE chat_id=? AND id=?", text, m.chatId, m.id)
   fun setMedia(m: MessageRow, media: Media) =
     run("UPDATE messages SET kind=?, file=?, media=? WHERE chat_id=? AND id=?", media.kind.name, media.file, media.toJson(), m.chatId, m.id)
@@ -349,32 +372,32 @@ class Store(private val file: File) {
       text, media?.kind?.name.orEmpty(), media?.file ?: 0, media?.toJson().orEmpty(), isPlain.int, millis, m.chatId, m.id)
   fun isDeletedRef(chatId: Long, id: String) = one("SELECT 1 FROM deleted WHERE chat_id=? AND (stanza_id=? OR archive_id=?)", chatId, id, id) { 1 } != null
 
-  private fun reactionOf(c: Cursor) = ReactionRow(c.getString(0), c.getLong(1), c.getString(2).split('\n').filter { it.isNotEmpty() }, c.getLong(3))
+  private fun reactionOf(c: Cursor) = ReactionRow(c.getString(0), c.getLong(1), c.getString(2).split('\n').filter { it.isNotEmpty() }, c.getLong(3), c.getInt(4))
   fun reaction(chatId: Long, target: String, sender: Long) =
-    one("SELECT target,sender,emojis,millis FROM reactions WHERE chat_id=? AND target=? AND sender=?", chatId, target, sender, map = ::reactionOf)
-  fun setReaction(chatId: Long, target: String, sender: Long, emojis: List<String>, millis: Long) =
-    run("INSERT OR REPLACE INTO reactions VALUES(?,?,?,?,?)", chatId, target, sender, emojis.joinToString("\n"), millis)
-  fun reactions(m: MessageRow) = list("SELECT target,sender,emojis,millis FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (?,?) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id=?))",
+    one("SELECT target,sender,emojis,millis,encryption FROM reactions WHERE chat_id=? AND target=? AND sender=?", chatId, target, sender, map = ::reactionOf)
+  fun setReaction(chatId: Long, target: String, sender: Long, emojis: List<String>, millis: Long, encryption: Int = 0) =
+    run("INSERT OR REPLACE INTO reactions VALUES(?,?,?,?,?,?)", chatId, target, sender, emojis.joinToString("\n"), millis, encryption)
+  fun reactions(m: MessageRow) = list("SELECT target,sender,emojis,millis,encryption FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (?,?) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id=?))",
     m.chatId, m.stanzaId, m.archiveId, m.chatId, m.stanzaId, map = ::reactionOf)
 
-  fun addWaiting(w: WaitingRow) = run("INSERT OR REPLACE INTO waiting VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", w.chatId, w.target, w.isRetraction.int, w.outgoing.int, w.sender,
-    w.occupant, w.isModerated.int, w.millis, w.text, w.media?.toJson().orEmpty(), w.isPlain.int, w.aliases.joinToString("\n"))
+  fun addWaiting(w: WaitingRow) = run("INSERT OR REPLACE INTO waiting VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", w.chatId, w.target, w.isRetraction.int, w.outgoing.int, w.sender,
+    w.occupant, w.isModerated.int, w.millis, w.text, w.media?.toJson().orEmpty(), w.isPlain.int, w.aliases.joinToString("\n"), w.encryption, w.signer)
   /** Віддає і прибирає все, що чекало на це повідомлення. */
   fun takeWaiting(m: MessageRow): List<WaitingRow> {
-    val found = list("SELECT chat_id,target,retraction,outgoing,sender,occupant,moderated,millis,text,media,plain,aliases FROM waiting WHERE chat_id=? AND target<>'' AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId) { c ->
+    val found = list("SELECT chat_id,target,retraction,outgoing,sender,occupant,moderated,millis,text,media,plain,aliases,encryption,signer FROM waiting WHERE chat_id=? AND target<>'' AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId) { c ->
       WaitingRow(c.getLong(0), c.getString(1), c.getInt(2) != 0, c.getInt(3) != 0, c.getLong(4), c.getString(5), c.getInt(6) != 0, c.getLong(7),
-        c.getString(8), Media.fromJson(c.getString(9)), c.getInt(10) != 0, c.getString(11).split('\n').filter { it.isNotEmpty() })
+        c.getString(8), Media.fromJson(c.getString(9)), c.getInt(10) != 0, c.getString(11).split('\n').filter { it.isNotEmpty() }, c.getInt(12), c.getString(13))
     }
     if (found.isNotEmpty()) run("DELETE FROM waiting WHERE chat_id=? AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId)
     return found
   }
 
-  private fun outboxOf(c: Cursor) = OutboxRow(c.getLong(0), OutboxRow.Kind.valueOf(c.getString(1)), c.getString(2), c.getString(3), c.getString(4), c.getString(5))
-  fun outbox() = list("SELECT chat_id,kind,target,stanza_id,value,before FROM outbox ORDER BY rowid", map = ::outboxOf)
+  private fun outboxOf(c: Cursor) = OutboxRow(c.getLong(0), OutboxRow.Kind.valueOf(c.getString(1)), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getInt(6))
+  fun outbox() = list("SELECT chat_id,kind,target,stanza_id,value,before,encryption FROM outbox ORDER BY rowid", map = ::outboxOf)
   fun outbox(chatId: Long, kind: OutboxRow.Kind, target: String) =
-    one("SELECT chat_id,kind,target,stanza_id,value,before FROM outbox WHERE chat_id=? AND kind=? AND target=?", chatId, kind, target, map = ::outboxOf)
-  fun outbox(stanzaId: String) = one("SELECT chat_id,kind,target,stanza_id,value,before FROM outbox WHERE stanza_id=?", stanzaId, map = ::outboxOf)
-  fun setOutbox(o: OutboxRow) = run("INSERT OR REPLACE INTO outbox VALUES(?,?,?,?,?,?)", o.chatId, o.kind.name, o.target, o.stanzaId, o.value, o.before)
+    one("SELECT chat_id,kind,target,stanza_id,value,before,encryption FROM outbox WHERE chat_id=? AND kind=? AND target=?", chatId, kind, target, map = ::outboxOf)
+  fun outbox(stanzaId: String) = one("SELECT chat_id,kind,target,stanza_id,value,before,encryption FROM outbox WHERE stanza_id=?", stanzaId, map = ::outboxOf)
+  fun setOutbox(o: OutboxRow) = run("INSERT OR REPLACE INTO outbox VALUES(?,?,?,?,?,?,?)", o.chatId, o.kind.name, o.target, o.stanzaId, o.value, o.before, o.encryption)
   fun removeOutbox(stanzaId: String) = run("DELETE FROM outbox WHERE stanza_id=?", stanzaId)
   fun forgetOutbox(chatId: Long, targets: List<String>) = targets.forEach { run("DELETE FROM outbox WHERE chat_id=? AND target=?", chatId, it) }
   fun clearOutbox(chatId: Long) = run("DELETE FROM outbox WHERE chat_id=?", chatId)
@@ -476,16 +499,67 @@ class Store(private val file: File) {
   fun signedKeys() = list("SELECT id,record,millis FROM omemo_signed ORDER BY millis DESC, id DESC") { Triple(it.getInt(0), it.getBlob(1), it.getLong(2)) }
   fun addSignedKey(id: Int, record: ByteArray, millis: Long) = run("INSERT OR REPLACE INTO omemo_signed VALUES(?,?,?)", id, record, millis)
   fun removeSignedKey(id: Int) = run("DELETE FROM omemo_signed WHERE id=?", id)
-  fun session(jid: String, device: Int) = blob("SELECT record FROM omemo_sessions WHERE jid=? AND device=?", jid, device)
-  fun setSession(jid: String, device: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_sessions VALUES(?,?,?)", jid, device, record)
-  fun removeSession(jid: String, device: Int) = run("DELETE FROM omemo_sessions WHERE jid=? AND device=?", jid, device)
-  private fun deviceOf(c: Cursor) = DeviceRow(c.getString(0), c.getInt(1), if (c.isNull(2)) null else c.getBlob(2), KeyTrust.entries[c.getInt(3)], c.getInt(4) != 0, c.getLong(5))
-  fun devices(jid: String) = list("SELECT jid,device,identity,trust,active,seen FROM omemo_devices WHERE jid=? ORDER BY seen DESC, device", jid, map = ::deviceOf)
-  fun device(jid: String, device: Int) = one("SELECT jid,device,identity,trust,active,seen FROM omemo_devices WHERE jid=? AND device=?", jid, device, map = ::deviceOf)
-  fun setDevice(d: DeviceRow) = db.insertWithOnConflict("omemo_devices", null, ContentValues().apply {
-    put("jid", d.jid); put("device", d.device); put("identity", d.identity); put("trust", d.trust.ordinal); put("active", d.isActive.int); put("seen", d.seen)
-  }, SQLiteDatabase.CONFLICT_REPLACE)
-  fun removeDevice(jid: String, device: Int) = run("DELETE FROM omemo_devices WHERE jid=? AND device=?", jid, device)
+
+  /** Сеанси й пристрої одного виду шифрування. */
+  inner class Peers internal constructor(private val prefix: String) {
+    private val columns = "jid,device,identity,trust,active,seen"
+    fun session(jid: String, device: Int) = blob("SELECT record FROM ${prefix}_sessions WHERE jid=? AND device=?", jid, device)
+    fun setSession(jid: String, device: Int, record: ByteArray) = run("INSERT OR REPLACE INTO ${prefix}_sessions VALUES(?,?,?)", jid, device, record)
+    fun removeSession(jid: String, device: Int) = run("DELETE FROM ${prefix}_sessions WHERE jid=? AND device=?", jid, device)
+    private fun deviceOf(c: Cursor) = DeviceRow(c.getString(0), c.getInt(1), if (c.isNull(2)) null else c.getBlob(2), KeyTrust.entries[c.getInt(3)], c.getInt(4) != 0, c.getLong(5))
+    fun devices(jid: String) = list("SELECT $columns FROM ${prefix}_devices WHERE jid=? ORDER BY seen DESC, device", jid, map = ::deviceOf)
+    fun device(jid: String, device: Int) = one("SELECT $columns FROM ${prefix}_devices WHERE jid=? AND device=?", jid, device, map = ::deviceOf)
+    fun setDevice(d: DeviceRow) = db.insertWithOnConflict("${prefix}_devices", null, ContentValues().apply {
+      put("jid", d.jid); put("device", d.device); put("identity", d.identity); put("trust", d.trust.ordinal); put("active", d.isActive.int); put("seen", d.seen)
+    }, SQLiteDatabase.CONFLICT_REPLACE)
+
+    /** Запам'ятовує ключ особистості. Кожен новий чекає на згоду людини. Повертає, чи замінено попередній. */
+    fun remember(jid: String, device: Int, identity: ByteArray): Boolean {
+      val old = device(jid, device)
+      if (old?.identity != null && old.identity.contentEquals(identity)) return false
+      val trust = if (old?.trust == KeyTrust.DISTRUSTED) KeyTrust.DISTRUSTED else KeyTrust.UNDECIDED
+      setDevice(DeviceRow(jid, device, identity, trust, old?.isActive ?: true, System.currentTimeMillis()))
+      return old?.identity != null
+    }
+  }
+  val omemo = Peers("omemo")
+  val pq = Peers("pq")
+
+  // PQ-OMEMO2
+
+  enum class PqKind {
+    /** Одноразовий ключ кривої. */
+    PRE,
+    /** Підписаний ключ кривої, змінюється щомісяця. */
+    SIGNED,
+    /** Одноразовий ключ ML-KEM. */
+    KEM,
+    /** Ключ ML-KEM на випадок, коли одноразові скінчилися; змінюється разом із SIGNED. */
+    LAST,
+  }
+
+  fun addPqKey(k: PqKeyRow) = run("INSERT OR REPLACE INTO pq_keys(id,kind,record,public,signature,millis) VALUES(?,?,?,?,?,?)", k.id, k.kind.name, k.record, k.key, k.signature, k.millis)
+  /** Невикористані, нові спершу. */
+  fun pqKeys(kind: PqKind) = list("SELECT id,record,public,signature,millis FROM pq_keys WHERE kind=? AND used=0 ORDER BY millis DESC, id DESC", kind.name) {
+    PqKeyRow(kind, it.getInt(0), it.getBlob(1), it.getBlob(2), it.getBlob(3), it.getLong(4))
+  }
+  fun pqKey(id: Int, vararg kinds: PqKind) = blob("SELECT record FROM pq_keys WHERE id=? AND kind IN (${kinds.joinToString { "'${it.name}'" }})", id)
+  /** Позначає одноразовий ключ; довготривалі лишаються. */
+  fun usePqKey(id: Int) = run("UPDATE pq_keys SET used=1 WHERE id=? AND kind IN ('PRE','KEM')", id)
+  fun usedPqKeys() = one("SELECT COUNT(*) FROM pq_keys WHERE used=1") { it.getInt(0) }!!
+  fun dropUsedPqKeys() = run("DELETE FROM pq_keys WHERE used=1")
+  /** Прибирає давно замінені довготривалі ключі. Попередній лишається завжди: на нього можуть чекати ще не прочитані повідомлення. */
+  fun dropOldPqKeys(before: Long) = listOf(PqKind.SIGNED, PqKind.LAST).forEach { kind -> pqKeys(kind).drop(2).filter { it.millis < before }.forEach { run("DELETE FROM pq_keys WHERE id=?", it.id) } }
+
+  private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+  fun pin(jid: String, identity: ByteArray) = blob("SELECT key FROM pq_pins WHERE jid=? AND identity=?", jid, hex(identity))
+  fun setPin(jid: String, identity: ByteArray, key: ByteArray) = run("INSERT INTO pq_pins VALUES(?,?,?)", jid, hex(identity), key)
+  /** false: із цих самих ключів сеанс уже починали. */
+  fun addPqStart(kem: Int, signed: Int, base: ByteArray): Boolean {
+    if (one("SELECT 1 FROM pq_starts WHERE kem=? AND signed=? AND base=?", kem, signed, hex(base)) { 1 } != null) return false
+    run("INSERT INTO pq_starts VALUES(?,?,?)", kem, signed, hex(base))
+    return true
+  }
 
   // Сповіщення: номер групи збігається з порядковим номером чату, тож переживає перезапуск
 
@@ -524,7 +598,7 @@ class Store(private val file: File) {
     private const val PEER = "id,jid,name,in_roster,subscribed,asks,last_seen,kind,nick,avatar"
     private const val ROOM_COLUMNS = "id,nick,password,wanted,bookmarked,affiliation,description,archive_last,has_archive"
     private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared,encryption"
-    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service,edited,reply_id,reply_to,quote,occupant,plain,encryption"
+    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service,edited,reply_id,reply_to,quote,occupant,plain,encryption,signer"
 
     private val Boolean.int get() = if (this) 1 else 0
 

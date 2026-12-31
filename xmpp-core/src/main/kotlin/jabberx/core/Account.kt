@@ -58,7 +58,13 @@ class Account(
 
   private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate), this)
   internal val groups = Groups(this)
-  internal val omemo = Omemo(this)
+  internal val omemo = Omemo(this, Scheme.OMEMO)
+  internal val pq = Omemo(this, Scheme.PQ)
+  private fun stack(isPq: Boolean) = if (isPq) pq else omemo
+  /** Чи шифрувати чати, для яких людина нічого не вибрала. */
+  internal var encryptsByDefault: Boolean
+    get() = store.option(ENCRYPT) != "false"
+    set(value) = store.setOption(ENCRYPT, value.toString())
   private val push = Push(store, { transport.takeIf { isConnected } }, Core::pushChanged)
   internal val isPushReady get() = push.isReady
   internal val pushProblem get() = push.problem
@@ -122,10 +128,12 @@ class Account(
 
   private fun connect() {
     if (isClosed || isConnected || isConnecting || !hasNetwork) return
+    // Опції застосовуються ще до start(), який сам і почне з'єднання
+    val ready = transport ?: return
     timer++
     isConnecting = true
     publishConnection()
-    transport?.connect()
+    ready.connect()
   }
 
   private fun reconnectLater(minDelay: Double = 0.0) {
@@ -167,7 +175,7 @@ class Account(
     publishConnection()
     transport?.setActive(isAppOnline)
     if (!resumed) refusedAvatars.clear()
-    if (!resumed) omemo.connected()
+    if (!resumed) { omemo.connected(); pq.connected() }
     syncPush(!resumed)
     if (!resumed) onlinePeers.toList().forEach { setOnline(it, false) }
     // Відновлений потік сам доносить пропущене, новий його не має
@@ -396,7 +404,7 @@ class Account(
     if (!knownChats.add(id)) return
     val c = store.chat(id)!!
     emit(TdApi.UpdateNewChat(chat(c)))
-    if (c.encryption == Omemo.ON) emit(UpdateChatEncryption(id, true))
+    if (c.encryption > Omemo.OFF) emit(UpdateChatEncryption(id, c.encryption))
   }
 
   internal fun ensureChat(id: Long) {
@@ -676,9 +684,13 @@ class Account(
   internal fun flushPending() {
     // До синхронізації невідомо, чи сервер не прийняв їх ще до розриву
     if (!isConnected || !isSynced) return
-    val plans = HashMap<Long, Omemo.Plan>()
+    val plans = HashMap<Pair<Long, Boolean>, Omemo.Plan>()
     val undecided = HashMap<Long, List<EncryptionKey>>()
-    fun planOf(peer: PeerRow) = plans.getOrPut(peer.id) { omemo.plan(peer) }
+    fun planOf(peer: PeerRow) = store.chat(peer.id)!!.encryption.let { mode ->
+      plans.getOrPut(peer.id to (mode == Omemo.PQ)) {
+        if (mode == Omemo.OFF || mode == Omemo.AUTO && !encryptsByDefault) Omemo.Plan.Plain else stack(mode == Omemo.PQ).plan(peer, mode != Omemo.AUTO)
+      }
+    }
     /** Відмова оформлюється окремо: повідомлення могло ще не з'явитися в інтерфейсі. */
     fun refuse(stanzaId: String, reason: String) = CoreThread.post {
       if (!isClosed && (store.outbox(stanzaId) != null || store.outgoing(stanzaId)?.state == Store.PENDING)) onRejected(stanzaId, reason)
@@ -694,14 +706,18 @@ class Account(
       val isSealed = plan is Omemo.Plan.Encrypt
       val file = m.media?.let { store.file(it.file) }
       if (m.media != null) {
-        if (file == null || file.url.isEmpty()) { files.upload(m.media.file, isSealed); continue }
-        if (SealedFile.isLink(file.url) != isSealed) {
-          if (file.path.isNotEmpty() && File(file.path).isFile) {
+        val isPq = plan is Omemo.Plan.Encrypt && plan.scheme == Scheme.PQ
+        if (file == null || file.url.isEmpty()) { files.upload(m.media.file, isSealed, isPq); continue }
+        val hasPath = file.path.isNotEmpty() && File(file.path).isFile
+        // Звичайний OMEMO передає саме посилання, і без розширення отримувач не дізнався б, що це за файл
+        val isNameless = isSealed && !isPq && hasPath && '.' in file.name && '.' !in Media.nameOf(file.url.substringBefore('#'))
+        if (SealedFile.isLink(file.url) != isSealed || isNameless) {
+          if (hasPath) {
             // Той самий файл уже на сервері в іншому вигляді: вивантажується окремо
             val copy = files.local(file.path, file.name, file.mime)
             store.setMedia(m, m.media.copy(file = copy.id))
             emit(TdApi.UpdateMessageContent(m.chatId, m.id, content(store.message(m.chatId, m.id)!!)))
-            files.upload(copy.id, isSealed)
+            files.upload(copy.id, isSealed, isPq)
             continue
           } else if (!isSealed) {
             // Посилання містить ключ, відкритим текстом його надсилати не можна
@@ -719,8 +735,12 @@ class Account(
       if (o.stanzaId in handed) continue
       val peer = store.peer(o.chatId)!!
       if (peer.isRoom && !groups.isJoined(peer.id)) continue
-      // Реакції й видалення в цьому форматі OMEMO передаються відкрито
-      val plan = if (o.kind == OutboxRow.Kind.EDIT) planOf(peer) else Omemo.Plan.Plain
+      // Реакції й видалення у звичайному OMEMO передаються відкрито, а в PQ-OMEMO2 ні
+      val plan = when {
+        o.encryption == Omemo.PQ -> plans.getOrPut(peer.id to true) { pq.plan(peer, true) }
+        o.kind == OutboxRow.Kind.EDIT || store.chat(peer.id)!!.encryption == Omemo.PQ -> planOf(peer)
+        else -> Omemo.Plan.Plain
+      }
       if (plan is Omemo.Plan.Wait) continue
       if (plan is Omemo.Plan.Ask) { undecided[o.chatId] = plan.keys; continue }
       if (plan is Omemo.Plan.Fail) { refuse(o.stanzaId, plan.reason); continue }
@@ -728,11 +748,12 @@ class Account(
       send(changes.toSend(o, peer), plan, if (o.kind == OutboxRow.Kind.EDIT) store.byRef(o.chatId, o.target).firstOrNull { it.outgoing } else null)
     }
     // Те, що ще завантажується, поточного питання не скасовує
-    waitingForTrust.keys.retainAll { it in undecided || plans[it] is Omemo.Plan.Wait }
+    waitingForTrust.keys.retainAll { it in undecided || plans[it to true] is Omemo.Plan.Wait || plans[it to false] is Omemo.Plan.Wait }
     for ((chatId, keys) in undecided) {
       val question = waitingChanges(chatId) to keys.map { it.jid to it.fingerprint }
       if (waitingForTrust.put(chatId, question) != question) askTrust(chatId, keys, true)
     }
+    unsentReads.toList().forEach { id -> store.chat(id)?.let(::sendRead) }
   }
 
   /** Повідомлення, що чекають на рішення про нові ключі, разом із самими ключами: про те саме двічі не питаємо. */
@@ -741,7 +762,7 @@ class Account(
 
   private fun waitingChanges(chatId: Long) =
     store.pending().filter { it.chatId == chatId && it.stanzaId !in handed }.map { it.stanzaId } +
-      store.outbox().filter { it.chatId == chatId && it.kind == OutboxRow.Kind.EDIT && it.stanzaId !in handed }.map { it.stanzaId }
+      store.outbox().filter { it.chatId == chatId && it.stanzaId !in handed && (it.kind == OutboxRow.Kind.EDIT || maxOf(it.encryption, store.chat(chatId)!!.encryption) == Omemo.PQ) }.map { it.stanzaId }
 
   private fun askTrust(chatId: Long, keys: List<EncryptionKey>, isSending: Boolean) {
     keys.forEach { askedKeys += it.jid to it.fingerprint }
@@ -751,7 +772,9 @@ class Account(
   /** Питає про ключі відкритого чату, навіть якщо людина ще нічого не пише. */
   private fun askAboutKeys(chatId: Long, isOpening: Boolean) {
     if (chatId !in openChats) return
-    val keys = omemo.undecided(store.peer(chatId) ?: return)
+    val mode = store.chat(chatId)?.encryption ?: return
+    if (mode == Omemo.OFF) return
+    val keys = stack(mode == Omemo.PQ).undecided(store.peer(chatId) ?: return)
     if (keys.isEmpty()) return
     val isSending = chatId in waitingForTrust
     if (isSending && isOpening || keys.any { (it.jid to it.fingerprint) !in askedKeys }) askTrust(chatId, keys, isSending)
@@ -763,24 +786,25 @@ class Account(
   }
 
   private fun send(o: Outgoing, plan: Omemo.Plan, m: MessageRow?) {
-    val isSealed = plan is Omemo.Plan.Encrypt
-    val ready = try { omemo.seal(o, plan) } catch (e: Exception) {
-      Log.e("jabberx", "OMEMO: не зашифровано", e)
+    val mode = (plan as? Omemo.Plan.Encrypt)?.scheme?.mode ?: Omemo.OFF
+    val stack = stack(mode == Omemo.PQ)
+    val ready = try { stack.seal(o, plan) } catch (e: Exception) {
+      Log.e("jabberx", "Не зашифровано", e)
       CoreThread.post { if (!isClosed) onRejected(o.stanzaId, "The message could not be encrypted") }
       return
     }
-    if (m != null && m.isEncrypted != isSealed) store.setEncrypted(m, isSealed)
-    if (m != null && isSealed && store.chat(m.chatId)!!.encryption == Omemo.AUTO) setEncryption(m.chatId, Omemo.ON)
+    if (m != null) store.setEncrypted(m, mode, if (mode == Omemo.PQ) stack.keys.publicKey.joinToString("") { "%02x".format(it) } else "")
+    if (m != null && mode != Omemo.OFF && store.chat(m.chatId)!!.encryption == Omemo.AUTO) setEncryption(m.chatId, mode)
     transport?.sendMessage(ready)
   }
 
   internal fun setEncryption(chatId: Long, mode: Int) {
     if (store.chat(chatId)?.encryption == mode) return
     store.setEncryption(chatId, mode)
-    emit(UpdateChatEncryption(chatId, mode == Omemo.ON))
+    emit(UpdateChatEncryption(chatId, mode))
   }
 
-  override fun onDevices(jid: String, devices: List<Int>) = omemo.onDevices(jid, devices)
+  override fun onDevices(scheme: Scheme, jid: String, devices: List<Int>) = stack(scheme == Scheme.PQ).onDevices(jid, devices)
 
   override fun onMessage(message: ChatMessage) {
     if (message.isRoom) return groups.onMessage(message)
@@ -810,9 +834,12 @@ class Account(
     val oldLast = HashMap<Long, Long?>()
     val firstUnread = HashMap<Long, Long?>()
     val batch = Changes.Batch()
+    val marks = ArrayList<ChatMessage>()
+    receipts.clear()
     store.transaction {
       for (raw in if (isHistory) list.asReversed() else list) {
-        val m = if (raw.sealed == null) raw else omemo.open(raw, isHistory) ?: continue
+        val m = if (raw.sealed == null) raw else stack(raw.sealed.scheme == Scheme.PQ).open(raw, isHistory) ?: continue
+        if (m.deliveredId.isNotEmpty() || m.displayedId.isNotEmpty()) marks += m
         if (m.isAction && changes.apply(m, origin, batch)) {
           // Прибране ще до показу зникає мовчки
           for ((chatId, id) in batch.removed.toList()) if (fresh.removeAll { it.chatId == chatId && it.id == id }) {
@@ -834,6 +861,8 @@ class Account(
         }
         val row = insert(peer, m, origin, neighbors) ?: continue
         fresh += row
+        // Відповідати слабше, ніж написали нам, не можна навіть незнайомцеві
+        if (!isHistory && m.sealed != null && encryptsByDefault && m.body != Omemo.UNREADABLE && m.body != Omemo.DISTRUSTED && store.chat(peer.id)?.encryption == Omemo.AUTO) setEncryption(peer.id, m.encryption)
         if (row.outgoing && !isHistory) readInbox(peer.id, row.id)
       }
       if (isHistory) for ((chatId, rows) in fresh.groupBy { it.chatId }) {
@@ -850,12 +879,13 @@ class Account(
       emit(TdApi.UpdateChatReadInbox(chatId, c.readInbox, c.unread))
     }
     // Позначки часто надходять на тій самій сторінці, що й повідомлення, тому сповіщення показуються після них
-    list.forEach { applyMarks(it, isHistory) }
+    (if (isHistory) marks.asReversed() else marks).forEach { applyMarks(it, isHistory) }
+    receipts.toList().also { receipts.clear() }.forEach { (peer, id) -> pq.sendMark(Outgoing(peer.jid, UUID.randomUUID().toString(), false, deliveredId = id), peer) }
     val new = fresh.mapTo(HashSet()) { it.chatId to it.id }
     batch.removed.groupBy({ it.first }, { it.second }).forEach { (chatId, ids) -> deleteMessages(chatId, ids.toLongArray()) }
     batch.edited.filter { it !in new }.forEach { (chatId, id) -> changes.emitEdited(chatId, id) }
     batch.reacted.filter { it !in new }.forEach { (chatId, id) -> changes.emitReactions(chatId, id) }
-    if (isSynced && isConnected && list.any { it.sealed != null }) omemo.settle()
+    if (isSynced && isConnected) for (scheme in list.mapNotNull { it.sealed?.scheme }.distinct()) stack(scheme == Scheme.PQ).settle()
     if (origin == Origin.LIVE) fresh.filter { it.isEncrypted }.map { it.chatId }.distinct().forEach { askAboutKeys(it, false) }
     if (fresh.isEmpty()) return
     updateCounters()
@@ -897,12 +927,13 @@ class Account(
     val notify = notificationsEnabled && !isSeen && !isMuted(chat)
     store.setListed(peer.id, true)
     if (m.wantsReceipt && !outgoing && !isHistory && peer.inRoster && m.stanzaId.isNotEmpty()) {
-      transport?.sendDelivered(peer.jid, m.stanzaId)
+      // Зашифрована станза не повинна залежати від долі цієї транзакції
+      if (m.encryption == Omemo.PQ) receipts += peer to m.stanzaId else transport?.sendDelivered(peer.jid, m.stanzaId)
     }
     val added = store.addMessage(peer.id, time, m.stanzaId, outgoing, Store.DONE, m.body,
       if (notify) store.nextNotificationId() else 0, (sent / 1000).toInt(), m.archiveId, m.markable, isHistory,
       sender = if (outgoing) 0 else author?.id ?: 0, media = m.attachment?.let(::mediaOf),
-      reply = m.reply, occupant = m.occupant, isPlain = m.isPlain, isEncrypted = m.sealed != null)
+      reply = m.reply, occupant = m.occupant, isPlain = m.isPlain, encryption = m.encryption, signer = m.signer)
     neighbors[peer.id] = added.id
     return changes.settle(added)
   }
@@ -935,10 +966,12 @@ class Account(
       if (m.displayedId.isEmpty()) return
       // Прочитано на іншому нашому пристрої; співрозмовник уже про це знає
       val row = store.byStanza(chatId, false, m.displayedId) ?: return
+      if (isForged(row, m)) return
       store.setReadSent(chatId, row.id)
       readInbox(chatId, row.id)
       return
     }
+    if (listOf(m.deliveredId, m.displayedId).any { id -> store.byStanza(chatId, true, id)?.let { isForged(it, m) } == true }) return
     if (m.deliveredId.isNotEmpty()) markDelivered(chatId, m.deliveredId)
     if (m.displayedId.isNotEmpty()) {
       val row = markDelivered(chatId, m.displayedId)
@@ -949,6 +982,13 @@ class Account(
       }
     }
   }
+
+  /** Відкриту позначку про повідомлення PQ-OMEMO2 міг вигадати й сервер. */
+  private fun isForged(row: MessageRow, mark: ChatMessage) = row.encryption == Omemo.PQ && mark.encryption != Omemo.PQ
+  /** Кому підтвердити доставку захищених повідомлень після запису сторінки. */
+  private val receipts = ArrayList<Pair<PeerRow, String>>()
+  /** Чати, де прочитане ще не вийшло зашифрувати. */
+  private val unsentReads = HashSet<Long>()
 
   private fun markDelivered(chatId: Long, stanzaId: String): MessageRow? {
     var row = store.byStanza(chatId, true, stanzaId) ?: return null
@@ -975,9 +1015,13 @@ class Account(
   private fun sendRead(c: ChatRow) {
     if (!isConnected || c.id < 0 || c.readInbox <= c.readSent) return
     val row = store.lastMarkable(c.id, c.readSent, c.readInbox)
-    store.setReadSent(c.id, c.readInbox)
     val peer = store.peer(c.id)!!
-    if (row != null && peer.inRoster) transport?.sendDisplayed(peer.jid, row.stanzaId)
+    unsentReads.remove(c.id)
+    if (row != null && peer.inRoster) {
+      if (row.encryption != Omemo.PQ) transport?.sendDisplayed(peer.jid, row.stanzaId)
+      else if (!pq.sendMark(Outgoing(peer.jid, UUID.randomUUID().toString(), false, displayedId = row.stanzaId), peer)) { unsentReads += c.id; return }
+    }
+    store.setReadSent(c.id, c.readInbox)
   }
 
   // Архів сервера (XEP-0313)
@@ -1100,7 +1144,7 @@ class Account(
   private fun finishSync(failure: ArchiveFailure? = null) {
     hasArchive = failure != ArchiveFailure.REFUSED
     isSynced = true
-    if (isConnected) omemo.settle()
+    if (isConnected) { omemo.settle(); pq.settle() }
     flushPending()
     store.chats().forEach(::sendRead)
     val waiting = afterSync.toList()
@@ -1330,9 +1374,12 @@ class Account(
       }
       is GetChatEncryption -> {
         val peer = if (q.chatId == 0L) null else store.peer(q.chatId)?.takeIf { store.chat(it.id) != null } ?: return true.also { reply(notFound) }
-        omemo.describe(peer, done = reply)
+        val mode = peer?.let { store.chat(it.id)!!.encryption }
+        if (peer != null) stack(mode == Omemo.PQ).describe(peer, done = reply)
+        // Без чату: власні пристрої обох видів
+        else omemo.describe(null) { a -> pq.describe(null) { b -> reply(ChatEncryption(a.mode, a.problem, a.keys + b.keys, a.hasPostQuantum)) } }
       }
-      is RemoveOwnKey -> if (isConnected) omemo.removeOwn(q.device, done) else reply(invalid("No connection"))
+      is RemoveOwnKey -> if (isConnected) stack(q.isPostQuantum).removeOwn(q.device, done) else reply(invalid("No connection"))
       is SetAvatarOpen -> if (!isConnected) reply(invalid("No connection")) else transport?.setAvatarOpen(q.isOpen, later { error ->
         if (error == null) store.setOption(AVATAR_OPEN, q.isOpen.toString())
         done(error)
@@ -1550,13 +1597,13 @@ class Account(
     }
 
     is SetChatEncryption -> withChat(q.chatId) {
-      setEncryption(it.id, if (q.isEnabled) Omemo.ON else Omemo.OFF)
+      setEncryption(it.id, q.mode.coerceIn(Omemo.OFF, Omemo.PQ))
       flushPending()
       TdApi.Ok()
     }
-    is SetKeyTrust -> if (omemo.setTrust(q.jid, q.device, q.trust)) TdApi.Ok() else notFound
-    is GetXmppSettings -> XmppSettings(omemo.isDefault, store.option(AVATAR_OPEN) == "true")
-    is SetEncryptByDefault -> { omemo.isDefault = q.isEnabled; TdApi.Ok() }
+    is SetKeyTrust -> if (stack(q.isPostQuantum).setTrust(q.jid, q.device, q.trust)) TdApi.Ok() else notFound
+    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true")
+    is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; TdApi.Ok() }
     is TdApi.GetScopeNotificationSettings -> scopeSettings(q.scope)
     is TdApi.SetScopeNotificationSettings -> {
       val key = q.scope.javaClass.simpleName
@@ -1682,6 +1729,7 @@ class Account(
     private const val MAX_DEPTH = 20
     private const val CLOCK_MARGIN = 3_600_000L
     private const val CLOCK_ERROR = 300_000L
+    private const val ENCRYPT = "omemo"
     private const val AVATAR_OPEN = "avatar_open"
     private const val ARCHIVE_LAST = "archive_last"
     private const val ARCHIVE_TIME = "archive_time"

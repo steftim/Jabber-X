@@ -6892,10 +6892,15 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   /** Чати, у яких увімкнено OMEMO. */
-  private final java.util.Set<Long> encryptedChats = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+  private final java.util.Map<Long, Integer> encryptedChats = new java.util.concurrent.ConcurrentHashMap<>();
 
   public boolean isChatEncrypted (long chatId) {
-    return encryptedChats.contains(chatId);
+    return encryptedChats.containsKey(chatId);
+  }
+
+  public boolean isChatPostQuantum (long chatId) {
+    Integer mode = encryptedChats.get(chatId);
+    return mode != null && mode == jabberx.core.ChatEncryption.POST_QUANTUM;
   }
 
   static final int CLIENT_DATA_VERSION = 0;
@@ -10405,8 +10410,8 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
       }
       case jabberx.core.UpdateChatEncryption.CONSTRUCTOR: {
         jabberx.core.UpdateChatEncryption encryption = (jabberx.core.UpdateChatEncryption) update;
-        if (encryption.isEncrypted) {
-          encryptedChats.add(encryption.chatId);
+        if (encryption.isEncrypted()) {
+          encryptedChats.put(encryption.chatId, encryption.mode);
         } else {
           encryptedChats.remove(encryption.chatId);
         }

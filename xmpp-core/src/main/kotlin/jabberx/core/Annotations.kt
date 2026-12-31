@@ -3,10 +3,15 @@ package jabberx.core
 import org.jivesoftware.smack.packet.Message
 import org.jivesoftware.smack.packet.MessageBuilder
 import org.jivesoftware.smack.packet.StandardExtensionElement
+import org.jivesoftware.smack.packet.StanzaBuilder
+import org.jivesoftware.smack.packet.XmlEnvironment
 import org.jivesoftware.smack.parsing.StandardExtensionElementProvider
 import org.jivesoftware.smack.provider.ProviderManager
+import org.jivesoftware.smackx.chat_markers.element.ChatMarkersElements
+import org.jivesoftware.smackx.hints.element.NoStoreHint
 import org.jivesoftware.smackx.hints.element.StoreHint
 import org.jivesoftware.smackx.message_correct.element.MessageCorrectExtension
+import org.jivesoftware.smackx.receipts.DeliveryReceipt
 
 /** Те, що додає до повідомлень зв'язки між ними: відповіді, виправлення, реакції, видалення. */
 internal object Annotations {
@@ -42,6 +47,8 @@ internal object Annotations {
   private fun StandardExtensionElement.id() = getAttributeValue("id").orEmpty()
 
   fun read(m: Message): Parsed {
+    // Поза конвертом PQ-OMEMO2 не довіряємо нічому, крім номера, який поставила сама кімната
+    if (PqXml.isIn(m)) return Parsed("", null, "", "", false, "", emptyList(), m.child("occupant-id", OCCUPANT)?.id().orEmpty(), false, null)
     val retract = m.child("retract", RETRACT)
     val fastened = m.child("apply-to", FASTEN)
     val oldModerated = fastened?.getFirstElement("moderated", OLD_MODERATE)?.takeIf { it.getFirstElement("retract", OLD_RETRACT) != null }
@@ -93,8 +100,27 @@ internal object Annotations {
   /** Увесь текст повідомлення разом із цитатою. */
   fun text(o: Outgoing) = quoteOf(o) + o.body
 
-  /** Додає до станзи текст і зв'язки; вкладення додає сам транспорт. */
+  /** Усе повідомлення як вміст конверта PQ-OMEMO2. */
+  fun content(o: Outgoing): String {
+    val m = StanzaBuilder.buildMessage()
+    if (o.isMark) {
+      if (o.deliveredId.isNotEmpty()) m.addExtension(DeliveryReceipt(o.deliveredId))
+      if (o.displayedId.isNotEmpty()) m.addExtension(ChatMarkersElements.DisplayedExtension(o.displayedId))
+    } else write(m, o.copy(sealed = null))
+    val message = m.build()
+    // Підказки призначені серверові, а він сюди не зазирає
+    val rest = message.extensions.filter { it !is Message.Body && it !is StoreHint }.joinToString("") { it.toXML(XmlEnvironment.EMPTY) }
+    return (message.body?.let { "<body xmlns='jabber:client'>${Envelope.esc(it)}</body>" }.orEmpty()) + rest
+  }
+
+  private fun writeSealed(m: MessageBuilder, s: Sealed) {
+    m.addExtension(PqXml.write(s)).addExtension(PqXml.method()).addExtension(if (s.isService) NoStoreHint.INSTANCE else StoreHint.INSTANCE)
+    if (!s.isService) m.setBody(PqXml.FALLBACK)
+  }
+
+  /** Додає до станзи текст, вкладення і зв'язки. */
   fun write(m: MessageBuilder, o: Outgoing) {
+    if (o.sealed?.pq != null) return writeSealed(m, o.sealed)
     val id = o.retracts.ifEmpty { o.reactsTo }
     if (id.isNotEmpty()) {
       if (o.retracts.isNotEmpty()) {
@@ -125,5 +151,6 @@ internal object Annotations {
       m.addExtension(element("fallback", FALLBACK).addAttribute("for", REPLY).addElement(range.build()).build())
     }
     if (o.replaces.isNotEmpty()) m.addExtension(MessageCorrectExtension(o.replaces))
+    if (o.sealed == null) o.attachment?.let(Attachments::write)?.forEach(m::addExtension)
   }
 }

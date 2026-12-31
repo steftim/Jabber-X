@@ -63,7 +63,7 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       protected void setValuedSetting (ListItem item, SettingView view, boolean isUpdate) {
         final int id = item.getId();
         if (id == R.id.btn_omemo) {
-          view.getToggler().setRadioEnabled(chatId() != 0 ? state != null && state.isEnabled : settings != null && settings.encryptByDefault, isUpdate);
+          view.getToggler().setRadioEnabled(settings != null && settings.encryptByDefault, isUpdate);
         } else if (id == R.id.btn_avatarOpen) {
           view.getToggler().setRadioEnabled(settings != null && settings.isAvatarOpen, isUpdate);
         } else if (id == R.id.btn_omemoKey) {
@@ -96,10 +96,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
   }
 
   private static String format (String fingerprint) {
-    StringBuilder b = new StringBuilder(80);
+    StringBuilder b = new StringBuilder(150);
     for (int i = 0; i < fingerprint.length(); i += 8) {
       if (i > 0) {
-        b.append(i == 32 ? '\n' : ' ');
+        b.append(i % 32 == 0 ? '\n' : ' ');
       }
       b.append(fingerprint, i, Math.min(i + 8, fingerprint.length()));
     }
@@ -130,6 +130,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     }
   }
 
+  private ListItem option (int id, int title, int mode) {
+    return new ListItem(ListItem.TYPE_RADIO_OPTION, id, 0, title, R.id.btn_omemo, state != null && state.mode == mode);
+  }
+
   private void build () {
     List<ListItem> items = new ArrayList<>();
     items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
@@ -140,7 +144,17 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppAvatarOpenInfo));
     }
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_omemo, 0, chatId() != 0 ? R.string.XmppEncryptChat : R.string.XmppEncryptByDefault));
+    if (chatId() == 0) {
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_omemo, 0, R.string.XmppEncryptByDefault));
+    } else {
+      items.add(option(R.id.btn_encryptionOff, R.string.XmppEncryptionNone, ChatEncryption.OFF));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+      items.add(option(R.id.btn_encryptionOmemo, R.string.XmppEncryptionOmemo, ChatEncryption.OMEMO));
+      if (state != null && state.hasPostQuantum) {
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(option(R.id.btn_encryptionPq, R.string.XmppEncryptionPqFull, ChatEncryption.POST_QUANTUM));
+      }
+    }
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
     if (chatId() == 0) {
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppEncryptByDefaultInfo));
@@ -149,17 +163,18 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     } else if (!state.problem.isEmpty()) {
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.problem, false).setTextColorId(ColorId.textNegative));
     } else {
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppEncryptChatInfo));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.mode == ChatEncryption.POST_QUANTUM ? R.string.XmppEncryptChatInfoPq : state.mode == ChatEncryption.OMEMO ? R.string.XmppEncryptChatInfo : R.string.XmppEncryptChatInfoOff));
     }
     if (state != null) {
       String owner = null;
       for (EncryptionKey key : state.keys) {
-        if (!key.jid.equals(owner)) {
+        String group = key.jid + key.isPostQuantum;
+        if (!group.equals(owner)) {
           if (owner != null) {
             items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
           }
-          owner = key.jid;
-          items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, key.isOwn ? Lang.getString(R.string.XmppOwnKeys) : key.name, false));
+          owner = group;
+          items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, key.isOwn ? Lang.getString(key.isPostQuantum ? R.string.XmppOwnKeysPq : R.string.XmppOwnKeys) : key.name, false));
           items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
         } else {
           items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
@@ -188,8 +203,11 @@ public class EncryptionController extends RecyclerViewController<Long> implement
   public void onClick (View v) {
     final int id = v.getId();
     if (id == R.id.btn_omemo) {
-      boolean enable = adapter.toggleView(v);
-      change(chatId() != 0 ? new SetChatEncryption(chatId(), enable) : new SetEncryptByDefault(enable));
+      change(new SetEncryptByDefault(adapter.toggleView(v)));
+    } else if (id == R.id.btn_encryptionOff || id == R.id.btn_encryptionOmemo || id == R.id.btn_encryptionPq) {
+      if (adapter.processToggle(v)) {
+        change(new SetChatEncryption(chatId(), id == R.id.btn_encryptionPq ? ChatEncryption.POST_QUANTUM : id == R.id.btn_encryptionOmemo ? ChatEncryption.OMEMO : ChatEncryption.OFF));
+      }
     } else if (id == R.id.btn_avatarOpen) {
       change(new SetAvatarOpen(adapter.toggleView(v)));
     } else if (id == R.id.btn_omemoKey) {
@@ -207,14 +225,23 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     if (keys.length > 3) {
       info.append("\n\n…");
     }
-    return c.showOptions(info.toString(), new int[] {R.id.btn_keyTrust, R.id.btn_omemoKey, isSending ? R.id.btn_cancel : R.id.btn_keyDistrust}, new String[] {
-      Lang.getString(keys.length > 1 ? R.string.XmppNewKeysTrustAll : R.string.XmppNewKeysTrust),
-      Lang.getString(R.string.XmppNewKeysReview),
-      Lang.getString(isSending ? R.string.XmppNewKeysSkip : R.string.XmppKeyDistrust)
-    }, new int[] {OptionColor.BLUE, OptionColor.NORMAL, OptionColor.RED}, new int[] {R.drawable.baseline_check_circle_24, R.drawable.baseline_vpn_key_24, R.drawable.baseline_block_24}, (itemView, id) -> {
+    final IntList ids = new IntList(4), icons = new IntList(4), colors = new IntList(4);
+    final List<String> titles = new ArrayList<>();
+    ids.append(R.id.btn_keyTrust); icons.append(R.drawable.baseline_check_circle_24); colors.append(OptionColor.BLUE);
+    titles.add(Lang.getString(keys.length > 1 ? R.string.XmppNewKeysTrustAll : R.string.XmppNewKeysTrust));
+    ids.append(R.id.btn_omemoKey); icons.append(R.drawable.baseline_vpn_key_24); colors.append(OptionColor.NORMAL);
+    titles.add(Lang.getString(R.string.XmppNewKeysReview));
+    if (!isSending) {
+      ids.append(R.id.btn_keyDistrust); icons.append(R.drawable.baseline_block_24); colors.append(OptionColor.RED);
+      titles.add(Lang.getString(R.string.XmppKeyDistrust));
+    }
+    // The bottom row appears right where people are about to tap to write, so it must be harmless
+    ids.append(R.id.btn_cancel); icons.append(R.drawable.baseline_cancel_24); colors.append(OptionColor.NORMAL);
+    titles.add(Lang.getString(isSending ? R.string.XmppNewKeysSkip : R.string.XmppNewKeysLater));
+    return c.showOptions(info.toString(), ids.get(), titles.toArray(new String[0]), colors.get(), icons.get(), (itemView, id) -> {
       if (id == R.id.btn_keyTrust || id == R.id.btn_keyDistrust) {
         for (EncryptionKey key : keys) {
-          c.tdlib().send(new SetKeyTrust(key.jid, key.device, id == R.id.btn_keyTrust ? KeyTrust.TRUSTED : KeyTrust.DISTRUSTED), (ok, error) -> { });
+          c.tdlib().send(new SetKeyTrust(key.jid, key.device, key.isPostQuantum, id == R.id.btn_keyTrust ? KeyTrust.TRUSTED : KeyTrust.DISTRUSTED), (ok, error) -> { });
         }
       } else if (id == R.id.btn_omemoKey) {
         EncryptionController screen = new EncryptionController(c.context(), c.tdlib());
@@ -254,15 +281,15 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     String info = key.jid + (isKnown ? "\n\n" + format(key.fingerprint) : "") + (key.isCurrent || !isKnown ? "" : "\n\n" + Lang.getString(R.string.XmppKeyHint));
     showOptions(info, ids.get(), titles.toArray(new String[0]), colors.get(), icons.get(), (itemView, id) -> {
       if (id == R.id.btn_keyVerify) {
-        change(new SetKeyTrust(key.jid, key.device, KeyTrust.VERIFIED));
+        change(new SetKeyTrust(key.jid, key.device, key.isPostQuantum, KeyTrust.VERIFIED));
       } else if (id == R.id.btn_keyTrust) {
-        change(new SetKeyTrust(key.jid, key.device, KeyTrust.TRUSTED));
+        change(new SetKeyTrust(key.jid, key.device, key.isPostQuantum, KeyTrust.TRUSTED));
       } else if (id == R.id.btn_keyDistrust) {
-        change(new SetKeyTrust(key.jid, key.device, KeyTrust.DISTRUSTED));
+        change(new SetKeyTrust(key.jid, key.device, key.isPostQuantum, KeyTrust.DISTRUSTED));
       } else if (id == R.id.btn_keyCopy) {
         UI.copyText(key.fingerprint, R.string.CopiedText);
       } else if (id == R.id.btn_keyRemove) {
-        change(new RemoveOwnKey(key.device));
+        change(new RemoveOwnKey(key.device, key.isPostQuantum));
       }
       return true;
     });

@@ -137,6 +137,9 @@
   <item type="id" name="controller_jid" />
   <item type="id" name="controller_encryption" />
   <item type="id" name="btn_omemo" />
+  <item type="id" name="btn_encryptionOff" />
+  <item type="id" name="btn_encryptionOmemo" />
+  <item type="id" name="btn_encryptionPq" />
   <item type="id" name="btn_delivery" />
   <item type="id" name="btn_deliveryOwn" />
   <item type="id" name="btn_omemoKey" />

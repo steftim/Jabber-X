@@ -11167,19 +11167,29 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private PopupLayout newKeysPopup;
+  private jabberx.core.EncryptionKey[] newKeys;
 
   @Override
   public void onNewEncryptionKeys (long chatId, jabberx.core.EncryptionKey[] keys, boolean isSending) {
     runOnUiThreadOptional(() -> {
-      if (getChatId() != chatId || inPreviewMode()) {
-        return;
-      }
-      if (newKeysPopup != null && !newKeysPopup.isWindowHidden()) {
-        // Питання оновилося: наприклад, поки людина думала, з'явився ще один ключ
-        newKeysPopup.hideWindow(true);
-      }
-      newKeysPopup = EncryptionController.askAboutKeys(this, chatId, keys, isSending);
+      newKeys = keys;
+      askAboutNewKeys(chatId, keys, isSending, 50);
     });
+  }
+
+  private void askAboutNewKeys (long chatId, jabberx.core.EncryptionKey[] keys, boolean isSending, int attempts) {
+    if (getChatId() != chatId || inPreviewMode() || newKeys != keys) {
+      return;
+    }
+    if (newKeysPopup != null && !newKeysPopup.isWindowHidden()) {
+      // Питання оновилося: наприклад, поки людина думала, з'явився ще один ключ
+      newKeysPopup.hideWindow(true);
+    }
+    newKeysPopup = EncryptionController.askAboutKeys(this, chatId, keys, isSending);
+    if (newKeysPopup == null && attempts > 0) {
+      // Меню не показуються, доки кнопка надсилання ще натиснута або триває перехід між екранами
+      runOnUiThreadOptional(() -> askAboutNewKeys(chatId, keys, isSending, attempts - 1), null, 100);
+    }
   }
 
   @Override

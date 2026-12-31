@@ -201,6 +201,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       addFeature("${Rooms.METADATA}+notify")
       addFeature("${Rooms.BOOKMARKS}+notify")
       addFeature("${OmemoXml.DEVICES}+notify")
+      if (PqNative.isAvailable) addFeature("${PqXml.DEVICES}+notify")
     }
     c.addConnectionListener(object : ConnectionListener {
       override fun authenticated(connection: XMPPConnection, resumed: Boolean) {
@@ -262,11 +263,12 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     // Особисте повідомлення учасникові кімнати адресують на його нік
     val peer = if (MUCUser.from(message) != null) other else other.asBareJid()
     val extra = Annotations.read(message)
-    val sealed = OmemoXml.read(message)
-    val attachment = if (sealed != null) null else attachment(message, extra.body)
+    val sealed = sealed(message)
+    val attachment = if (sealed != null) null else Attachments.read(message, extra.body)
     val body = if (sealed != null) "" else attachment?.url ?: extra.body
-    val delivered = DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
-    val displayed = ChatMarkersElements.DisplayedExtension.from(message)?.id
+    val isPq = sealed?.pq != null
+    val delivered = if (isPq) null else DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
+    val displayed = if (isPq) null else ChatMarkersElements.DisplayedExtension.from(message)?.id
     if (body.isEmpty() && sealed == null && delivered == null && displayed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     // Номеру вірять, лише якщо його поставив наш сервер
     val sid = archiveId.ifEmpty {
@@ -289,8 +291,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   private fun parseRoom(message: Message, forwardDelay: DelayInformation?, archiveId: String): ChatMessage? {
     val room = message.from.asBareJid().toString()
     val extra = Annotations.read(message)
-    val sealed = OmemoXml.read(message)
-    val attachment = if (sealed != null) null else attachment(message, extra.body)
+    val sealed = sealed(message)
+    val attachment = if (sealed != null) null else Attachments.read(message, extra.body)
     val body = if (sealed != null) "" else attachment?.url ?: extra.body
     if (body.isEmpty() && sealed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     val sid = archiveId.ifEmpty {
@@ -305,30 +307,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       sealed = sealed, quoteRange = extra.quoteRange)
   }
 
-  /** Файл описують двома способами: простим посиланням, рівним тексту (XEP-0066), або докладно (XEP-0447). */
-  private fun attachment(message: Message, body: String): Attachment? {
-    val sharing = message.getExtensionElement("file-sharing", SFS) as? StandardExtensionElement
-    val url = sharing?.getFirstElement("sources", SFS)?.getElements("url-data", URL_DATA)?.firstNotNullOfOrNull { it.getAttributeValue("target") }
-      ?: (message.getExtensionElement("x", OOB) as? StandardExtensionElement)?.getFirstElement("url", OOB)?.text?.trim()?.takeIf { it == body.trim() }
-      ?: return null
-    if (!url.startsWith("https://", true)) return null
-    val file = sharing?.getFirstElement("file", FILE)
-    fun text(name: String) = file?.getFirstElement(name, FILE)?.text?.trim().orEmpty()
-    val name = SyncFunctions.cleanFileName(text("name")).ifEmpty { Media.nameOf(url) }
-    return Attachment(url, name, text("media-type").lowercase().ifEmpty { SyncFunctions.mimeType(name) }, text("size").toLongOrNull()?.coerceAtLeast(0) ?: 0L,
-      text("width").toIntOrNull() ?: 0, text("height").toIntOrNull() ?: 0, text("length").toLongOrNull() ?: 0L)
-  }
-
-  private fun describe(a: Attachment): XmlElement {
-    fun child(name: String, value: Any) = StandardExtensionElement.builder(name, FILE).setText(value.toString()).build()
-    val file = StandardExtensionElement.builder("file", FILE)
-      .addElement(child("media-type", a.mime)).addElement(child("name", a.name)).addElement(child("size", a.size))
-    if (a.width > 0 && a.height > 0) file.addElement(child("width", a.width)).addElement(child("height", a.height))
-    if (a.millis > 0) file.addElement(child("length", a.millis))
-    val source = StandardExtensionElement.builder("url-data", URL_DATA).addAttribute("target", a.url).build()
-    return StandardExtensionElement.builder("file-sharing", SFS).addAttribute("disposition", "inline").addElement(file.build())
-      .addElement(StandardExtensionElement.builder("sources", SFS).addElement(source).build()).build()
-  }
+  private fun sealed(message: Message) = if (PqXml.isIn(message)) PqXml.read(message) else OmemoXml.read(message)
 
   override fun moderate(room: String, id: String, done: (String?) -> Unit) = run("moderate", { done(it) }) { rooms.moderate(room, id, done) }
 
@@ -381,15 +360,9 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val stanza = StanzaBuilder.buildMessage(o.stanzaId)
       .to(JidCreate.from(o.to)).ofType(if (o.isRoom) Message.Type.groupchat else Message.Type.chat)
     Annotations.write(stanza, o)
-    val attachment = o.attachment
-    if (attachment != null && o.sealed == null) {
-      // Це читають усі клієнти, а докладний опис лише нові
-      stanza.addExtension(StandardExtensionElement.builder("x", OOB).addElement("url", attachment.url).build())
-      stanza.addExtension(describe(attachment))
-    }
     if (o.isRoom) {
       stanza.addExtension(OriginIdElement(o.stanzaId))
-    } else if (o.to != credentials.jid && (o.sealed == null || o.sealed.payload != null) && o.replaces.isEmpty() && o.retracts.isEmpty() && o.reactsTo.isEmpty()) {
+    } else if (o.to != credentials.jid && o.sealed?.isService != true && !o.isMark && o.replaces.isEmpty() && o.retracts.isEmpty() && o.reactsTo.isEmpty()) {
       stanza.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
     }
     try {
@@ -471,15 +444,19 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) =
     run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, isOpen, done) }
   override fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit) = run("setAvatarOpen", { done(it) }) { rooms.setAvatarOpen(isOpen, done) }
-  override fun fetchDevices(jid: String, done: (List<Int>?) -> Unit) = run("fetchDevices", { done(null) }) { rooms.fetchDevices(jid, done) }
-  override fun fetchBundle(jid: String, device: Int, done: (Bundle?) -> Unit) = run("fetchBundle", { done(null) }) { rooms.fetchBundle(jid, device, done) }
-  override fun publishDevices(devices: List<Int>, done: (String?) -> Unit) = run("publishDevices", { done(it) }) {
-    rooms.publishOpen(OmemoXml.DEVICES, "current", OmemoXml.devices(devices), done)
+  override fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit) = run("fetchDevices", { done(null) }) { rooms.fetchDevices(scheme, jid, done) }
+  override fun fetchBundle(scheme: Scheme, jid: String, device: Int, done: (Bundle?) -> Unit) = run("fetchBundle", { done(null) }) { rooms.fetchBundle(scheme, jid, device, done) }
+  override fun publishDevices(scheme: Scheme, devices: List<Int>, done: (String?) -> Unit) = run("publishDevices", { done(it) }) {
+    if (scheme == Scheme.PQ) rooms.publishOpen(PqXml.DEVICES, "current", PqXml.devices(devices), done = done)
+    else rooms.publishOpen(OmemoXml.DEVICES, "current", OmemoXml.devices(devices), done = done)
   }
-  override fun publishBundle(device: Int, bundle: Bundle, done: (String?) -> Unit) = run("publishBundle", { done(it) }) {
-    rooms.publishOpen(OmemoXml.BUNDLES + device, "current", OmemoXml.bundle(bundle), done)
+  override fun publishBundle(scheme: Scheme, device: Int, bundle: Bundle, done: (String?) -> Unit) = run("publishBundle", { done(it) }) {
+    if (scheme == Scheme.PQ) rooms.publishOpen(PqXml.BUNDLES, device.toString(), PqXml.bundle(bundle), true, done)
+    else rooms.publishOpen(OmemoXml.BUNDLES + device, "current", OmemoXml.bundle(bundle), done = done)
   }
-  override fun removeBundle(device: Int) = run("removeBundle") { rooms.deleteNode(OmemoXml.BUNDLES + device) }
+  override fun removeBundle(scheme: Scheme, device: Int) = run("removeBundle") {
+    if (scheme == Scheme.PQ) rooms.retract(PqXml.BUNDLES, device.toString()) else rooms.deleteNode(OmemoXml.BUNDLES + device)
+  }
   override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) =
     run("publishRoomAvatar", { done(it) }) { rooms.publishRoomAvatar(room, image, done) }
 
@@ -533,9 +510,5 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   }
 
   companion object {
-    private const val OOB = "jabber:x:oob"
-    private const val SFS = "urn:xmpp:sfs:0"
-    private const val FILE = "urn:xmpp:file:metadata:0"
-    private const val URL_DATA = "http://jabber.org/protocol/url-data"
   }
 }

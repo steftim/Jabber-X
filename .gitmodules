@@ -143,3 +143,7 @@
 	url = https://github.com/boostorg/regex
 	shallow = true
 	branch = master
+[submodule "pq-libsignal"]
+	path = xmpp-core/pq/libsignal
+	url = https://codeberg.org/monocles/pq-omemo-2
+	shallow = true

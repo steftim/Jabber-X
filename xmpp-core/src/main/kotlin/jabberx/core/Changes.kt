@@ -4,16 +4,18 @@ import org.drinkless.tdlib.TdApi
 import java.util.UUID
 
 /** Дія над старішим повідомленням, яка ще чекає на сервер. */
-class OutboxRow(val chatId: Long, val kind: Kind, val target: String, val stanzaId: String, val value: String, /** Що повернути, якщо сервер відмовить. */ val before: String) {
+class OutboxRow(val chatId: Long, val kind: Kind, val target: String, val stanzaId: String, val value: String, /** Що повернути, якщо сервер відмовить. */ val before: String,
+  /** Чим зашифровано повідомлення, якого стосується дія. */ val encryption: Int = 0) {
   enum class Kind { EDIT, REACT, RETRACT }
 }
 
-class ReactionRow(val target: String, val sender: Long, val emojis: List<String>, val millis: Long)
+class ReactionRow(val target: String, val sender: Long, val emojis: List<String>, val millis: Long, val encryption: Int = 0)
 
 /** Виправлення або видалення повідомлення, якого ще немає в базі: архів читається від нових до старих. */
 class WaitingRow(
   val chatId: Long, val target: String, val isRetraction: Boolean, val outgoing: Boolean, val sender: Long, val occupant: String,
   val isModerated: Boolean, val millis: Long, val text: String, val media: Media?, val isPlain: Boolean, val aliases: List<String>,
+  val encryption: Int = 0, val signer: String = "",
 )
 
 /** Відповіді, виправлення, реакції й видалення в усіх. Частина [Account], викликається в [CoreThread]. */
@@ -36,6 +38,10 @@ internal class Changes(private val a: Account) {
 
   private fun isAuthor(m: MessageRow, outgoing: Boolean, sender: Long, occupant: String) = m.outgoing == outgoing &&
     (outgoing || if (m.occupant.isNotEmpty() && occupant.isNotEmpty()) m.occupant == occupant else m.sender == sender)
+
+  /** Повідомлення PQ-OMEMO2 змінює лише власник того самого ключа, інакше підмінити його міг би сервер. */
+  private fun isSignedFor(m: MessageRow, encryption: Int, signer: String) = m.encryption != Omemo.PQ || encryption == Omemo.PQ && signer == m.signer
+  private fun isReactionSafe(target: MessageRow?, encryption: Int) = target?.encryption != Omemo.PQ || encryption == Omemo.PQ
 
   /** false: дію треба показати як звичайне повідомлення. */
   fun apply(m: ChatMessage, origin: Account.Origin, batch: Batch): Boolean {
@@ -66,7 +72,9 @@ internal class Changes(private val a: Account) {
         val who = if (outgoing) a.me.id else author?.id ?: id
         val old = store.reaction(id, m.reactsTo, who)
         if (isHistory && old != null && old.millis >= m.millis) return true
-        store.setReaction(id, m.reactsTo, who, m.reactions, m.millis)
+        // Відкрита реакція не може ні з'явитися під захищеним повідомленням, ні замінити захищену
+        if (!isReactionSafe(store.byRef(id, m.reactsTo).firstOrNull(), m.encryption) || old?.encryption == Omemo.PQ && m.encryption != Omemo.PQ) return true
+        store.setReaction(id, m.reactsTo, who, m.reactions, m.millis, m.encryption)
         if (old?.emojis.orEmpty() != m.reactions) store.byRef(id, m.reactsTo).firstOrNull()?.let { batch.reacted += id to it.id }
       }
       else -> return edit(id, m, outgoing, sender, isHistory, isBeingChanged(OutboxRow.Kind.EDIT, m.replaces), batch)
@@ -77,20 +85,20 @@ internal class Changes(private val a: Account) {
   private fun edit(id: Long, m: ChatMessage, outgoing: Boolean, sender: Long, isHistory: Boolean, isBusy: Boolean, batch: Batch): Boolean {
     if (m.body.isEmpty() || isBusy) return true
     val rows = store.byRef(id, m.replaces)
-    val row = rows.firstOrNull { isAuthor(it, outgoing, sender, m.occupant) }
+    val row = rows.firstOrNull { isAuthor(it, outgoing, sender, m.occupant) && isSignedFor(it, m.encryption, m.signer) }
     val aliases = listOf(m.stanzaId, m.archiveId).filter { it.isNotEmpty() }
     if (row == null) {
       // Чуже повідомлення виправити не можна, але сам текст не ховаємо
       if (rows.isNotEmpty()) return false
       if (store.isDeletedRef(id, m.replaces)) return true
       if (!isHistory && !a.canLoadOlder(id) && store.chat(id)!!.cleared == 0L) return false
-      store.addWaiting(WaitingRow(id, m.replaces, false, outgoing, sender, m.occupant, false, m.millis, m.body, m.attachment?.let(a::mediaOf), m.isPlain, aliases))
+      store.addWaiting(WaitingRow(id, m.replaces, false, outgoing, sender, m.occupant, false, m.millis, m.body, m.attachment?.let(a::mediaOf), m.isPlain, aliases, m.encryption, m.signer))
       return true
     }
     if (row.state != Store.DONE || isHistory && row.editMillis >= m.millis) return true
     aliases.forEach { store.addAlias(id, it, row.stanzaId) }
     // Відкрите виправлення зашифрованого тексту не повинне виглядати захищеним
-    if (m.sealed == null && row.isEncrypted) store.setEncrypted(row, false)
+    if (m.encryption < row.encryption) store.setEncrypted(row, m.encryption)
     if (row.text == m.body && row.isPlain == m.isPlain) return true
     store.setEdited(row, m.body, m.attachment?.let(a::mediaOf), m.isPlain, m.millis)
     batch.edited += id to row.id
@@ -99,14 +107,14 @@ internal class Changes(private val a: Account) {
 
   private fun retract(id: Long, m: ChatMessage, outgoing: Boolean, sender: Long, batch: Batch) {
     val rows = store.byRef(id, m.retracts)
-    val row = rows.firstOrNull { m.isModerated || isAuthor(it, outgoing, sender, m.occupant) }
+    val row = rows.firstOrNull { m.isModerated || isAuthor(it, outgoing, sender, m.occupant) && isSignedFor(it, m.encryption, m.signer) }
     if (row != null) batch.removed += id to row.id
-    else if (rows.isEmpty()) store.addWaiting(WaitingRow(id, m.retracts, true, outgoing, sender, m.occupant, m.isModerated, m.millis, "", null, false, emptyList()))
+    else if (rows.isEmpty()) store.addWaiting(WaitingRow(id, m.retracts, true, outgoing, sender, m.occupant, m.isModerated, m.millis, "", null, false, emptyList(), m.encryption, m.signer))
   }
 
   /** Застосовує до щойно доданого повідомлення те, що надійшло раніше за нього; null: його вже прибрано. */
   fun settle(row: MessageRow): MessageRow? {
-    val waiting = store.takeWaiting(row).filter { it.isModerated || isAuthor(row, it.outgoing, it.sender, it.occupant) }
+    val waiting = store.takeWaiting(row).filter { it.isModerated || isAuthor(row, it.outgoing, it.sender, it.occupant) && isSignedFor(row, it.encryption, it.signer) }
     if (waiting.any { it.isRetraction }) {
       store.deleteMessage(row.chatId, row.id)
       return null
@@ -114,6 +122,7 @@ internal class Changes(private val a: Account) {
     val last = waiting.maxByOrNull { it.millis } ?: return row
     waiting.flatMap { it.aliases }.forEach { store.addAlias(row.chatId, it, row.stanzaId) }
     store.setEdited(row, last.text, last.media, last.isPlain, last.millis)
+    if (last.encryption < row.encryption) store.setEncrypted(row, last.encryption)
     return store.message(row.chatId, row.id)
   }
 
@@ -133,7 +142,7 @@ internal class Changes(private val a: Account) {
   // Опис для інтерфейсу
 
   /** Останні реакції кожного; після виправлення на те саме повідомлення посилаються різними номерами. */
-  private fun reactions(m: MessageRow): List<ReactionRow> = store.reactions(m)
+  private fun reactions(m: MessageRow): List<ReactionRow> = store.reactions(m).filter { isReactionSafe(m, it.encryption) }
     .groupBy { it.sender }.map { (_, all) -> all.maxBy { it.millis } }.filter { it.emojis.isNotEmpty() }.sortedBy { it.millis }
 
   fun interaction(m: MessageRow): TdApi.MessageInteractionInfo? {
@@ -220,7 +229,7 @@ internal class Changes(private val a: Account) {
     if (text.isEmpty()) return false
     if (text == m.text) return true
     store.setEdited(m, text, null, false, System.currentTimeMillis())
-    store.addAlias(m.chatId, queue(m.chatId, OutboxRow.Kind.EDIT, m.stanzaId, text, m.text), m.stanzaId)
+    store.addAlias(m.chatId, queue(m, OutboxRow.Kind.EDIT, m.stanzaId, text, m.text), m.stanzaId)
     emitEdited(m.chatId, m.id)
     return true
   }
@@ -230,8 +239,8 @@ internal class Changes(private val a: Account) {
     val old = reactions(m).firstOrNull { it.sender == a.me.id }?.emojis.orEmpty()
     val new = change(old).filter(Annotations::isReaction).distinct()
     if (new == old) return true
-    store.setReaction(m.chatId, refOf(m), a.me.id, new, System.currentTimeMillis())
-    queue(m.chatId, OutboxRow.Kind.REACT, refOf(m), new.joinToString("\n"), old.joinToString("\n"))
+    store.setReaction(m.chatId, refOf(m), a.me.id, new, System.currentTimeMillis(), m.encryption)
+    queue(m, OutboxRow.Kind.REACT, refOf(m), new.joinToString("\n"), old.joinToString("\n"))
     emitReactions(m.chatId, m.id)
     return true
   }
@@ -240,16 +249,16 @@ internal class Changes(private val a: Account) {
   fun retract(m: MessageRow) {
     if (!m.outgoing || !canRefer(m)) return
     store.forgetOutbox(m.chatId, listOf(m.stanzaId, refOf(m)))
-    queue(m.chatId, OutboxRow.Kind.RETRACT, refOf(m), "", "")
+    queue(m, OutboxRow.Kind.RETRACT, refOf(m), "", "")
   }
 
   /** Чужі повідомлення, які прибирає модератор. Із чату вони зникнуть, коли про це оголосить кімната. */
   fun toModerate(chatId: Long, ids: LongArray) = ids.toList().mapNotNull { store.message(chatId, it) }.filter { canRefer(it) && canModerate(it) }
 
-  private fun queue(chatId: Long, kind: OutboxRow.Kind, target: String, value: String, before: String): String {
+  private fun queue(m: MessageRow, kind: OutboxRow.Kind, target: String, value: String, before: String): String {
     val id = UUID.randomUUID().toString()
-    val old = store.outbox(chatId, kind, target)
-    store.setOutbox(OutboxRow(chatId, kind, target, id, value, old?.before ?: before))
+    val old = store.outbox(m.chatId, kind, target)
+    store.setOutbox(OutboxRow(m.chatId, kind, target, id, value, old?.before ?: before, m.encryption))
     a.flushPending()
     return id
   }
@@ -272,7 +281,7 @@ internal class Changes(private val a: Account) {
     when (o.kind) {
       OutboxRow.Kind.EDIT -> { store.setEdited(m, o.before, null, false, System.currentTimeMillis()); emitEdited(m.chatId, m.id) }
       OutboxRow.Kind.REACT -> {
-        store.setReaction(o.chatId, o.target, a.me.id, o.before.split('\n').filter { it.isNotEmpty() }, System.currentTimeMillis())
+        store.setReaction(o.chatId, o.target, a.me.id, o.before.split('\n').filter { it.isNotEmpty() }, System.currentTimeMillis(), o.encryption)
         emitReactions(m.chatId, m.id)
       }
       OutboxRow.Kind.RETRACT -> {}

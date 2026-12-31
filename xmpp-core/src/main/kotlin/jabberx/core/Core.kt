@@ -134,6 +134,6 @@ class EventRelay : TransportListener {
   override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean) = relay { it.onBookmarks(bookmarks, isAll) }
   override fun onBookmarkRemoved(room: String) = relay { it.onBookmarkRemoved(room) }
   override fun onAvatar(jid: String, key: String, isVCard: Boolean) = relay { it.onAvatar(jid, key, isVCard) }
-  override fun onDevices(jid: String, devices: List<Int>) = relay { it.onDevices(jid, devices) }
+  override fun onDevices(scheme: Scheme, jid: String, devices: List<Int>) = relay { it.onDevices(scheme, jid, devices) }
   override fun onNotSent(stanzaId: String) = relay { it.onNotSent(stanzaId) }
 }

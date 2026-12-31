@@ -53,6 +53,7 @@ class Files(
     var isExpected = false
     /** Вивантажується зашифрованим. */
     var isSealed = false
+    var isNameless = false
     var done = 0L
     var total = 0L
     var attempt = 0
@@ -189,8 +190,8 @@ class Files(
     publish(id)
   }
 
-  /** Готує файл до надсилання; результат приходить в [Owner.onUploaded] або [Owner.onUploadFailed]. */
-  fun upload(id: Int, isSealed: Boolean = false) {
+  /** [isNameless]: назву й вид файлу передано окремо, тож серверові не видно навіть розширення. Готує файл до надсилання; результат приходить в [Owner.onUploaded] або [Owner.onUploadFailed]. */
+  fun upload(id: Int, isSealed: Boolean = false, isNameless: Boolean = false) {
     val f = store.file(id) ?: return owner.onUploadFailed(id, "The file does not exist")
     if (f.url.isNotEmpty()) return owner.onUploaded(f)
     val w = active.getOrPut(id, ::Work)
@@ -198,6 +199,7 @@ class Files(
     w.isExpected = false
     w.wantsUpload = true
     w.isSealed = isSealed
+    w.isNameless = isNameless
     w.attempt = 0
     if (w.generation != 0L) return publish(id)
     // Після перезапуску застосунку створювати файл уже нікому
@@ -217,7 +219,7 @@ class Files(
     w.total = f.size
     val sealed = if (w.isSealed) SealedFile.create() else null
     // Сервер не повинен дізнатися ні назви, ні виду зашифрованого файлу
-    val name = if (sealed == null) f.name else UUID.randomUUID().toString() + f.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+    val name = if (sealed == null) f.name else UUID.randomUUID().toString() + if (w.isNameless) "" else f.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
     val mime = if (sealed == null) f.mime.ifEmpty { DEFAULT_MIME } else DEFAULT_MIME
     owner.requestSlot(name, if (sealed == null) f.size else f.size + SealedFile.TAG, mime) { slot, error ->
       if (active[id] !== w || w.cancelled) return@requestSlot

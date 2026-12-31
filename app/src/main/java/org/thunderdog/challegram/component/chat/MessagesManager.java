@@ -1360,6 +1360,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   // The server may confirm a message while the list with its old state is still being prepared
 
   private final ArrayList<TdApi.UpdateMessageSendSucceeded> earlySent = new ArrayList<>();
+  private final ArrayList<TdApi.UpdateMessageSendFailed> earlyFailed = new ArrayList<>();
   private final ArrayList<MessageId> earlyDelivered = new ArrayList<>();
 
   private void applyEarlyUpdates () {
@@ -1369,6 +1370,15 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       for (TdApi.UpdateMessageSendSucceeded update : updates) {
         if (update.message.chatId == loader.getChatId()) {
           updateMessageSendSucceeded(update.message, update.oldMessageId);
+        }
+      }
+    }
+    if (!earlyFailed.isEmpty()) {
+      ArrayList<TdApi.UpdateMessageSendFailed> updates = new ArrayList<>(earlyFailed);
+      earlyFailed.clear();
+      for (TdApi.UpdateMessageSendFailed update : updates) {
+        if (update.message.chatId == loader.getChatId()) {
+          updateMessageSendFailed(update.message, update.oldMessageId);
         }
       }
     }
@@ -2428,7 +2438,9 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   private void updateMessageSendFailed (TdApi.Message message, long oldMessageId) {
     updateReturnToMessageId(oldMessageId, message.id);
     int index = adapter.indexOfMessageContainer(oldMessageId);
-    if (index != -1 && adapter.getItem(index).setSendFailed(message, oldMessageId)) {
+    if (index == -1) {
+      addEarlyUpdate(earlyFailed, new TdApi.UpdateMessageSendFailed(message, oldMessageId, null));
+    } else if (adapter.getItem(index).setSendFailed(message, oldMessageId)) {
       invalidateViewAt(index);
 
       ThreadInfo messageThread = loader.getMessageThread();

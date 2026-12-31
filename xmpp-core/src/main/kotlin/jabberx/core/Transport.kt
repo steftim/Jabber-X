@@ -58,7 +58,11 @@ data class ChatMessage(
   val sealed: Sealed? = null,
   /** Частина тексту, додана для клієнтів без підтримки відповідей: у зашифрованому тексті її видно лише після відкриття. */
   val quoteRange: IntRange? = null,
+  /** Ключ особистості пристрою, який зашифрував повідомлення; відомий лише для PQ-OMEMO2. */
+  val signer: String = "",
 ) {
+  /** Одне зі значень Omemo: OFF, ON або PQ. */
+  val encryption get() = if (sealed == null) Omemo.OFF else sealed.scheme.mode
   val isAction get() = replaces.isNotEmpty() || retracts.isNotEmpty() || reactsTo.isNotEmpty()
 }
 
@@ -72,15 +76,39 @@ data class Outgoing(
   val reactsTo: String = "", val reactions: List<String> = emptyList(),
   /** Замість [body] надсилається це. */
   val sealed: Sealed? = null,
-)
+  /** Позначки доставки й прочитання; окремо від [Transport.sendDelivered] передаються лише зашифрованими. */
+  val deliveredId: String = "", val displayedId: String = "",
+) {
+  val isMark get() = deliveredId.isNotEmpty() || displayedId.isNotEmpty()
+}
 
-/** Повідомлення OMEMO: спільний ключ, зашифрований окремо для кожного пристрою. Без [payload] лише налагоджує сеанс. */
-class Sealed(val device: Int, val keys: List<Key>, val iv: ByteArray, val payload: ByteArray?) {
-  class Key(val device: Int, val isPreKey: Boolean, val data: ByteArray)
+/** Вид шифрування. Ключі, сеанси й номери пристроїв у кожного свої. [mode]: число, яким він позначається в базі. */
+enum class Scheme(val mode: Int) {
+  /** OMEMO, яким користуються Conversations та більшість інших (XEP-0384 версії 0.3). */
+  OMEMO(1),
+  /** PQ-OMEMO2 із monocles: стійкий до квантових комп'ютерів і шифрує також усе, що супроводжує текст. */
+  PQ(2),
+}
+
+/** Зашифроване повідомлення: спільний ключ, закритий окремо для кожного пристрою. */
+class Sealed(val device: Int, val keys: List<Key>, val iv: ByteArray, val payload: ByteArray?, /** Лише для PQ-OMEMO2. */ val pq: Pq? = null,
+  /** Лише налагоджує сеанс, показувати нічого. У прийнятих PQ-OMEMO2 це видно тільки після відкриття. */
+  val isService: Boolean = payload == null) {
+  /** [jid]: чий це пристрій; у звичайному OMEMO не передається. */
+  class Key(val device: Int, val isPreKey: Boolean, val data: ByteArray, val jid: String = "")
+  class Pq(val commit: ByteArray?, val auth: Auth?)
+  /** Підпис початку сеансу обома ключами особистості. */
+  class Auth(val key: ByteArray, val signature: ByteArray, val identitySignature: ByteArray)
+
+  val scheme get() = if (pq == null) Scheme.OMEMO else Scheme.PQ
 }
 
 /** Відкриті ключі пристрою, з яких починається сеанс. */
-class Bundle(val signedId: Int, val signedKey: ByteArray, val signature: ByteArray, val identity: ByteArray, val preKeys: Map<Int, ByteArray>)
+class Bundle(val signedId: Int, val signedKey: ByteArray, val signature: ByteArray, val identity: ByteArray, val preKeys: Map<Int, ByteArray>, val pq: Pq? = null) {
+  class KemKey(val id: Int, val key: ByteArray, val signature: ByteArray)
+  /** [last]: ключ ML-KEM, який діє, коли одноразові [keys] вичерпано. Підписи охоплюють увесь набір. */
+  class Pq(val last: KemKey, val keys: List<KemKey>, val identity: ByteArray, val signature: ByteArray, val identitySignature: ByteArray)
+}
 
 /** Становище в кімнаті, від найвищого. */
 enum class Rank { OWNER, ADMIN, MEMBER, NONE, OUTCAST }
@@ -144,8 +172,8 @@ interface TransportListener {
   fun onBookmarkRemoved(room: String)
   /** Новий аватар; порожній [key]: його прибрано. */
   fun onAvatar(jid: String, key: String, isVCard: Boolean)
-  /** Список пристроїв із OMEMO змінився. */
-  fun onDevices(jid: String, devices: List<Int>)
+  /** Список пристроїв із шифруванням змінився. */
+  fun onDevices(scheme: Scheme, jid: String, devices: List<Int>)
   /** Станза не потрапила до черги з'єднання, її треба надіслати знову. */
   fun onNotSent(stanzaId: String)
 }
@@ -195,13 +223,13 @@ interface Transport {
   fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit)
   /** Змінює видимість уже опублікованого аватара. */
   fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit)
-  /** Пристрої з OMEMO; порожній список: їх немає або сервер відмовив; null: відповіді не було. */
-  fun fetchDevices(jid: String, done: (List<Int>?) -> Unit)
-  fun fetchBundle(jid: String, device: Int, done: (Bundle?) -> Unit)
-  fun publishDevices(devices: List<Int>, done: (String?) -> Unit)
-  fun publishBundle(device: Int, bundle: Bundle, done: (String?) -> Unit)
+  /** Пристрої з шифруванням; порожній список: їх немає або сервер відмовив; null: відповіді не було. */
+  fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit)
+  fun fetchBundle(scheme: Scheme, jid: String, device: Int, done: (Bundle?) -> Unit)
+  fun publishDevices(scheme: Scheme, devices: List<Int>, done: (String?) -> Unit)
+  fun publishBundle(scheme: Scheme, device: Int, bundle: Bundle, done: (String?) -> Unit)
   /** Прибирає ключі власного пристрою. */
-  fun removeBundle(device: Int)
+  fun removeBundle(scheme: Scheme, device: Int)
   fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit)
   /** Перевіряє, чи з'єднання живе; якщо ні, розриває його. */
   fun ping()

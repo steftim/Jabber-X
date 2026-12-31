@@ -46,9 +46,10 @@ class UpdateMessageDelivered(@JvmField val chatId: Long, @JvmField val messageId
 }
 
 /** У чаті ввімкнено або вимкнено шифрування. */
-class UpdateChatEncryption(@JvmField val chatId: Long, @JvmField val isEncrypted: Boolean) : TdApi.Update() {
+class UpdateChatEncryption(@JvmField val chatId: Long, /** [ChatEncryption.OFF], OMEMO або POST_QUANTUM. */ @JvmField val mode: Int) : TdApi.Update() {
+  val isEncrypted get() = mode > ChatEncryption.OFF
   override fun getConstructor() = CONSTRUCTOR
-  override fun toString() = "UpdateChatEncryption { chatId = $chatId, isEncrypted = $isEncrypted }"
+  override fun toString() = "UpdateChatEncryption { chatId = $chatId, mode = $mode }"
 
   companion object {
     const val CONSTRUCTOR = 0x6a780004
@@ -64,14 +65,22 @@ class GetChatEncryption(@JvmField val chatId: Long) : TdApi.Function<ChatEncrypt
 }
 
 class ChatEncryption(
-  /** Нові повідомлення шифруватимуться. */
-  @JvmField val isEnabled: Boolean,
+  /** Як шифруватимуться нові повідомлення. */
+  @JvmField val mode: Int,
   /** Чому шифрувати не вийде; порожньо: перешкод немає. */
   @JvmField val problem: String,
   @JvmField val keys: Array<EncryptionKey>,
+  /** Пристрій уміє постквантове шифрування. */
+  @JvmField val hasPostQuantum: Boolean,
 ) : TdApi.Object() {
   override fun getConstructor() = 0x6a780006
-  override fun toString() = "ChatEncryption { isEnabled = $isEnabled, keys = ${keys.size} }"
+  override fun toString() = "ChatEncryption { mode = $mode, keys = ${keys.size} }"
+
+  companion object {
+    const val OFF = Omemo.OFF
+    const val OMEMO = Omemo.ON
+    const val POST_QUANTUM = Omemo.PQ
+  }
 }
 
 class EncryptionKey(
@@ -83,6 +92,7 @@ class EncryptionKey(
   @JvmField val isCurrent: Boolean,
   /** Пристрій самого користувача. */
   @JvmField val isOwn: Boolean,
+  @JvmField val isPostQuantum: Boolean,
 )
 
 /** Чи довіряти новим ключам. [isSending]: повідомлення вже чекає на рішення; відмовитися від надсилання: [SkipNewKeys]. */
@@ -98,18 +108,18 @@ class SkipNewKeys(@JvmField val chatId: Long) : TdApi.Function<TdApi.Ok>() {
   override fun toString() = "SkipNewKeys { chatId = $chatId }"
 }
 
-class SetChatEncryption(@JvmField val chatId: Long, @JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {
+class SetChatEncryption(@JvmField val chatId: Long, /** Те саме, що в [ChatEncryption.mode]. */ @JvmField val mode: Int) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a780007
-  override fun toString() = "SetChatEncryption { chatId = $chatId, isEnabled = $isEnabled }"
+  override fun toString() = "SetChatEncryption { chatId = $chatId, mode = $mode }"
 }
 
-class SetKeyTrust(@JvmField val jid: String, @JvmField val device: Int, @JvmField val trust: KeyTrust) : TdApi.Function<TdApi.Ok>() {
+class SetKeyTrust(@JvmField val jid: String, @JvmField val device: Int, @JvmField val isPostQuantum: Boolean, @JvmField val trust: KeyTrust) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a780008
   override fun toString() = "SetKeyTrust { device = $device, trust = $trust }"
 }
 
 /** Прибирає старий власний пристрій зі списку, щоб для нього більше не шифрували. */
-class RemoveOwnKey(@JvmField val device: Int) : TdApi.Function<TdApi.Ok>() {
+class RemoveOwnKey(@JvmField val device: Int, @JvmField val isPostQuantum: Boolean) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a780009
   override fun toString() = "RemoveOwnKey { device = $device }"
 }

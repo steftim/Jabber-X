@@ -1,0 +1,36 @@
+# Обгортка для JNI над протокольною частиною форку libsignal від monocles: без мережі, архівів та іншого коду Signal.
+[package]
+name = "jabberx-pq"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "jabberx_pq"
+crate-type = ["cdylib"]
+
+[dependencies]
+libsignal-protocol = { path = "libsignal/rust/protocol", features = ["mlkem1024"] }
+async-trait = "0.1"
+futures-util = { version = "0.3", default-features = false }
+jni = { version = "0.21", default-features = false }
+rand = "0.9"
+
+[profile.release]
+# Як у самій libsignal
+overflow-checks = true
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.release.package.curve25519-dalek]
+overflow-checks = false
+[profile.release.package.sha2]
+overflow-checks = false
+[profile.release.package.hmac]
+overflow-checks = false
+
+[workspace]
+exclude = ["libsignal"]
