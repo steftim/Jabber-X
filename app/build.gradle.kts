@@ -621,7 +621,8 @@ android {
         // XMPP calls (Jingle) are not supported yet
         buildConfigBool("CALLS_AVAILABLE", callsAvailable)
         buildConfigBool("IN_APP_UPDATES_AVAILABLE", false)
-        buildConfigBool("VP9_ENCODER_AVAILABLE", !variant.isLegacy)
+        // The encoder is in the library of calls
+        buildConfigBool("VP9_ENCODER_AVAILABLE", callsAvailable && !variant.isLegacy)
 
         val selectedMinSdk = maxOf(
           variant.minSdk,
