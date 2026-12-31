@@ -92,8 +92,10 @@ class Sender:
 
     async def send(self, url, key, auth):
         now = time.monotonic()
-        self.last = {u: t for u, t in self.last.items() if now - t < self.interval}
+        # Oldest first, since every push moves its endpoint to the end
+        self.last.pop(url, None)
         self.last[url] = now
+        while now - self.last[first := next(iter(self.last))] >= self.interval and first != url: del self.last[first]
         body = http_ece.encrypt(b"{}", private_key=ec.generate_private_key(ec.SECP256R1()), dh=key, auth_secret=auth, version="aes128gcm")
         if self.session is None:
             connector = None if self.allow_private else aiohttp.TCPConnector(resolver=PublicResolver())

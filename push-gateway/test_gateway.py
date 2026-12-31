@@ -56,6 +56,15 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.got), 2)
         self.assertFalse(self.sender.waiting)
 
+    async def test_old_endpoints_are_forgotten(self):
+        sender = Sender(allow_private=True, interval=0.05)
+        try:
+            for i in range(5): await sender.push(self.node(f"{self.url}?{i}"))
+            await asyncio.sleep(0.1)
+            await sender.push(self.node())
+            self.assertEqual(list(sender.last), [self.url])
+        finally: await sender.session.close()
+
     async def test_gone(self):
         self.status = 410
         self.assertEqual(await self.refused(self.sender, self.node()), "item-not-found")
