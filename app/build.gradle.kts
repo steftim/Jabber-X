@@ -138,20 +138,6 @@ val generateExceptions = tasks.register<GenerateExceptionsTask>("updateException
     "generated/tgx/exceptions/kotlin"
   ))
 }
-val fetchLocalizedStrings = tasks.register<FetchLocalizedStringsTask>("fetchLocalizedStrings") {
-  group = "Setup"
-  description = "Generates and updates all strings.xml resources based on translations.telegram.org"
-  builtinStringsFile.set(layout.projectDirectory.file(
-    "src/main/other/builtin-strings.txt"
-  ))
-  resOutputDir.set(layout.buildDirectory.dir(
-    "generated/tgx/locales/res"
-  ))
-  localeFiltersOutputFile.set(layout.buildDirectory.file(
-    "generated/tgx/locales/filter.txt"
-  ))
-}
-
 val patchJetpackMediaTasks = Sdk.VARIANTS.values.associateBy({ it.jetpackMediaFlavor }) { variant ->
   tasks.register<PatchJetpackMediaTask>(
     "patchJetpackMedia${variant.flavor.uppercaseFirstChar()}"
@@ -770,17 +756,6 @@ android {
 
   androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
-      if (!config.isExperimentalBuild) {
-      }
-      variant.sources.res?.addGeneratedSourceDirectory(
-        fetchLocalizedStrings, FetchLocalizedStringsTask::resOutputDir
-      )
-      variant.androidResources.localeFilters.addAll(
-        fetchLocalizedStrings.flatMap { it.localeFiltersOutputFile }.map { file ->
-          file.asFile.readLines().filter { it.isNotBlank() }
-        }
-      )
-
       if (variant.minSdk.apiLevel >= 33) {
         val aapt2 = sdkComponents.resolveBuildToolsBinary(
           config.build.buildToolsVersion,
