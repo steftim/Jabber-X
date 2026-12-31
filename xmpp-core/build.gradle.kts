@@ -74,5 +74,5 @@ tasks.withType<Test>().configureEach {
         systemProperty("jabberx.peer.data", providers.gradleProperty("peerData").get())
         systemProperty("jabberx.peer.log", providers.gradleProperty("peerLog").get())
     }
-    systemProperty("jabberx.pq", layout.buildDirectory.file("generated/pq/host/host/libjabberx_pq.so").get().asFile.path)
+    systemProperty("jabberx.pq", layout.buildDirectory.file("generated/pq/host/host/${System.mapLibraryName("jabberx_pq")}").get().asFile.path)
 }
