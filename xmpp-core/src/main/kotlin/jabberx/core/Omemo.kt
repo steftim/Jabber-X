@@ -7,19 +7,17 @@ import org.jivesoftware.smackx.receipts.DeliveryReceipt
 import java.util.UUID
 
 /**
- * Рішення щодо шифрування: для кого, що робити з непрочитним. Частина [Account], викликається в [CoreThread].
+ * OMEMO: для кого шифрувати, що робити з непрочитним.
  *
- * Кожен вид шифрування має власний екземпляр з окремими ключами, сеансами й номером пристрою.
- * Головне правило: чат, у якому шифрування вже було, ніколи сам не повертається до відкритого тексту.
+ * Кожен вид має власний екземпляр з окремими ключами, сеансами й номером пристрою.
  */
-internal class Omemo(private val a: Account, private val scheme: Scheme) {
-  private val store get() = a.store
-  private val transport get() = a.transport
-  private val me get() = a.me.jid
+internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
   private val table get() = if (isPq) store.pq else store.omemo
   private val isPq = scheme == Scheme.PQ
   val keys: KeyRing by lazy { if (isPq) PqKeys(store, me) else OmemoKeys(store) }
-  val isAvailable get() = !isPq || PqNative.isAvailable
+  /** Автора засвідчує лише PQ-OMEMO2. */
+  override val signer get() = if (isPq) keys.publicKey.joinToString("") { "%02x".format(it) } else ""
+  private val isAvailable get() = !isPq || PqNative.isAvailable
 
   /** Чиї списки пристроїв отримано в цьому з'єднанні. */
   private val known = HashSet<String>()
@@ -125,29 +123,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
   // Надсилання
 
-  sealed interface Plan {
-    object Plain : Plan
-    /** Ключі ще завантажуються; після відповіді черга переглядається знову. */
-    object Wait : Plan
-    class Encrypt(val scheme: Scheme, val to: List<Pair<String, Int>>) : Plan
-    /** Повідомлення чекає, доки людина вирішить, чи довіряти новим ключам. */
-    class Ask(val keys: List<EncryptionKey>) : Plan
-    /** [isUnreadable]: співрозмовник шифрування не має, тож людина може вирішити написати відкрито. */
-    class Fail(val reason: String, val isUnreadable: Boolean = false) : Plan
-  }
-
-  private fun isNeverEncrypted(peer: PeerRow) = peer.id == a.me.id || peer.kind == Store.OCCUPANT
-
-  /** Чи може чат узагалі бути зашифрованим; null: про кімнату ще невідомо. */
-  fun isPossible(peer: PeerRow): Boolean? = when {
-    isNeverEncrypted(peer) -> false
-    !peer.isRoom -> true
-    !a.groups.isDescribed(peer.id) -> null
-    else -> a.groups.readers(peer.id) != null
-  }
-
-  /** Наступна спроба спитає сервер ще раз про тих, чиїх ключів досі немає. */
-  fun retry(peer: PeerRow) {
+  override fun retry(peer: PeerRow) {
     val people = if (peer.isRoom) a.groups.readers(peer.id).orEmpty() else listOf(peer.jid)
     for (jid in people) {
       if (jid in refused || table.devices(jid).none { it.isActive }) known -= jid
@@ -155,11 +131,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     }
   }
 
-  /**
-   * Без [isRequired] відкритим текстом ідуть лише чати, де шифрування неможливе: відкриті кімнати й кімнати зі схованими
-   * адресами. Якщо в когось просто немає ключів, повідомлення не надсилається, доки людина сама не вимкне шифрування.
-   */
-  fun plan(peer: PeerRow, isRequired: Boolean): Plan {
+  override fun plan(peer: PeerRow, isRequired: Boolean): Plan {
     if (isNeverEncrypted(peer)) return Plan.Plain
     if (!isAvailable) return Plan.Fail("Post-quantum encryption does not work on this device.")
     val people = if (!peer.isRoom) listOf(peer.jid) else {
@@ -205,16 +177,13 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
   }
 
   private fun isNew(d: DeviceRow) = d.identity != null && d.trust == KeyTrust.UNDECIDED
-  private fun keyOf(d: DeviceRow) = EncryptionKey(d.jid, nameOf(d.jid), d.device, keys.fingerprint(d), d.trust, false, d.jid == me, isPq)
+  private fun keyOf(d: DeviceRow) = EncryptionKey(d.jid, nameOf(d.jid), d.device, keys.fingerprint(d), d.trust, false, d.jid == me, scheme.mode)
 
-  /** Уже відомі ключі учасників чату, про які людину ще не питали. */
-  fun undecided(peer: PeerRow): List<EncryptionKey> {
+  override fun undecided(peer: PeerRow): List<EncryptionKey> {
     if (isNeverEncrypted(peer) || !isAvailable) return emptyList()
     val people = if (peer.isRoom) a.groups.readers(peer.id) ?: return emptyList() else listOf(peer.jid)
     return (people + me).flatMap { table.devices(it) }.filter { it.isActive && isNew(it) }.map(::keyOf)
   }
-
-  private fun nameOf(jid: String) = store.peer(jid)?.let(a::displayName) ?: jid
 
   private fun askDevices(jid: String) {
     if (!asked.add(jid)) return
@@ -244,7 +213,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     false
   }
 
-  fun seal(o: Outgoing, plan: Plan): Outgoing =
+  override fun seal(o: Outgoing, plan: Plan): Outgoing =
     if (plan !is Plan.Encrypt) o else o.copy(sealed = store.transaction { keys.seal(o, o.to, plan.to) })
 
   /** Позначка доставки чи прочитання; false, якщо зашифрувати її зараз не вийде. */
@@ -254,14 +223,16 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     return true
   }
 
-  /** Для екрана налаштувань: чекає на ключі, але недовго. */
-  fun describe(peer: PeerRow?, attempts: Int = 20, done: (ChatEncryption) -> Unit) {
+  override fun describe(peer: PeerRow?, done: (ChatEncryption) -> Unit) = describe(peer, 20, done)
+
+  /** Чекає на ключі, але недовго. */
+  private fun describe(peer: PeerRow?, attempts: Int, done: (ChatEncryption) -> Unit) {
     if (peer != null && attempts == 20) retry(peer)
     val plan = if (peer == null) Plan.Plain else if (!isAvailable) plan(peer, true) else if (!a.isConnected) Plan.Fail("No connection") else plan(peer, true)
     if (plan is Plan.Wait && attempts > 0) return CoreThread.postDelayed({ if (!a.isClosed) describe(peer, attempts - 1, done) }, 0.4)
     val people = if (peer == null || isNeverEncrypted(peer)) emptyList() else if (peer.isRoom) a.groups.readers(peer.id).orEmpty() else listOf(peer.jid)
     if (!isAvailable) return done(ChatEncryption(OFF, if (peer == null) "" else (plan as Plan.Fail).reason, emptyArray(), false))
-    val own = EncryptionKey(me, a.displayName(a.me), keys.device, keys.ownFingerprint, KeyTrust.VERIFIED, true, true, isPq)
+    val own = EncryptionKey(me, a.displayName(a.me), keys.device, keys.ownFingerprint, KeyTrust.VERIFIED, true, true, scheme.mode)
     val others = (people + me).flatMap { jid -> table.devices(jid) }.filter { it.isActive && !(it.jid == me && it.device == keys.device) }.map(::keyOf)
     val mode = peer?.let { store.chat(it.id)?.let(a::effectiveMode) } ?: OFF
     val problem = when (plan) {
@@ -274,7 +245,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     done(ChatEncryption(mode, problem, (others + own).toTypedArray(), PqNative.isAvailable))
   }
 
-  fun setTrust(jid: String, device: Int, trust: KeyTrust): Boolean {
+  override fun setTrust(jid: String, device: Int, trust: KeyTrust): Boolean {
     val d = table.device(jid, device) ?: return false
     if (d.identity == null && trust != KeyTrust.DISTRUSTED) return false
     table.setDevice(DeviceRow(jid, device, d.identity, trust, d.isActive, d.seen))
@@ -284,26 +255,11 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
   // Отримання
 
-  /** Розшифровує повідомлення; null: показувати нічого. Уже відоме повертається з будь-яким текстом. */
-  fun open(m: ChatMessage, isHistory: Boolean): ChatMessage? {
+  override fun open(m: ChatMessage, peer: PeerRow?, jid: String?, outgoing: Boolean, isHistory: Boolean): ChatMessage? {
     val s = m.sealed!!
-    val peer = store.peer(m.peer)
-    if (m.isRoom && peer?.isRoom != true) return null
-    val author = if (m.isRoom && m.nick.isNotEmpty()) a.authorOf(peer!!.id, m) else null
-    if (m.isRoom && author == null) return null
-    val outgoing = m.outgoing || peer?.id == a.me.id || author?.id == a.me.id
-    if (peer != null) {
-      if (store.same(peer.id, outgoing, m) != null) return if (m.replaces.isEmpty()) m.copy(body = UNREADABLE) else null
-      if (m.replaces.isNotEmpty() && store.isAlias(peer.id, m.stanzaId, m.archiveId)) return null
-    }
     if (!isAvailable) return if (m.isShown) m.copy(body = UNREADABLE) else null
     // Те, що надіслав цей пристрій, він не може відкрити сам
     if (outgoing && s.device == keys.device) return null
-    val jid = when {
-      outgoing -> me
-      author != null -> author.jid.takeIf { author.kind == Store.PERSON }
-      else -> m.peer.takeIf { '/' !in it }
-    }
     val address = if (outgoing || m.isRoom) m.peer else me
     val result = if (jid == null) Opened.Unreadable(false, "hidden address") else keys.open(jid, address, s, m.millis)
     if (jid != null) {
@@ -332,12 +288,6 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
   /** Чи варто згадувати про повідомлення, якого не вийшло відкрити. Вміст PQ-OMEMO2 може бути й самою позначкою прочитання. */
   private val ChatMessage.isShown get() = replaces.isEmpty() && sealed!!.payload != null && (!isPq || isRoom || markable || wantsReceipt)
 
-  private fun opened(m: ChatMessage, text: String): ChatMessage {
-    val (body, quote) = if (m.reply == null || m.quoteRange == null) text to "" else Annotations.split(text, m.quoteRange)
-    val file = SealedFile.parse(body.trim())
-    return m.copy(body = if (file != null) body.trim() else body, reply = m.reply?.copy(quote = quote), attachment = file?.attachment())
-  }
-
   private fun opened(m: ChatMessage, inner: Message, signer: String): ChatMessage {
     val extra = Annotations.read(inner)
     val file = Attachments.read(inner, extra.body, true)
@@ -359,8 +309,8 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     transport?.sendMessage(Outgoing(id.first, UUID.randomUUID().toString(), false, sealed = s))
   }
 
-  /** Усе пропущене прочитано: використані одноразові ключі більше не знадобляться. */
-  fun settle() {
+  /** Використані одноразові ключі більше не знадобляться. */
+  override fun settle() {
     toConfirm.toList().also { toConfirm.clear() }.forEach(::confirm)
     if (!isPublished || !keys.hasUsed()) return
     keys.dropUsed()

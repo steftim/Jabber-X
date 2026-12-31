@@ -36,7 +36,7 @@ class LivePeer {
     Core.vault = object : PasswordVault { override fun encrypt(password: String) = password.toByteArray(); override fun decrypt(data: ByteArray) = String(data) }
     session = Session { u ->
       when (u) {
-        is UpdateNewKeys -> CoreThread.post { u.keys.forEach { k -> log("KEY ${k.jid} ${k.device} pq=${k.isPostQuantum} ${k.fingerprint}"); session.handle(SetKeyTrust(k.jid, k.device, k.isPostQuantum, KeyTrust.TRUSTED)) {} } }
+        is UpdateNewKeys -> CoreThread.post { u.keys.forEach { k -> log("KEY ${k.jid} ${k.device} mode=${k.mode} ${k.fingerprint}"); session.handle(SetKeyTrust(k.jid, k.device, k.mode, KeyTrust.TRUSTED)) {} } }
         is TdApi.UpdateNewMessage -> log("MESSAGE ${if (u.message.isOutgoing) "->" else "<-"} encrypted=${u.message.isEncrypted} ${(u.message.content as? TdApi.MessageText)?.text?.text ?: u.message.content.javaClass.simpleName}")
         is TdApi.UpdateMessageInteractionInfo -> log("REACTIONS ${u.interactionInfo?.reactions?.reactions.orEmpty().joinToString { (it.type as TdApi.ReactionTypeEmoji).emoji }}")
         is TdApi.UpdateChatReadOutbox -> log("READ"); is UpdateMessageDelivered -> log("DELIVERED")

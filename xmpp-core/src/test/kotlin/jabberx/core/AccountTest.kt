@@ -195,7 +195,7 @@ class AccountTest {
     updates.clear()
     session = Session { u ->
       updates.add(u)
-      if (trustsNewKeys && u is UpdateNewKeys) CoreThread.post { u.keys.forEach { k -> session.handle(SetKeyTrust(k.jid, k.device, k.isPostQuantum, KeyTrust.TRUSTED)) {} } }
+      if (trustsNewKeys && u is UpdateNewKeys) CoreThread.post { u.keys.forEach { k -> session.handle(SetKeyTrust(k.jid, k.device, k.mode, KeyTrust.TRUSTED)) {} } }
     }
     CoreThread.post(session::start)
     before.forEach(::request)
@@ -371,8 +371,8 @@ class AccountTest {
     val bob = PqDevice(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
     send(c.id, "зачекай"); assertEquals(0, transport.sent.size)
     val key = seen<UpdateNewKeys>().last().keys.single()
-    assertTrue(key.isPostQuantum); assertEquals(bob.keys.ownFingerprint, key.fingerprint); assertEquals(128, key.fingerprint.length)
-    request(SetKeyTrust(BOB, key.device, true, KeyTrust.TRUSTED)); assertEquals("зачекай", bob.read(transport.sealed.last()))
+    assertEquals(ChatEncryption.POST_QUANTUM, key.mode); assertEquals(bob.keys.ownFingerprint, key.fingerprint); assertEquals(128, key.fingerprint.length)
+    request(SetKeyTrust(BOB, key.device, ChatEncryption.POST_QUANTUM, KeyTrust.TRUSTED)); assertEquals("зачекай", bob.read(transport.sealed.last()))
     // Підмінений постквантовий ключ при тому самому звичайному не приймається
     val e = encryption(c.id); assertEquals(ChatEncryption.POST_QUANTUM, e.mode); assertEquals(listOf(false, true), e.keys.map { it.isOwn }); assertTrue(e.hasPostQuantum)
     assertEquals(2, encryption(0).keys.size)
@@ -477,7 +477,7 @@ class AccountTest {
     // Відкладене не повторюється щоразу, але надіслати без відповіді не можна
     request(TdApi.CloseChat(c.id)); request(TdApi.OpenChat(c.id)); assertEquals(1, questions().size)
     send(c.id, "раз"); assertEquals(0, transport.sent.size); assertEquals(2, questions().size)
-    request(SetKeyTrust(BOB, bob.keys.device, false, KeyTrust.TRUSTED)); assertEquals("раз", bob.read(transport.sealed.single()))
+    request(SetKeyTrust(BOB, bob.keys.device, ChatEncryption.OMEMO, KeyTrust.TRUSTED)); assertEquals("раз", bob.read(transport.sealed.single()))
     // Новий пристрій під час розмови
     val new = Device(BOB, "новий").publish(); transport.listener.onDevices(Scheme.OMEMO, BOB, Pep.devices[BOB]!!); settle()
     assertEquals(3, questions().size); assertEquals(new.keys.device, questions().last().keys.single().device)
@@ -545,7 +545,7 @@ class AccountTest {
     // Інший клієнт переписав список без нас
     Pep.devices[ME] = listOf(laptop.keys.device); transport.listener.onDevices(Scheme.OMEMO, ME, Pep.devices[ME]!!); settle()
     assertEquals(2, Pep.devices[ME]!!.size)
-    request(RemoveOwnKey(laptop.keys.device, false)); assertEquals(1, Pep.devices[ME]!!.size); assertFalse(Pep.bundles.containsKey(ME to laptop.keys.device))
+    request(RemoveOwnKey(laptop.keys.device, ChatEncryption.OMEMO)); assertEquals(1, Pep.devices[ME]!!.size); assertFalse(Pep.bundles.containsKey(ME to laptop.keys.device))
   }
 
   @Test fun archiveDoesNotDecryptTwice() {
@@ -588,7 +588,7 @@ class AccountTest {
     // Ще одне повідомлення і повернення до чату питають знову
     send(c.id, "два"); assertEquals(2, questions().size)
     request(TdApi.OpenChat(c.id)); assertEquals(3, questions().size)
-    request(SetKeyTrust(BOB, bob.keys.device, false, KeyTrust.TRUSTED))
+    request(SetKeyTrust(BOB, bob.keys.device, ChatEncryption.OMEMO, KeyTrust.TRUSTED))
     assertEquals(listOf("раз", "два"), transport.sealed.map(bob::read)); assertEquals(3, questions().size)
     // Ключ незнайомого пристрою: повідомлення видно, запит з'являється, але нічого не затримано
     val new = Device(BOB, "новий").publish(); transport.listener.onDevices(Scheme.OMEMO, BOB, Pep.devices[BOB]!!); settle()
@@ -600,7 +600,7 @@ class AccountTest {
     send(c.id, "три"); assertEquals(5, questions().size); assertTrue(questions().last().isSending)
     request(SkipNewKeys(c.id)); assertEquals(before, transport.sent.size); assertTrue(lastError(), "not been confirmed" in lastError())
     send(c.id, "чотири"); assertEquals(6, questions().size)
-    request(SetKeyTrust(BOB, new.keys.device, false, KeyTrust.DISTRUSTED))
+    request(SetKeyTrust(BOB, new.keys.device, ChatEncryption.OMEMO, KeyTrust.DISTRUSTED))
     assertEquals("чотири", bob.read(transport.sealed.last())); assertEquals("Unreadable", new.read(transport.sealed.last()))
     // Про ще один пристрій питає одразу, а вимкнене шифрування вже ні про що
     Device(BOB, "третій").publish(); transport.listener.onDevices(Scheme.OMEMO, BOB, Pep.devices[BOB]!!); settle()
@@ -612,11 +612,11 @@ class AccountTest {
     trustsNewKeys = false
     val key = encryption(c.id).keys.single { it.jid == BOB }
     assertEquals(DeviceRow.fingerprintOf(bob.keys.publicKey), key.fingerprint); assertEquals(KeyTrust.TRUSTED, key.trust)
-    request(SetKeyTrust(BOB, key.device, false, KeyTrust.VERIFIED))
+    request(SetKeyTrust(BOB, key.device, ChatEncryption.OMEMO, KeyTrust.VERIFIED))
     val new = Device(BOB, "новий").publish(); transport.listener.onDevices(Scheme.OMEMO, BOB, Pep.devices[BOB]!!); settle()
     val sealed = transport.sealed.size; send(c.id, "два"); assertEquals(sealed, transport.sealed.size)
-    request(SetKeyTrust(BOB, new.keys.device, false, KeyTrust.TRUSTED)); assertEquals("два", bob.read(transport.sealed.last())); send(c.id, "три"); assertEquals("три", new.read(transport.sealed.last()))
-    request(SetKeyTrust(BOB, new.keys.device, false, KeyTrust.DISTRUSTED)); send(c.id, "чотири"); assertEquals("Unreadable", new.read(transport.sealed.last()))
+    request(SetKeyTrust(BOB, new.keys.device, ChatEncryption.OMEMO, KeyTrust.TRUSTED)); assertEquals("два", bob.read(transport.sealed.last())); send(c.id, "три"); assertEquals("три", new.read(transport.sealed.last()))
+    request(SetKeyTrust(BOB, new.keys.device, ChatEncryption.OMEMO, KeyTrust.DISTRUSTED)); send(c.id, "чотири"); assertEquals("Unreadable", new.read(transport.sealed.last()))
     act(new.send("підступ")); assertEquals(Omemo.DISTRUSTED, history(c.id).first())
     // Лишився самий новий ключ: без згоди не пишемо
     val third = Device(BOB, "третій").publish(alone = true); transport.listener.onDevices(Scheme.OMEMO, BOB, listOf(third.keys.device)); settle()
