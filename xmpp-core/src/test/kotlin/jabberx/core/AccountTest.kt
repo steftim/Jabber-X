@@ -1752,6 +1752,19 @@ class AccountTest {
     }
   }
 
+  @Test fun replyFromNotificationKeepsDraft() {
+    signIn(); val c = chat(BOB)
+    fun draft() = (request(TdApi.GetChat(c.id)) as TdApi.Chat).draftMessage?.let { ((it.content as TdApi.DraftMessageContentText).text).text }
+    request(TdApi.SetChatDraftMessage(c.id, null, TdApi.DraftMessage(null, 0, TdApi.DraftMessageContentText(TdApi.FormattedText("чернетка", emptyArray()), null), 0, null)))
+    transport.listener.onOffline(null); settle()
+    request(TdApi.SendMessage().apply { chatId = c.id; inputMessageContent = TdApi.InputMessageText(TdApi.FormattedText("зі сповіщення", emptyArray()), null, false) })
+    assertEquals("чернетка", draft())
+    request(TdApi.Close()); open()
+    assertEquals("чернетка", draft())
+    send(c.id, "з поля вводу")
+    assertNull(draft())
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

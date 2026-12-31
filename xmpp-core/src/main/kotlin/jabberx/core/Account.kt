@@ -522,11 +522,12 @@ class Account(
   private fun messages(rows: List<MessageRow>, total: Int = rows.size) =
     TdApi.Messages(total, rows.map(::message).toTypedArray())
 
-  private fun send(chatId: Long, text: String, media: Media? = null, reply: Reply? = null): TdApi.Message {
+  /** [clearDraft]: текст узято з поля вводу; відповідь зі сповіщення чернетки не чіпає. */
+  private fun send(chatId: Long, text: String, media: Media? = null, reply: Reply? = null, clearDraft: Boolean = false): TdApi.Message {
     ensureChat(chatId)
     val m = store.addMessage(chatId, nextTime(chatId), UUID.randomUUID().toString(), true, Store.PENDING, text, media = media, reply = reply)
     store.setListed(chatId, true)
-    if (media == null) setDraft(chatId, "")
+    if (clearDraft) setDraft(chatId, "")
     // Спершу запит на файл: тоді повідомлення з'являється вже зі станом «надсилається»
     flushPending()
     val now = store.message(chatId, m.id) ?: store.outgoing(m.stanzaId)!!
@@ -538,7 +539,7 @@ class Account(
 
   /** null, якщо такий вміст не підтримується або файлу немає. */
   private fun send(chatId: Long, content: TdApi.InputMessageContent?, reply: Reply? = null): TdApi.Message? {
-    if (content is TdApi.InputMessageText) return Styling.encode(content.text).trim().ifEmpty { null }?.let { send(chatId, it, reply = reply) }
+    if (content is TdApi.InputMessageText) return Styling.encode(content.text).trim().ifEmpty { null }?.let { send(chatId, it, reply = reply, clearDraft = content.clearDraft) }
     val caption: TdApi.FormattedText?
     val media: Media
     when (content) {
