@@ -1,0 +1,92 @@
+name: Build
+
+on:
+  push:
+    branches: [jabberx]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_call:
+    inputs:
+      version:
+        description: Version tag of a release
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [test, apk]
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: C.UTF-8
+      TERM: xterm
+      ANDROID_SDK_ROOT: /opt/build/android-sdk
+      ANDROID_HOME: /opt/build/android-sdk
+      ANDROID_USER_HOME: /opt/build/android-user
+      GRADLE_USER_HOME: /opt/build/gradle
+      RUSTUP_HOME: /opt/build/rustup
+      CARGO_HOME: /opt/build/cargo
+    steps:
+      # Without git the checkout would have no .git folder, which the build needs
+      - name: Install git
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install packages
+        run: ci/packages.sh
+      - name: Restore the toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/build/android-sdk
+            /opt/build/rustup
+          key: toolchain-${{ hashFiles('version.properties', 'ci/toolchain.sh', 'scripts/setup-rust.sh') }}
+      - name: Restore dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/build/gradle/caches/modules-2
+            /opt/build/gradle/wrapper
+            /opt/build/cargo/registry
+          key: dependencies-${{ matrix.task }}-${{ hashFiles('gradle/**', 'app/build.gradle.kts', 'xmpp-core/build.gradle.kts', 'xmpp-core/pq/Cargo.lock') }}
+          restore-keys: dependencies-${{ matrix.task }}-
+      - name: Fetch submodules and the toolchain
+        run: |
+          ci/source.sh & a=$!
+          ci/toolchain.sh & b=$!
+          r=0; wait $a || r=1; wait $b || r=1; exit $r
+      - name: Build
+        env:
+          TASK: ${{ matrix.task }}
+          VERSION: ${{ inputs.version }}
+        run: ci/build.sh "$TASK" "$VERSION"
+      - name: Keep the test report
+        if: failure() && matrix.task == 'test'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report
+          path: xmpp-core/build/reports/tests
+      - name: Keep the APK
+        if: matrix.task == 'apk'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-unsigned
+          path: ci-out
+          if-no-files-found: error
