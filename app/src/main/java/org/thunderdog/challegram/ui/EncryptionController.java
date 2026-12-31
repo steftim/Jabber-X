@@ -1,26 +1,45 @@
 package org.thunderdog.challegram.ui;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.text.InputType;
 import android.view.View;
 
 import org.drinkless.tdlib.TdApi;
+import org.thunderdog.challegram.Log;
 import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.U;
 import org.thunderdog.challegram.component.base.SettingView;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
+import org.thunderdog.challegram.tool.Intents;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.v.CustomRecyclerView;
+import org.thunderdog.challegram.widget.MaterialEditTextGroup;
 import org.thunderdog.challegram.widget.PopupLayout;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import jabberx.core.AddPgpKey;
 import jabberx.core.ChatEncryption;
+import jabberx.core.CreatePgpKey;
+import jabberx.core.DeletePgpKey;
 import jabberx.core.EncryptionKey;
+import jabberx.core.ExportPgpKey;
 import jabberx.core.GetChatEncryption;
 import jabberx.core.GetXmppSettings;
+import jabberx.core.ImportPgpKey;
 import jabberx.core.KeyTrust;
 import jabberx.core.RemoveOwnKey;
 import jabberx.core.SetAvatarOpen;
@@ -28,6 +47,7 @@ import jabberx.core.SetChatEncryption;
 import jabberx.core.SetEncryptByDefault;
 import jabberx.core.SetKeyTrust;
 import jabberx.core.SkipNewKeys;
+import jabberx.core.SendPgpKey;
 import jabberx.core.SendUnencrypted;
 import jabberx.core.XmppSettings;
 import me.vkryl.core.collection.IntList;
@@ -69,7 +89,7 @@ public class EncryptionController extends RecyclerViewController<Long> implement
           view.getToggler().setRadioEnabled(settings != null && settings.isAvatarOpen, isUpdate);
         } else if (id == R.id.btn_omemoKey) {
           EncryptionKey key = (EncryptionKey) item.getData();
-          view.setData(key.fingerprint.isEmpty() ? Lang.getString(R.string.XmppKeyUnknown) : format(key.fingerprint));
+          view.setData(key.fingerprint.isEmpty() ? Lang.getString(R.string.XmppKeyUnknown) : format(key));
         }
       }
     };
@@ -96,20 +116,47 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     }));
   }
 
-  private static String format (String fingerprint) {
+  /** Назва виду шифрування в профілі чату. */
+  public static int nameOf (int mode) {
+    switch (mode) {
+      case ChatEncryption.OFF: return R.string.XmppEncryptionOff;
+      case ChatEncryption.POST_QUANTUM: return R.string.XmppEncryptionPq;
+      case ChatEncryption.OPENPGP: return R.string.XmppEncryptionPgp;
+      default: return R.string.XmppEncryptionOn;
+    }
+  }
+
+  private static int infoOf (int mode) {
+    switch (mode) {
+      case ChatEncryption.OFF: return R.string.XmppEncryptChatInfoOff;
+      case ChatEncryption.POST_QUANTUM: return R.string.XmppEncryptChatInfoPq;
+      case ChatEncryption.OPENPGP: return R.string.XmppEncryptChatInfoPgp;
+      default: return R.string.XmppEncryptChatInfo;
+    }
+  }
+
+  private static int ownKeysOf (int mode) {
+    return mode == ChatEncryption.OPENPGP ? R.string.XmppPgpOwn : mode == ChatEncryption.POST_QUANTUM ? R.string.XmppOwnKeysPq : R.string.XmppOwnKeys;
+  }
+
+  /** Відбитки OpenPGP показуються так само, як у GnuPG та OpenKeychain: інакше їх важко звірити. */
+  private static String format (EncryptionKey key) {
+    final boolean isPgp = key.mode == ChatEncryption.OPENPGP;
+    final String fingerprint = isPgp ? key.fingerprint.toUpperCase(java.util.Locale.ROOT) : key.fingerprint;
+    final int size = isPgp ? 4 : 8, line = isPgp ? 20 : 32;
     StringBuilder b = new StringBuilder(150);
-    for (int i = 0; i < fingerprint.length(); i += 8) {
+    for (int i = 0; i < fingerprint.length(); i += size) {
       if (i > 0) {
-        b.append(i % 32 == 0 ? '\n' : ' ');
+        b.append(i % line == 0 ? " \n" : " ");
       }
-      b.append(fingerprint, i, Math.min(i + 8, fingerprint.length()));
+      b.append(fingerprint, i, Math.min(i + size, fingerprint.length()));
     }
     return b.toString();
   }
 
   private static int titleOf (EncryptionKey key) {
     if (key.isCurrent) {
-      return R.string.XmppKeyCurrent;
+      return key.mode == ChatEncryption.OPENPGP ? R.string.XmppPgpCurrent : R.string.XmppKeyCurrent;
     }
     switch (key.trust) {
       case VERIFIED: return R.string.XmppKeyVerified;
@@ -155,27 +202,49 @@ public class EncryptionController extends RecyclerViewController<Long> implement
         items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
         items.add(option(R.id.btn_encryptionPq, R.string.XmppEncryptionPqFull, ChatEncryption.POST_QUANTUM));
       }
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+      items.add(option(R.id.btn_encryptionPgp, R.string.XmppEncryptionPgp, ChatEncryption.OPENPGP));
     }
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
     if (chatId() == 0) {
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppEncryptByDefaultInfo));
     } else if (state == null) {
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.LoadingInformation));
-    } else if (!state.problem.isEmpty()) {
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.problem, false).setTextColorId(ColorId.textNegative));
     } else {
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.mode == ChatEncryption.POST_QUANTUM ? R.string.XmppEncryptChatInfoPq : state.mode == ChatEncryption.OMEMO ? R.string.XmppEncryptChatInfo : R.string.XmppEncryptChatInfoOff));
+      if (!state.problem.isEmpty()) {
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.problem, false).setTextColorId(ColorId.textNegative));
+      }
+      if (state.problem.isEmpty() || state.mode == ChatEncryption.OPENPGP) {
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, infoOf(state.mode)));
+      }
+      if (state.mode == ChatEncryption.OPENPGP) {
+        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+        boolean hasKey = ownPgp() != null;
+        items.add(new ListItem(ListItem.TYPE_SETTING, hasKey ? R.id.btn_pgpSend : R.id.btn_pgpCreate, hasKey ? R.drawable.baseline_send_24 : R.drawable.baseline_vpn_key_24, hasKey ? R.string.XmppPgpSend : R.string.XmppPgpCreate));
+        if (!hasKey) {
+          items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+          items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpImport, R.drawable.baseline_file_download_24, R.string.XmppPgpImport));
+        }
+        if (tdlib.isUserChat(chatId())) {
+          items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+          items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpAdd, R.drawable.baseline_add_24, R.string.XmppPgpAdd));
+        }
+        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      }
     }
     if (state != null) {
       String owner = null;
       for (EncryptionKey key : state.keys) {
+        if (chatId() == 0 && key.mode == ChatEncryption.OPENPGP) {
+          continue;
+        }
         String group = key.jid + key.mode;
         if (!group.equals(owner)) {
           if (owner != null) {
             items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
           }
           owner = group;
-          items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, key.isOwn ? Lang.getString(key.mode == ChatEncryption.POST_QUANTUM ? R.string.XmppOwnKeysPq : R.string.XmppOwnKeys) : key.name, false));
+          items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, key.isOwn ? Lang.getString(ownKeysOf(key.mode)) : key.name, false));
           items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
         } else {
           items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
@@ -184,10 +253,195 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       }
       if (owner != null) {
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppKeysInfo));
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.mode == ChatEncryption.OPENPGP ? R.string.XmppPgpKeysInfo : R.string.XmppKeysInfo));
+      }
+      if (chatId() == 0) {
+        addPgp(items);
       }
     }
     adapter.setItems(items, false);
+  }
+
+  private EncryptionKey ownPgp () {
+    for (EncryptionKey key : state.keys) {
+      if (key.mode == ChatEncryption.OPENPGP && key.isCurrent) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  private void addPgp (List<ListItem> items) {
+    EncryptionKey key = ownPgp();
+    items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.XmppPgp));
+    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+    if (key != null) {
+      items.add(new ListItem(ListItem.TYPE_INFO_MULTILINE, R.id.btn_omemoKey, iconOf(key), titleOf(key), false).setData(key));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpShare, R.drawable.baseline_share_24, R.string.XmppPgpShare));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpBackup, R.drawable.baseline_file_download_24, R.string.XmppPgpBackup));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpDelete, R.drawable.baseline_delete_forever_24, R.string.XmppPgpDelete).setTextColorId(ColorId.textNegative));
+    } else {
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpCreate, R.drawable.baseline_vpn_key_24, R.string.XmppPgpCreate));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_pgpImport, R.drawable.baseline_file_download_24, R.string.XmppPgpImport));
+    }
+    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+    items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, key != null ? R.string.XmppPgpInfo : R.string.XmppPgpInfoNone));
+  }
+
+  // OpenPGP
+
+  private interface KeyReader {
+    void onKey (byte[] data);
+  }
+
+  private static final int MAX_KEY_SIZE = 1024 * 1024;
+
+  /** Ключ беруть із буфера обміну або з файлу. */
+  private void pickKey (KeyReader reader) {
+    showOptions(null, new int[] {R.id.btn_pgpPaste, R.id.btn_pgpFile},
+      new String[] {Lang.getString(R.string.XmppPgpPaste), Lang.getString(R.string.XmppPgpFile)}, null,
+      new int[] {R.drawable.baseline_content_paste_24, R.drawable.baseline_folder_24}, (itemView, id) -> {
+        if (id == R.id.btn_pgpPaste) {
+          CharSequence text = U.getPasteText(context);
+          if (text == null || text.toString().trim().isEmpty()) {
+            UI.showToast(R.string.XmppPgpEmpty, android.widget.Toast.LENGTH_SHORT);
+          } else {
+            reader.onKey(text.toString().trim().getBytes(StandardCharsets.UTF_8));
+          }
+        } else if (id == R.id.btn_pgpFile) {
+          // Файли ключів не мають усталеного типу, тож показуються всі
+          Intent intent = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+          openDocument(intent, Intents.ACTIVITY_RESULT_KEY_OPEN, uri -> {
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+              ByteArrayOutputStream out = new ByteArrayOutputStream();
+              byte[] buffer = new byte[8192];
+              int n;
+              while (in != null && out.size() <= MAX_KEY_SIZE && (n = in.read(buffer)) != -1) {
+                out.write(buffer, 0, n);
+              }
+              reader.onKey(out.toByteArray());
+            } catch (IOException | SecurityException e) {
+              Log.e("Cannot read the key file", e);
+              UI.showToast(R.string.AccessError, android.widget.Toast.LENGTH_SHORT);
+            }
+          });
+        }
+        return true;
+      });
+  }
+
+  private interface UriReader {
+    void onUri (Uri uri);
+  }
+
+  private void openDocument (Intent intent, int requestCode, UriReader reader) {
+    context().putActivityResultHandler(requestCode, (code, resultCode, data) -> {
+      if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+        reader.onUri(data.getData());
+      }
+    });
+    try {
+      context().startActivityForResult(intent, requestCode);
+    } catch (ActivityNotFoundException e) {
+      UI.showToast(R.string.NoFilePicker, android.widget.Toast.LENGTH_SHORT);
+    }
+  }
+
+  private void askPassphrase (int title, InputAlertCallback callback) {
+    MaterialEditTextGroup input = openInputAlert(Lang.getString(title), Lang.getString(title), R.string.Done, R.string.Cancel, null, callback, true);
+    // Помилку в паролі копії виявили б лише тоді, коли вона знадобиться, тому його видно
+    input.getEditText().setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+  }
+
+  private void importKey (byte[] data, String passphrase) {
+    tdlib.send(new ImportPgpKey(data, passphrase), (ok, error) -> runOnUiThreadOptional(() -> {
+      if (error != null && error.code == ImportPgpKey.ERROR_PASSPHRASE) {
+        if (!passphrase.isEmpty()) {
+          UI.showToast(R.string.XmppPgpWrongPassphrase, android.widget.Toast.LENGTH_SHORT);
+        }
+        askPassphrase(R.string.XmppPgpPassphrase, (inputView, result) -> {
+          if (result.isEmpty()) {
+            return false;
+          }
+          importKey(data, result);
+          return true;
+        });
+        return;
+      }
+      if (error != null) {
+        UI.showError(error);
+      }
+      load();
+    }));
+  }
+
+  private void saveCopy (String passphrase) {
+    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+      .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "openpgp-private-key.asc");
+    openDocument(intent, Intents.ACTIVITY_RESULT_KEY_SAVE, uri -> tdlib.send(new ExportPgpKey(passphrase), (text, error) -> runOnUiThreadOptional(() -> {
+      if (error != null) {
+        UI.showError(error);
+        return;
+      }
+      try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
+        if (out == null) {
+          throw new IOException();
+        }
+        out.write(text.text.getBytes(StandardCharsets.UTF_8));
+      } catch (IOException | SecurityException e) {
+        Log.e("Cannot save the key", e);
+        UI.showToast(R.string.XmppPgpNotSaved, android.widget.Toast.LENGTH_LONG);
+        return;
+      }
+      UI.showToast(R.string.XmppPgpSaved, android.widget.Toast.LENGTH_SHORT);
+    })));
+  }
+
+  /** true, якщо натиснуто одну з кнопок OpenPGP. */
+  private boolean onPgpClick (int id) {
+    if (id == R.id.btn_pgpCreate) {
+      change(new CreatePgpKey());
+    } else if (id == R.id.btn_pgpImport) {
+      pickKey(data -> importKey(data, ""));
+    } else if (id == R.id.btn_pgpAdd) {
+      pickKey(data -> change(new AddPgpKey(chatId(), data)));
+    } else if (id == R.id.btn_pgpSend) {
+      tdlib.client().send(new SendPgpKey(chatId()), tdlib.messageHandler());
+      navigateBack();
+    } else if (id == R.id.btn_pgpShare) {
+      tdlib.send(new ExportPgpKey(""), (text, error) -> runOnUiThreadOptional(() -> {
+        if (error != null) {
+          UI.showError(error);
+        } else {
+          Intents.shareText(text.text);
+        }
+      }));
+    } else if (id == R.id.btn_pgpBackup) {
+      askPassphrase(R.string.XmppPgpBackupHint, (inputView, result) -> {
+        if (result.length() < 8) {
+          UI.showToast(R.string.XmppPgpBackupShort, android.widget.Toast.LENGTH_SHORT);
+          return false;
+        }
+        saveCopy(result);
+        return true;
+      });
+    } else if (id == R.id.btn_pgpDelete) {
+      showOptions(Lang.getString(R.string.XmppPgpDeleteInfo), new int[] {R.id.btn_pgpDelete, R.id.btn_cancel},
+        new String[] {Lang.getString(R.string.XmppPgpDelete), Lang.getString(R.string.Cancel)}, new int[] {OptionColor.RED, OptionColor.NORMAL},
+        new int[] {R.drawable.baseline_delete_forever_24, R.drawable.baseline_cancel_24}, (itemView, optionId) -> {
+          if (optionId == R.id.btn_pgpDelete) {
+            change(new DeletePgpKey());
+          }
+          return true;
+        });
+    } else {
+      return false;
+    }
+    return true;
   }
 
   /** Після відмови показує справжній стан замість перемкнутого. */
@@ -205,9 +459,11 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     final int id = v.getId();
     if (id == R.id.btn_omemo) {
       change(new SetEncryptByDefault(adapter.toggleView(v)));
-    } else if (id == R.id.btn_encryptionOff || id == R.id.btn_encryptionOmemo || id == R.id.btn_encryptionPq) {
+    } else if (onPgpClick(id)) {
+      // Усе зроблено
+    } else if (id == R.id.btn_encryptionOff || id == R.id.btn_encryptionOmemo || id == R.id.btn_encryptionPq || id == R.id.btn_encryptionPgp) {
       if (adapter.processToggle(v)) {
-        change(new SetChatEncryption(chatId(), id == R.id.btn_encryptionPq ? ChatEncryption.POST_QUANTUM : id == R.id.btn_encryptionOmemo ? ChatEncryption.OMEMO : ChatEncryption.OFF));
+        change(new SetChatEncryption(chatId(), id == R.id.btn_encryptionPq ? ChatEncryption.POST_QUANTUM : id == R.id.btn_encryptionPgp ? ChatEncryption.OPENPGP : id == R.id.btn_encryptionOmemo ? ChatEncryption.OMEMO : ChatEncryption.OFF));
       }
     } else if (id == R.id.btn_avatarOpen) {
       change(new SetAvatarOpen(adapter.toggleView(v)));
@@ -221,7 +477,7 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     StringBuilder info = new StringBuilder(Lang.getString(isSending ? R.string.XmppNewKeysSending : R.string.XmppNewKeys));
     // Довгий перелік зручніше читати на екрані ключів
     for (int i = 0; i < Math.min(keys.length, 3); i++) {
-      info.append("\n\n").append(keys[i].isOwn ? Lang.getString(R.string.XmppOwnKeys) : keys[i].name).append('\n').append(format(keys[i].fingerprint));
+      info.append("\n\n").append(keys[i].isOwn ? Lang.getString(ownKeysOf(keys[i].mode)) : keys[i].name).append('\n').append(format(keys[i]));
     }
     if (keys.length > 3) {
       info.append("\n\n…");
@@ -298,7 +554,7 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       ids.append(R.id.btn_keyRemove); icons.append(R.drawable.baseline_delete_forever_24); colors.append(OptionColor.RED);
       titles.add(Lang.getString(R.string.XmppKeyRemove));
     }
-    String info = key.jid + (isKnown ? "\n\n" + format(key.fingerprint) : "") + (key.isCurrent || !isKnown ? "" : "\n\n" + Lang.getString(R.string.XmppKeyHint));
+    String info = key.jid + (isKnown ? "\n\n" + format(key) : "") + (key.isCurrent || !isKnown ? "" : "\n\n" + Lang.getString(R.string.XmppKeyHint));
     showOptions(info, ids.get(), titles.toArray(new String[0]), colors.get(), icons.get(), (itemView, id) -> {
       if (id == R.id.btn_keyVerify) {
         change(new SetKeyTrust(key.jid, key.device, key.mode, KeyTrust.VERIFIED));

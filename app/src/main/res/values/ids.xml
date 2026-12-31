@@ -140,6 +140,16 @@
   <item type="id" name="btn_encryptionOff" />
   <item type="id" name="btn_encryptionOmemo" />
   <item type="id" name="btn_encryptionPq" />
+  <item type="id" name="btn_encryptionPgp" />
+  <item type="id" name="btn_pgpCreate" />
+  <item type="id" name="btn_pgpImport" />
+  <item type="id" name="btn_pgpShare" />
+  <item type="id" name="btn_pgpBackup" />
+  <item type="id" name="btn_pgpDelete" />
+  <item type="id" name="btn_pgpSend" />
+  <item type="id" name="btn_pgpAdd" />
+  <item type="id" name="btn_pgpPaste" />
+  <item type="id" name="btn_pgpFile" />
   <item type="id" name="btn_delivery" />
   <item type="id" name="btn_deliveryOwn" />
   <item type="id" name="btn_omemoKey" />

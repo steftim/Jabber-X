@@ -1762,7 +1762,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
         } else if (itemId == R.id.btn_groupsInCommon) {
           view.setData(Lang.plural(R.string.xGroups, userFull.groupInCommonCount));
         } else if (itemId == R.id.btn_omemo) {
-          view.setData(tdlib.isChatPostQuantum(chat.id) ? R.string.XmppEncryptionPq : tdlib.isChatEncrypted(chat.id) ? R.string.XmppEncryptionOn : R.string.XmppEncryptionOff);
+          view.setData(EncryptionController.nameOf(tdlib.chatEncryption(chat.id)));
         } else if (itemId == R.id.btn_encryptionKey) {
           view.setData(R.string.PictureAndText);
         } else if (itemId == R.id.btn_peer_id) {

@@ -6898,9 +6898,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return encryptedChats.containsKey(chatId);
   }
 
-  public boolean isChatPostQuantum (long chatId) {
+  /** Одне зі значень {@link jabberx.core.ChatEncryption}. */
+  public int chatEncryption (long chatId) {
     Integer mode = encryptedChats.get(chatId);
-    return mode != null && mode == jabberx.core.ChatEncryption.POST_QUANTUM;
+    return mode != null ? mode : jabberx.core.ChatEncryption.OFF;
   }
 
   static final int CLIENT_DATA_VERSION = 0;

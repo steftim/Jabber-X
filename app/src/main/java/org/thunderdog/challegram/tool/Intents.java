@@ -76,6 +76,8 @@ public class Intents {
   public static final int ACTIVITY_RESULT_RESOLUTION = 103;
   public static final int ACTIVITY_RESULT_GALLERY_FILE = 104;
   public static final int ACTIVITY_RESULT_FILES = 105;
+  public static final int ACTIVITY_RESULT_KEY_OPEN = 140;
+  public static final int ACTIVITY_RESULT_KEY_SAVE = 141;
   public static final int ACTIVITY_RESULT_RESOLUTION_INLINE = 106;
   public static final int ACTIVITY_RESULT_RINGTONE = 107;
   public static final int ACTIVITY_RESULT_RINGTONE_NOTIFICATION = 108;
