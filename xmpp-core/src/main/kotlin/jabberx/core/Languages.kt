@@ -36,6 +36,9 @@ object Languages {
     "uk" to arrayOf("Ukrainian", "Українська"),
   )
 
+  /** Мова системи, якщо для неї є вбудований переклад */
+  fun suggested(): String? = java.util.Locale.getDefault().language.takeIf { it != BASE && it in BUILT_IN }
+
   fun string(path: String, id: String, key: String): TdApi.Object = synchronized(lock) {
     if (path.isNotEmpty()) open(path)
     pack(id)?.strings?.get(key) ?: notFound

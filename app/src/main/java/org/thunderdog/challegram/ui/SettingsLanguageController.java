@@ -250,11 +250,6 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
         TdApi.LocalizationTargetInfo languagePack = (TdApi.LocalizationTargetInfo) result;
         List<ListItem> items = new ArrayList<>(languagePack.languagePacks.length * 2);
 
-        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_chatTranslateStyle, R.drawable.baseline_translate_24, R.string.Translation));
-        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-        //items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.TranslateSettingsDesc));
-        headerItemsOffset = 2;
-
         boolean first = true;
         TdApi.LanguagePackInfo prevLanguageInfo = null;
         for (TdApi.LanguagePackInfo languageInfo : languagePack.languagePacks) {
@@ -262,7 +257,7 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
             first = true;
           }
           if (first) {
-            boolean isEmpty = items.size() <= 3;
+            boolean isEmpty = items.isEmpty();
             int sectionName = getSectionName(languageInfo);
             if (!isEmpty)
               items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
@@ -409,7 +404,7 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
       TdApi.LanguagePackInfo languageInfo = (TdApi.LanguagePackInfo) ((ListItem) v.getTag()).getData();
       String code = Lang.packId();
       if (code.equals(languageInfo.id)) {
-        if (Td.isBeta(languageInfo) || Td.isInstalled(languageInfo) || hasAccessToRawLanguages()) {
+        if (Lang.isBuiltinLanguage(languageInfo.id) || Td.isInstalled(languageInfo) || languageInfo.isOfficial) {
           showLanguageOptions((ListItem) v.getTag());
         } else {
           navigateBack();
@@ -518,10 +513,6 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
         strings.append(R.string.LocalizationView);
       }
 
-      ids.append(R.id.btn_shareLink);
-      icons.append(R.drawable.baseline_forward_24);
-      strings.append(R.string.Share);
-
       ids.append(R.id.btn_help);
       strings.append(R.string.TranslationMoreTitle);
       icons.append(R.drawable.baseline_help_outline_24);
@@ -529,7 +520,7 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
       ids.append(R.id.btn_new);
       strings.append(R.string.LocalizationCreateTitle);
       icons.append(R.drawable.baseline_create_24);
-    } else if (Td.isBeta(languageInfo) || Td.isLocal(languageInfo) || Td.isInstalled(languageInfo) || hasAccessToRawLanguages()) {
+    } else {
       int size = Td.isLocal(languageInfo) ? 3 : 2;
 
       info = languageInfo.nativeName + " / " + languageInfo.name;
@@ -555,11 +546,6 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
         strings.append(R.string.LocalizationView);
         colors.append(OptionColor.NORMAL);
       }
-      ids.append(R.id.btn_shareLink);
-      icons.append(R.drawable.baseline_forward_24);
-      strings.append(R.string.Share);
-      colors.append(OptionColor.NORMAL);
-
       ids.append(R.id.btn_share);
       icons.append(R.drawable.baseline_code_24);
       strings.append(R.string.LocalisationShare);
@@ -571,14 +557,6 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
         strings.append(Td.isLocal(languageInfo) ? R.string.RemoveLanguage : R.string.LanguageDelete);
         colors.append(OptionColor.RED);
       }
-    } else if (!Td.isLocal(languageInfo)) {
-      ids = new IntList(1);
-      icons = new IntList(1);
-      strings = new StringList(1);
-
-      ids.append(R.id.btn_shareLink);
-      icons.append(R.drawable.baseline_forward_24);
-      strings.append(R.string.Share);
     }
     if (ids != null) {
       showOptions(info, ids.get(), strings.get(), colors != null ? colors.get() : null, icons.get(), (itemView, id) -> {
@@ -596,8 +574,6 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
               }
             });
           }
-        } else if (id == R.id.btn_shareLink) {
-          tdlib.ui().shareLanguageUrl(this, languageInfo);
         } else if (id == R.id.btn_view) {
           openLanguage(languageInfo);
         } else if (id == R.id.btn_delete) {
@@ -661,9 +637,7 @@ public class SettingsLanguageController extends RecyclerViewController<Void> imp
                 String fileName = StringUtils.secureFileName(name);
                 String conversion = "language_export_" + System.currentTimeMillis() + "_" + languageInfo.id;
                 String appName = BuildConfig.PROJECT_NAME;
-                String channelUrl = "https://t.me/tgx_android";
-
-                TdApi.FormattedText caption = TD.newText(Lang.getString(R.string.ToolsExportText, (target, argStart, argEnd, argIndex, needFakeBold) -> argIndex == 2 ? TD.newSpan(new TdApi.TextEntityTypeTextUrl(channelUrl)) : null, languageInfo.nativeName, languageInfo.name, appName));
+                TdApi.FormattedText caption = TD.newText(Lang.getString(R.string.ToolsExportText, languageInfo.nativeName, languageInfo.name, appName));
                 TdApi.InputMessageContent content = new TdApi.InputMessageDocument(new TdApi.InputDocument(new TdApi.InputFileGenerated(fileName, conversion, 0), null, false), caption);
                 ShareController c = new ShareController(context, tdlib);
                 c.setArguments(new ShareController.Args(content));

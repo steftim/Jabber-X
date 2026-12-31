@@ -119,6 +119,8 @@ class Session(private val updates: Receiver) {
     mediaDirectory = File(query.filesDirectory.orEmpty().ifEmpty { query.databaseDirectory }, "media")
     reply.receive(TdApi.Ok())
     setConnection(connection, force = true)
+    // Застосунок один раз запропонує мову системи, якщо для неї є переклад
+    Languages.suggested()?.let { setOption("suggested_language_pack_id", TdApi.OptionValueString(it)) }
     val saved = database.account()
     if (saved != null) {
       open(database, saved, null, EventRelay())

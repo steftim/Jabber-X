@@ -1007,4 +1007,19 @@
   <string name="PaintModeArrow">Стрілка</string>
   <string name="PaintModeRect">Прямокутник</string>
   <string name="PaintModeFill">Заливка</string>
+  <string name="language_continueInLanguagePopupText">**JabberX** говорить **українською**.\n\nПеремкнути мову застосунку?\n\nЗмінити її можна будь-коли: Налаштування &gt; Мова.</string>
+  <string name="LanguageSectionInstalled">Власні</string>
+  <string name="TranslationMoreTitle">Немає вашої мови?</string>
+  <string name="TranslationMoreDone">Зрозуміло</string>
+  <string name="TranslationMoreCreate">Створити</string>
+  <string name="TranslationMoreText">Створіть тут власний переклад або відкрийте файл перекладу (.xml), який вам надіслали в чат, і встановіть його.\n\nРядки без перекладу лишаються англійською.</string>
+  <string name="LocalisationShare">Поділитися як XML</string>
+  <string name="LocalizationCreateTitle">Створити переклад</string>
+  <string name="LocalizationCreateDone">Створити</string>
+  <string name="LocalizationView">Переглянути переклад</string>
+  <string name="LocalizationEdit">Редагувати переклад</string>
+  <string name="LocalisationApplied">Мову змінено</string>
+  <string name="RemoveLanguage">Видалити переклад</string>
+  <string name="ChatFolders">Папки чатів</string>
+  <string name="ViewSourceCode">Початковий код</string>
 </resources>

@@ -3285,7 +3285,7 @@
   <string name="TranslationMoreTitle">Can\'t find your language?</string>
   <string name="TranslationMoreDone">Got it</string>
   <string name="TranslationMoreCreate">Create</string>
-  <string name="TranslationMoreText">The list of available languages is managed by the [Translation Platform](https://translations.telegram.org).\n\nTelegram will offer you to switch to your language when a corresponding translation becomes officially available.\n\nWhile you\'re waiting, you can install custom localization files, join the [translation process](https://translations.telegram.org/en/android_x/), or create [your own](https://t.me/tgx_android_translate/) localization files.</string>
+  <string name="TranslationMoreText">Create your own translation here, or open a translation file (.xml) that someone sent you in a chat and install it.\n\nStrings without a translation stay in English.</string>
   <string name="OK">OK</string>
   <string name="DeleteLanguageConfirm">Are you sure you want to delete this localization file?\n\n%1$s / %2$s will no longer be available in the list of installed languages.</string>
   <string name="RemoveLanguage">Delete Localization</string>
