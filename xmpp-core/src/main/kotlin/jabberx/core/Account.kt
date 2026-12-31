@@ -1868,8 +1868,18 @@ class Account(
     // Наприклад, закріплених повідомлень ще немає
     if (kinds == null) return TdApi.FoundChatMessages(0, emptyArray(), 0)
     val limit = q.limit.coerceIn(1, 100)
-    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, q.query.orEmpty(), kinds)
+    val from = q.senderId?.let { authorIn(q.chatId, it) ?: return TdApi.FoundChatMessages(0, emptyArray(), 0) }
+    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, q.query.orEmpty(), kinds, from)
     return TdApi.FoundChatMessages(rows.size, rows.map(::message).toTypedArray(), if (rows.size < limit) 0 else rows.last().id)
+  }
+
+  /** null: ця людина нічого не могла написати в цьому чаті. */
+  private fun authorIn(chatId: Long, sender: TdApi.MessageSender): Store.Author? = when {
+    sender is TdApi.MessageSenderUser && sender.userId == me.id -> Store.Author(true, 0)
+    sender is TdApi.MessageSenderUser && chatId < 0 -> Store.Author(false, sender.userId)
+    sender is TdApi.MessageSenderUser && sender.userId == chatId -> Store.Author(false, 0)
+    sender is TdApi.MessageSenderChat && chatId < 0 && sender.chatId == chatId -> Store.Author(false, 0)
+    else -> null
   }
 
   /** null: такого вмісту в нас не буває. */

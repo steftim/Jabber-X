@@ -443,9 +443,16 @@ class Store(private val file: File) {
   fun pending() = list("SELECT $MESSAGE FROM messages WHERE state=$PENDING ORDER BY id", map = ::messageOf)
   fun lastMessage(chatId: Long) = one("SELECT $MESSAGE FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 1", chatId, map = ::messageOf)
 
+  /** [id]: номер людини в групі, 0 у особистому чаті або якщо автор невідомий. */
+  class Author(val isMe: Boolean, val id: Long)
+
+  private fun only(kinds: List<Media.Kind>, author: Author?) =
+    (if (kinds.isEmpty()) "" else " AND kind IN (${kinds.joinToString { "'$it'" }})") +
+      (if (author == null) "" else if (author.isMe) " AND outgoing=1" else " AND outgoing=0 AND sender=${author.id}")
+
   /** Нові спершу. Без [offset] саме повідомлення [from] не входить; -1 додає його, менші значення додають новіші. */
-  fun history(chatId: Long, from: Long, offset: Int, limit: Int, query: String = "", kinds: List<Media.Kind> = emptyList()): List<MessageRow> {
-    val only = if (kinds.isEmpty()) "" else " AND kind IN (${kinds.joinToString { "'$it'" }})"
+  fun history(chatId: Long, from: Long, offset: Int, limit: Int, query: String = "", kinds: List<Media.Kind> = emptyList(), author: Author? = null): List<MessageRow> {
+    val only = only(kinds, author)
     val start = if (from <= 0) Long.MAX_VALUE else from
     val newer = if (offset >= 0) emptyList() else
       find("chat_id=? AND id>=?$only ORDER BY id", query, 0, -offset, chatId, start).asReversed()

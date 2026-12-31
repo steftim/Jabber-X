@@ -1831,6 +1831,18 @@ class AccountTest {
     assertEquals(listOf(true, false), album.messages.map { it.replyTo != null })
   }
 
+  @Test fun searchInGroupByAuthor() {
+    signIn(); val c = chat(ROOM)
+    inRoom(ROOM, "bob", "привіт від боба", author = BOB); inRoom(ROOM, "carol", "привіт від керол", author = "carol@example.org")
+    send(c.id, "привіт від мене")
+    fun found(sender: TdApi.MessageSender?) = (request(TdApi.SearchChatMessages(c.id, null, "привіт", sender, 0, 0, 20, null)) as TdApi.FoundChatMessages).messages.map(::textOf)
+    assertEquals(3, found(null).size)
+    val bob = rows(c.id).first { textOf(it) == "привіт від боба" }.senderId
+    assertEquals(listOf("привіт від боба"), found(bob))
+    assertEquals(listOf("привіт від мене"), found(TdApi.MessageSenderUser((request(TdApi.GetMe()) as TdApi.User).id)))
+    assertEquals(emptyList<String>(), found(TdApi.MessageSenderUser(1)))
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")
