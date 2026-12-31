@@ -25,6 +25,8 @@ dependencies {
     implementation("org.whispersystems:signal-protocol-java:2.8.1")
     // Потокове шифрування файлів: системний AES-GCM тримає в пам'яті весь файл
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    // OpenPGP: лише формат і шифри, ключі зберігає ядро
+    implementation("org.bouncycastle:bcpg-jdk18on:1.87")
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.16")

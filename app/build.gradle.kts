@@ -872,6 +872,8 @@ android {
           generateEmojiSetsTask, GenerateEmojiSetsTask::kotlinOutputDir
         )
       }
+      // Однаковий файл ліцензії в усіх частинах Bouncy Castle
+      variant.packaging.resources.pickFirsts.add("META-INF/LICENSE.md")
       if (!callsAvailable) {
         variant.packaging.jniLibs.excludes.add("**/libtgcallsjni.so")
       } else if (!sdkVariant.isLegacy) {
