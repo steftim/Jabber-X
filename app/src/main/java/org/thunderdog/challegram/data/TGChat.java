@@ -1519,7 +1519,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       setContentPreview(preview);
       visibleMessage = msg;
     } else {
-      setTextValue(R.string.DeletedMessage);
+      setTextValue(R.string.NoMessages);
       setPrefix();
     }
   }

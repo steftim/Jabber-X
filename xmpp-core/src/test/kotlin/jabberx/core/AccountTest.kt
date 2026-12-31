@@ -1928,6 +1928,31 @@ class AccountTest {
     assertEquals(1, found.messages.size)
   }
 
+  @Test fun contactsAreOfferedOnceAndListed() {
+    signIn(); receive(BOB, "m", "привіт")
+    val carol = "carol@example.org"
+    fun order(jid: String) = chat(jid).positions.firstOrNull { it.list is TdApi.ChatListMain }?.order ?: 0L
+    roster(BOB, carol)
+    assertEquals(1, seen<UpdateContactsFound>().single().count)
+    assertEquals(0L, order(carol))
+    request(SetShowContacts(true))
+    assertTrue(order(carol) in 1 until order(BOB))
+    // Новий контакт з'являється сам, а прибраний людиною не повертається
+    request(TdApi.DeleteChatHistory(chat(carol).id, true, false))
+    roster(BOB, carol, "dave@example.org")
+    assertEquals(0L, order(carol)); assertTrue(order("dave@example.org") > 0)
+    request(TdApi.Close()); open(); roster(BOB, carol, "dave@example.org")
+    assertEquals(0, seen<UpdateContactsFound>().size)
+    assertTrue(order("dave@example.org") > 0)
+    // Доданий самою людиною теж
+    val erin = chat("erin@example.org").id
+    request(TdApi.AddContact(erin, TdApi.ImportedContact("", "Ерін", "", TdApi.FormattedText("", emptyArray())), false))
+    assertTrue(order("erin@example.org") > 0)
+    request(SetShowContacts(false))
+    assertEquals(0L, order("dave@example.org")); assertTrue(order(BOB) > 0)
+    assertFalse((request(GetXmppSettings()) as XmppSettings).showsContacts)
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

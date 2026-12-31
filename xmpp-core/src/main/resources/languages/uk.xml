@@ -694,7 +694,7 @@
   <string name="XmppCertificateTitle">Невідомий сертифікат</string>
   <string name="XmppCertificateTrust">Довіряти</string>
   <string name="XmppContactName">Ім\'я (необов\'язково)</string>
-  <string name="XmppPrivacy">Шифрування й аватар</string>
+  <string name="XmppPrivacy">Контакти, аватар і шифрування</string>
   <string name="XmppEncryption">Шифрування</string>
   <string name="XmppEncryptionOn">Увімкнено</string>
   <string name="XmppEncryptionOff">Вимкнено</string>
@@ -1022,4 +1022,12 @@
   <string name="RemoveLanguage">Видалити переклад</string>
   <string name="ChatFolders">Папки чатів</string>
   <string name="ViewSourceCode">Початковий код</string>
+  <string name="XmppShowContacts">Показувати контакти як чати</string>
+  <string name="XmppShowContactsInfo">Контакти, з якими ще немає повідомлень, теж є в списку чатів. Нові контакти з'являються там самі.</string>
+  <string name="XmppContactsFound_one">%1$s контакту із сервера немає в списку чатів. Показати його там?</string>
+  <string name="XmppContactsFound_few">%1$s контактів із сервера немає в списку чатів. Показати їх там?</string>
+  <string name="XmppContactsFound_many">%1$s контактів із сервера немає в списку чатів. Показати їх там?</string>
+  <string name="XmppContactsFound_other">%1$s контактів із сервера немає в списку чатів. Показати їх там?</string>
+  <string name="XmppContactsFoundShow">Показати як чати</string>
+  <string name="XmppContactsFoundSkip">Не зараз</string>
 </resources>

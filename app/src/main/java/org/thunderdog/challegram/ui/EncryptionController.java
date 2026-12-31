@@ -45,6 +45,7 @@ import jabberx.core.RemoveOwnKey;
 import jabberx.core.SetAvatarOpen;
 import jabberx.core.SetChatEncryption;
 import jabberx.core.SetEncryptByDefault;
+import jabberx.core.SetShowContacts;
 import jabberx.core.SetKeyTrust;
 import jabberx.core.SkipNewKeys;
 import jabberx.core.SendPgpKey;
@@ -87,6 +88,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
           view.getToggler().setRadioEnabled(settings != null && settings.encryptByDefault, isUpdate);
         } else if (id == R.id.btn_avatarOpen) {
           view.getToggler().setRadioEnabled(settings != null && settings.isAvatarOpen, isUpdate);
+        } else if (id == R.id.btn_showContacts) {
+          view.getToggler().setRadioEnabled(settings != null && settings.showsContacts, isUpdate);
         } else if (id == R.id.btn_omemoKey) {
           EncryptionKey key = (EncryptionKey) item.getData();
           view.setData(key.fingerprint.isEmpty() ? Lang.getString(R.string.XmppKeyUnknown) : format(key));
@@ -186,6 +189,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     List<ListItem> items = new ArrayList<>();
     items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
     if (chatId() == 0) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_showContacts, 0, R.string.XmppShowContacts));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppShowContactsInfo));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_avatarOpen, 0, R.string.XmppAvatarOpen));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
@@ -467,6 +474,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       }
     } else if (id == R.id.btn_avatarOpen) {
       change(new SetAvatarOpen(adapter.toggleView(v)));
+    } else if (id == R.id.btn_showContacts) {
+      change(new SetShowContacts(adapter.toggleView(v)));
     } else if (id == R.id.btn_omemoKey) {
       showKey((EncryptionKey) ((ListItem) v.getTag()).getData());
     }

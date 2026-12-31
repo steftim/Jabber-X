@@ -1287,8 +1287,43 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   private boolean oneShot;
 
   @Override
+  public void onContactsFound () {
+    runOnUiThreadOptional(() -> offerContacts(20));
+  }
+
+  private int foundContacts;
+  private PopupLayout contactsPopup;
+
+  private void offerContacts (int attempts) {
+    int found = tdlib.takeFoundContacts();
+    if (found > 0) {
+      foundContacts = found;
+    }
+    if (foundContacts == 0 || !isFocused()) {
+      return;
+    }
+    if (contactsPopup != null && !contactsPopup.isWindowHidden()) {
+      // Поки людина думала, контактів побільшало
+      contactsPopup.hideWindow(false);
+    }
+    contactsPopup = showOptions(Lang.pluralBold(R.string.XmppContactsFound, foundContacts), new int[] {R.id.btn_done, R.id.btn_cancel},
+      new String[] {Lang.getString(R.string.XmppContactsFoundShow), Lang.getString(R.string.XmppContactsFoundSkip)}, new int[] {OptionColor.BLUE, OptionColor.NORMAL},
+      new int[] {R.drawable.baseline_person_add_24, R.drawable.baseline_cancel_24}, (itemView, id) -> {
+        tdlib.showContactsAsChats(id == R.id.btn_done);
+        return true;
+      });
+    if (contactsPopup != null) {
+      foundContacts = 0;
+    } else if (attempts > 0) {
+      // Меню не показуються, доки триває перехід між екранами
+      runOnUiThreadOptional(() -> offerContacts(attempts - 1), null, 200);
+    }
+  }
+
+  @Override
   public void onFocus () {
     super.onFocus();
+    offerContacts(20);
     // FIXME check tdlib.isUnauthorized()
     tdlib.context().changePreferredAccountId(tdlib.id(), TdlibManager.SWITCH_REASON_NAVIGATION);
     if (UI.TEST_MODE == UI.TEST_MODE_USER) {

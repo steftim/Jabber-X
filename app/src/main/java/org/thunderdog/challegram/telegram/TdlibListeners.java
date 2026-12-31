@@ -1436,6 +1436,12 @@ public class TdlibListeners {
     );
   }
 
+  // updateContactsFound
+
+  void updateContactsFound () {
+    runUpdate(optionListeners, TdlibOptionListener::onContactsFound);
+  }
+
   // updateCannotEncrypt
 
   void updateCannotEncrypt (jabberx.core.UpdateCannotEncrypt update) {

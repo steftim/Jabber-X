@@ -17,6 +17,9 @@ package org.thunderdog.challegram.telegram;
 import org.drinkless.tdlib.TdApi;
 
 public interface TdlibOptionListener {
+  /** Після входу знайдено контакти, яких немає в списку чатів. */
+  default void onContactsFound () { }
+
   default void onTopChatsDisabled (boolean areDisabled) { }
   default void onSentScheduledMessageNotificationsDisabled (boolean areDisabled) { }
   default void onSuggestedLanguagePackChanged (String suggestedLanguagePackId, TdApi.LanguagePackInfo suggestedLanguagePack) { }

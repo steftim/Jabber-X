@@ -144,7 +144,8 @@ class GetXmppSettings : TdApi.Function<XmppSettings>() {
   override fun toString() = "GetXmppSettings { }"
 }
 
-class XmppSettings(@JvmField val encryptByDefault: Boolean, /** Аватар видно не лише контактам. */ @JvmField val isAvatarOpen: Boolean) : TdApi.Object() {
+class XmppSettings(@JvmField val encryptByDefault: Boolean, /** Аватар видно не лише контактам. */ @JvmField val isAvatarOpen: Boolean,
+  /** Контакти без повідомлень теж є в списку чатів. */ @JvmField val showsContacts: Boolean) : TdApi.Object() {
   override fun getConstructor() = 0x6a78000b
   override fun toString() = "XmppSettings { encryptByDefault = $encryptByDefault, isAvatarOpen = $isAvatarOpen }"
 }
@@ -157,6 +158,19 @@ class SetEncryptByDefault(@JvmField val isEnabled: Boolean) : TdApi.Function<TdA
 class SetAvatarOpen(@JvmField val isOpen: Boolean) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a78000d
   override fun toString() = "SetAvatarOpen { isOpen = $isOpen }"
+}
+
+/** Контакти без повідомлень у списку чатів. Нові контакти теж з'являтимуться самі. */
+class SetShowContacts(@JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780018
+  override fun toString() = "SetShowContacts { isEnabled = $isEnabled }"
+}
+
+/** Після входу є контакти, яких немає в списку чатів, і людину про це ще не питали. Відповідь: [SetShowContacts]. */
+class UpdateContactsFound(@JvmField val count: Int) : TdApi.Update() {
+  override fun getConstructor() = CONSTRUCTOR
+  override fun toString() = "UpdateContactsFound { count = $count }"
+  companion object { const val CONSTRUCTOR = 0x6a780019 }
 }
 
 // OpenPGP

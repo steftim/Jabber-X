@@ -297,7 +297,40 @@ class Account(
 
   override fun onSigned(jid: String, signed: String, status: String) = pgp.onSigned(jid, signed, status)
 
-  override fun onRoster(items: List<RosterItem>) = store.transaction {
+  // Контакти без повідомлень у списку чатів: порожньо, доки людина не вирішила
+
+  private var hasRoster = false
+  private val showsContacts get() = store.option(SHOW_CONTACTS)?.toBoolean()
+
+  private fun unlisted() = store.peers().filter { it.inRoster && it.kind == Store.PERSON && it.id != me.id && store.chat(it.id)?.listed != true }
+
+  private fun list(contacts: List<PeerRow>) = contacts.forEach { ensureChat(it.id); store.setListed(it.id, true); emitPosition(it.id) }
+
+  private fun showContacts(isEnabled: Boolean) {
+    store.transaction {
+      store.setOption(SHOW_CONTACTS, isEnabled.toString())
+      if (isEnabled) list(unlisted())
+      // Порожні чати зникають, а розпочаті й закріплені лишаються
+      else store.chats().filter { it.listed && it.id > 0 && it.pinned == 0 && it.draft.isEmpty() && store.peer(it.id)!!.inRoster && store.lastMessage(it.id) == null }
+        .forEach { store.setListed(it.id, false); emitPosition(it.id) }
+    }
+    updateCounters()
+  }
+
+  /** Лише коли історію вже отримано: інакше чатів здавалося б менше, ніж є. */
+  private fun offerContacts() {
+    if (!hasRoster || !isSynced || showsContacts != null) return
+    unlisted().size.takeIf { it > 0 }?.let { emit(UpdateContactsFound(it)) }
+  }
+
+  override fun onRoster(items: List<RosterItem>) {
+    saveRoster(items)
+    hasRoster = true
+    offerContacts()
+  }
+
+  private fun saveRoster(items: List<RosterItem>) = store.transaction {
+    val added = ArrayList<Long>()
     val present = HashSet<String>()
     for (item in items) {
       present.add(item.jid)
@@ -305,6 +338,7 @@ class Account(
       if (old.id !in knownUsers || !old.inRoster || old.name != item.name || old.subscribed != item.subscribed) {
         store.setRoster(old.id, item.name, true, item.subscribed)
         onPeerChanged(old)
+        if (!old.inRoster) added += old.id
       }
       // Ми самі просили підписку в цього контакту, тож і його запит приймаємо
       if (old.asksSubscription) approve(old)
@@ -315,7 +349,8 @@ class Account(
         onPeerChanged(peer)
       }
     }
-    if (folders.ids.isNotEmpty()) updateCounters()
+    if (showsContacts == true && added.isNotEmpty()) list(unlisted().filter { it.id in added })
+    if (folders.ids.isNotEmpty() || showsContacts == true && added.isNotEmpty()) updateCounters()
   }
 
   private fun onPeerChanged(old: PeerRow) {
@@ -352,7 +387,8 @@ class Account(
   private fun addContact(peer: PeerRow, name: String) {
     store.setRoster(peer.id, name, true, peer.subscribed)
     onPeerChanged(peer)
-    if (folders.ids.isNotEmpty()) updateCounters()
+    if (showsContacts == true && !peer.inRoster) list(listOf(store.peer(peer.id)!!))
+    if (folders.ids.isNotEmpty() || showsContacts == true) updateCounters()
     transport?.addContact(peer.jid, name)
     if (peer.asksSubscription) approve(peer)
   }
@@ -1275,6 +1311,7 @@ class Account(
     val waiting = afterSync.toList()
     afterSync.clear()
     waiting.forEach { it() }
+    offerContacts()
   }
 
   /** Історія чату; коли місцева закінчилася, відповідь чекає на сторінку з архіву. */
@@ -1773,7 +1810,8 @@ class Account(
       else if (key == null) invalid("You have no OpenPGP key yet")
       else TdApi.Messages(1, arrayOf(send(q.chatId, PgpCrypto.publicText(key).trim())))
     }
-    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true")
+    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true", showsContacts == true)
+    is SetShowContacts -> { showContacts(q.isEnabled); TdApi.Ok() }
     is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; knownChats.toList().forEach(::showEncryption); flushPending(); TdApi.Ok() }
     is TdApi.GetScopeNotificationSettings -> scopeSettings(q.scope)
     is TdApi.SetScopeNotificationSettings -> {
@@ -1930,6 +1968,7 @@ class Account(
     private const val ENCRYPT = "omemo"
     private const val MAX_KEY_FILE = 1024L * 1024
     private val KEY_FILES = setOf("asc", "gpg", "pgp", "key")
+    private const val SHOW_CONTACTS = "show_contacts"
     private const val AVATAR_OPEN = "avatar_open"
     private const val ARCHIVE_LAST = "archive_last"
     private const val ARCHIVE_TIME = "archive_time"

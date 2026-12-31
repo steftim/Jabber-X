@@ -1563,7 +1563,13 @@
   <string name="XmppCertificateTrust">Trust</string>
   <string name="XmppContactName">Name (optional)</string>
   <string name="XmppContactHint">The contact will be asked to share the online status with you. You can write a message right away.\n\nThe address of a group works here too: you will join it.</string>
-  <string name="XmppPrivacy">Encryption and avatar</string>
+  <string name="XmppPrivacy">Contacts, avatar and encryption</string>
+  <string name="XmppShowContacts">Show contacts as chats</string>
+  <string name="XmppShowContactsInfo">Contacts you have no messages with are also in the list of chats. New contacts appear there on their own.</string>
+  <string name="XmppContactsFound_one">%1$s contact from the server is not in the list of chats. Show it there?</string>
+  <string name="XmppContactsFound_other">%1$s contacts from the server are not in the list of chats. Show them there?</string>
+  <string name="XmppContactsFoundShow">Show as chats</string>
+  <string name="XmppContactsFoundSkip">Not now</string>
   <string name="XmppEncryption">Encryption</string>
   <string name="XmppEncryptionOn">On</string>
   <string name="XmppEncryptionOff">Off</string>

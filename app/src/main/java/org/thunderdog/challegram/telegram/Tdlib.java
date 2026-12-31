@@ -6898,6 +6898,23 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return encryptedChats.containsKey(chatId);
   }
 
+  private volatile int foundContacts;
+
+  /** Скільки контактів запропонувати показати в списку чатів; питання ставиться один раз. */
+  public int takeFoundContacts () {
+    int count = foundContacts;
+    foundContacts = 0;
+    return count;
+  }
+
+  public void showContactsAsChats (boolean show) {
+    send(new jabberx.core.SetShowContacts(show), (ok, error) -> {
+      if (error != null) {
+        UI.showError(error);
+      }
+    });
+  }
+
   /** Одне зі значень {@link jabberx.core.ChatEncryption}. */
   public int chatEncryption (long chatId) {
     Integer mode = encryptedChats.get(chatId);
@@ -10407,6 +10424,11 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
       }
       case jabberx.core.UpdateNewKeys.CONSTRUCTOR: {
         listeners.updateNewKeys((jabberx.core.UpdateNewKeys) update);
+        break;
+      }
+      case jabberx.core.UpdateContactsFound.CONSTRUCTOR: {
+        foundContacts = ((jabberx.core.UpdateContactsFound) update).count;
+        listeners.updateContactsFound();
         break;
       }
       case jabberx.core.UpdateCannotEncrypt.CONSTRUCTOR: {
