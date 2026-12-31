@@ -16,7 +16,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
+import androidx.core.app.AlarmManagerCompat;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 
 import org.thunderdog.challegram.Log;
@@ -96,7 +98,7 @@ public class ConnectionService extends Service {
     startForeground(NOTIFICATION_ID, createNotification());
     AppContext.init(getApplicationContext());
     if (!wakeUpAccounts()) {
-      stopForeground(STOP_FOREGROUND_REMOVE);
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
       stopSelf();
       return START_NOT_STICKY;
     }
@@ -121,7 +123,7 @@ public class ConnectionService extends Service {
   }
 
   private Notification createNotification () {
-    NotificationManager manager = getSystemService(NotificationManager.class);
+    NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       NotificationChannel channel = new NotificationChannel(CHANNEL_ID, Lang.getString(R.string.XmppConnectionChannel), NotificationManager.IMPORTANCE_MIN);
       channel.setShowBadge(false);
@@ -144,7 +146,7 @@ public class ConnectionService extends Service {
 
   private static void scheduleCheck (Context context) {
     AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-    alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + (canSleep ? SLEEP_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS), checkIntent(context));
+    AlarmManagerCompat.setAndAllowWhileIdle(alarms, AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + (canSleep ? SLEEP_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS), checkIntent(context));
   }
 
   @Override

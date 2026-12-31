@@ -54,7 +54,7 @@ object Core {
   @JvmStatic
   fun initialize(context: Context, listener: AccountsListener) {
     AndroidSmackInitializer.initialize(context)
-    wakeLock = context.getSystemService(PowerManager::class.java)
+    wakeLock = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
       ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jabberx:connection")
       ?.apply { setReferenceCounted(false) }
     CoreThread.post { this.listener = listener }
