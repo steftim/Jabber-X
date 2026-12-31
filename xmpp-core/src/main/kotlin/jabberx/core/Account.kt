@@ -1402,8 +1402,8 @@ class Account(
     muteFor = muteFor(c.muteUntil)
     useDefaultSound = true
     soundId = DEFAULT_SOUND
-    useDefaultShowPreview = true
-    showPreview = true
+    useDefaultShowPreview = c.useDefaultPreview
+    showPreview = c.showPreview
     useDefaultMuteStories = true
     useDefaultStorySound = true
     storySoundId = DEFAULT_SOUND
@@ -1417,6 +1417,9 @@ class Account(
   internal fun isMuted(c: ChatRow) =
     if (c.useDefaultMute) scopeSettings(scopeOf(c.id)).muteFor > 0 else muteFor(c.muteUntil) > 0
 
+  private fun showsPreview(chatId: Long) =
+    store.chat(chatId)?.takeIf { !it.useDefaultPreview }?.showPreview ?: scopeSettings(scopeOf(chatId)).showPreview
+
   private fun groupId(chatId: Long) = (Math.abs(chatId) and 0xfffff).toInt()
   private fun chatOfGroup(groupId: Int): Long {
     val person = (me.id and 0xfffffL.inv()) or groupId.toLong()
@@ -1424,7 +1427,7 @@ class Account(
   }
 
   private fun notification(m: MessageRow) = TdApi.Notification(
-    m.notificationId, m.date, false, TdApi.NotificationTypeNewMessage(message(m), scopeSettings(scopeOf(m.chatId)).showPreview)
+    m.notificationId, m.date, false, TdApi.NotificationTypeNewMessage(message(m), showsPreview(m.chatId))
   )
 
   internal fun updateNotification(m: MessageRow) {
@@ -1780,6 +1783,7 @@ class Account(
     }
     is TdApi.SetChatNotificationSettings -> withChat(q.chatId) {
       store.setMute(it.id, q.notificationSettings.useDefaultMuteFor, muteUntil(q.notificationSettings.muteFor))
+      store.setPreview(it.id, q.notificationSettings.useDefaultShowPreview, q.notificationSettings.showPreview)
       emit(TdApi.UpdateChatNotificationSettings(it.id, chatSettings(store.chat(it.id)!!)))
       updateCounters()
     }

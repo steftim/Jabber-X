@@ -47,6 +47,8 @@ class ChatRow(
   val cleared: Long,
   /** Шифрування: 1 увімкнено, 0 вимкнено користувачем, -1 ще не вирішено. */
   val encryption: Int,
+  /** Чи показувати текст у сповіщеннях; власний вибір діє, коли [useDefaultPreview] вимкнено. */
+  val useDefaultPreview: Boolean, val showPreview: Boolean,
 )
 
 class MessageRow(
@@ -171,6 +173,10 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE pgp_secret(one INTEGER PRIMARY KEY CHECK(one=1), record BLOB NOT NULL)")
       execSQL("CREATE TABLE pgp_keys(jid TEXT NOT NULL, device INTEGER NOT NULL, fingerprint TEXT NOT NULL, record BLOB NOT NULL, trust INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(jid, device)) WITHOUT ROWID")
       version = 8
+    }
+    if (version < 9) inTransaction {
+      for (c in listOf("default_preview", "preview")) execSQL("ALTER TABLE chats ADD COLUMN $c INTEGER NOT NULL DEFAULT 1")
+      version = 9
     }
   }
 
@@ -303,6 +309,7 @@ class Store(private val file: File) {
   private fun chatOf(c: Cursor) = ChatRow(
     c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4) != 0, c.getInt(5), c.getString(6), c.getInt(7),
     c.getInt(8) != 0, c.getLong(9), c.getInt(10) != 0, c.getLong(11), c.getString(12), c.getInt(13) != 0, c.getLong(14), c.getInt(15),
+    c.getInt(16) != 0, c.getInt(17) != 0,
   )
 
   fun chats() = list("SELECT $CHAT FROM chats", map = ::chatOf)
@@ -320,6 +327,7 @@ class Store(private val file: File) {
   fun setMarkedUnread(id: Long, marked: Boolean) = run("UPDATE chats SET marked=? WHERE id=?", marked.int, id)
   fun setPinned(id: Long, pinned: Int) = run("UPDATE chats SET pinned=? WHERE id=?", pinned, id)
   fun setDraft(id: Long, text: String, date: Int) = run("UPDATE chats SET draft=?, draft_date=? WHERE id=?", text, date, id)
+  fun setPreview(id: Long, useDefault: Boolean, show: Boolean) = run("UPDATE chats SET default_preview=?, preview=? WHERE id=?", useDefault.int, show.int, id)
   fun setMute(id: Long, useDefault: Boolean, until: Long) = run("UPDATE chats SET default_mute=?, mute_until=? WHERE id=?", useDefault.int, until, id)
 
   // Повідомлення
@@ -625,7 +633,7 @@ class Store(private val file: File) {
 
     private const val PEER = "id,jid,name,in_roster,subscribed,asks,last_seen,kind,nick,avatar"
     private const val ROOM_COLUMNS = "id,nick,password,wanted,bookmarked,affiliation,description,archive_last,has_archive"
-    private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared,encryption"
+    private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared,encryption,default_preview,preview"
     private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service,edited,reply_id,reply_to,quote,occupant,plain,encryption,signer"
 
     private val Boolean.int get() = if (this) 1 else 0

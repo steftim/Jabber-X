@@ -1765,6 +1765,21 @@ class AccountTest {
     assertNull(draft())
   }
 
+  @Test fun previewChoiceOfChatIsRemembered() {
+    signIn(); receive(BOB, "m1", "1")
+    val c = chat(BOB)
+    request(TdApi.SetChatNotificationSettings(c.id, c.notificationSettings.apply { useDefaultShowPreview = false; showPreview = false }))
+    receive(BOB, "m2", "таємниця")
+    fun shown() = (seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }.addedNotifications.last().type as TdApi.NotificationTypeNewMessage).showPreview
+    assertFalse(shown())
+    request(TdApi.Close()); open()
+    val kept = chat(BOB).notificationSettings
+    assertFalse(kept.useDefaultShowPreview); assertFalse(kept.showPreview)
+    request(TdApi.SetChatNotificationSettings(c.id, kept.apply { useDefaultShowPreview = true }))
+    receive(BOB, "m3", "3")
+    assertTrue(shown())
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")
