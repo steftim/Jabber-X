@@ -254,8 +254,8 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     }
   }
 
-  fun retract(node: String, item: String) =
-    ask(null, IQ.Type.set, "pubsub", PUBSUB, "<retract node='$node' notify='true'><item id='${esc(item)}'/></retract>") { _, _ -> }
+  fun retract(node: String, item: String, done: (String?) -> Unit = {}) =
+    ask(null, IQ.Type.set, "pubsub", PUBSUB, "<retract node='$node' notify='true'><item id='${esc(item)}'/></retract>") { _, error -> done(error) }
 
   fun deleteNode(node: String) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner", "<delete node='$node'/>") { _, _ -> }
 
@@ -298,7 +298,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       (if (b.password.isEmpty()) "" else "<password>${esc(b.password)}</password>") + "</conference>",
     options("persist_items" to "true", "max_items" to "max", "send_last_published_item" to "never", "access_model" to "whitelist"), done)
 
-  fun removeBookmark(room: String) = retract(BOOKMARKS, room)
+  fun removeBookmark(room: String, done: (String?) -> Unit) = retract(BOOKMARKS, room, done)
 
   private fun onEvent(from: String, event: EventElement) {
     val list = event.event as? ItemsExtension ?: return

@@ -367,8 +367,7 @@ internal class Groups(private val a: Account) {
     l.occupants.clear()
     l.members.clear()
     store.setRoomWanted(id, false)
-    if (store.room(id)!!.bookmarked) transport?.removeBookmark(jid(id))
-    store.setRoomBookmarked(id, false)
+    if (store.room(id)!!.bookmarked) removeBookmark(id)
     a.failPending(id, "You are not in the group")
     if (message != null) a.addService(id, message)
     membersChanged(id)
@@ -426,12 +425,18 @@ internal class Groups(private val a: Account) {
   }
 
   /** Створює запис кімнати й чат, але ще не приєднується. */
+  private fun want(id: Long) {
+    // Недороблений вихід скасовано: після входу закладка збережеться знову
+    if (!store.room(id)!!.wanted) store.setRoomBookmarked(id, false)
+    store.setRoomWanted(id, true)
+  }
+
   private fun register(room: String, name: String, password: String = "", nick: String = ""): Long {
     val peer = store.ensurePeer(room, Store.ROOM)
     store.createRoom(peer.id, nick.ifEmpty { Address.local(a.me.jid) })
     if (password.isNotEmpty()) store.setRoomPassword(peer.id, password)
     if (name.isNotEmpty() && peer.name.isEmpty()) store.setName(peer.id, name)
-    store.setRoomWanted(peer.id, true)
+    want(peer.id)
     a.ensureChat(peer.id)
     announce(peer.id)
     return peer.id
@@ -447,11 +452,19 @@ internal class Groups(private val a: Account) {
     })
   }
 
+  /** Закладка кімнати, з якої вийшли, лишається позначеною, доки сервер не підтвердить, що її прибрано. */
+  private fun removeBookmark(id: Long) = transport?.removeBookmark(jid(id), a.later { error ->
+    if (error == null && store.room(id)?.wanted == false) store.setRoomBookmarked(id, false)
+  })
+
   fun onBookmarks(list: List<Bookmark>, isAll: Boolean) {
     for (b in list) {
       val id = idOf(b.room)
       val isWanted = id != null && store.room(id)!!.wanted
-      if (b.autojoin && !isWanted) {
+      if (!isWanted && id != null && store.room(id)!!.bookmarked) {
+        // Вихід ще не дійшов до сервера: це не запрошення повернутися
+        if (b.autojoin) removeBookmark(id) else store.setRoomBookmarked(id, false)
+      } else if (b.autojoin && !isWanted) {
         val added = register(b.room, b.name, b.password, b.nick)
         store.setRoomBookmarked(added, true)
         join(added)
@@ -463,6 +476,7 @@ internal class Groups(private val a: Account) {
     }
     if (isAll) {
       val present = list.map { it.room }.toSet()
+      store.rooms().filter { !it.wanted && it.bookmarked && jid(it.id) !in present }.forEach { store.setRoomBookmarked(it.id, false) }
       // Зникла, поки нас не було: вийшли на іншому пристрої
       store.rooms().filter { it.wanted && it.bookmarked && jid(it.id) !in present }.forEach { leaveQuietly(it.id) }
     }
@@ -470,7 +484,9 @@ internal class Groups(private val a: Account) {
 
   fun onBookmarkRemoved(room: String) {
     val id = idOf(room) ?: return
-    if (store.room(id)!!.let { it.wanted && it.bookmarked }) leaveQuietly(id)
+    val r = store.room(id)!!
+    if (!r.bookmarked) return
+    if (r.wanted) leaveQuietly(id) else store.setRoomBookmarked(id, false)
   }
 
   private fun leaveQuietly(id: Long) {
@@ -526,7 +542,7 @@ internal class Groups(private val a: Account) {
 
   fun rejoin(id: Long, done: (String) -> Unit) {
     if (isJoined(id)) return done("")
-    store.setRoomWanted(id, true)
+    want(id)
     announce(id)
     live(id).waiting.add(done)
     join(id)

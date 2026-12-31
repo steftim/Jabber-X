@@ -227,7 +227,7 @@ interface Transport {
   fun destroyRoom(room: String, done: (String?) -> Unit)
   fun invite(room: String, jid: String, password: String)
   fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit)
-  fun removeBookmark(room: String)
+  fun removeBookmark(room: String, done: (String?) -> Unit)
   fun fetchAvatar(key: String, done: (ByteArray?) -> Unit)
   /** null прибирає аватар. [isOpen]: чи видно його не лише контактам; null: як було. */
   fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit)

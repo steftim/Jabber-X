@@ -20,6 +20,8 @@ class AccountTest {
   /** Архів сервера спільний для всіх з'єднань тесту. */
   private val archive = CopyOnWriteArrayList<ChatMessage>()
   private var oldest = 0
+  /** Сервер не прибирає закладок. */
+  @Volatile private var keepsBookmarks = false
   @Volatile private var isArchiveSilent = false
 
   private inner class FakeTransport(val credentials: Credentials, val listener: TransportListener) : Transport {
@@ -103,7 +105,7 @@ class AccountTest {
     override fun destroyRoom(room: String, done: (String?) -> Unit) = done(null)
     override fun invite(room: String, jid: String, password: String) { invited.add(jid) }
     override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) { bookmarked.add(bookmark); done(null) }
-    override fun removeBookmark(room: String) { unbookmarked.add(room) }
+    override fun removeBookmark(room: String, done: (String?) -> Unit) { unbookmarked.add(room); done(if (keepsBookmarks) "remote-server-timeout" else null) }
     override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = done(if (key.endsWith(":private")) null else key.toByteArray())
     override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) = done(null)
     @Volatile var isAvatarOpen: Boolean? = null
@@ -1854,6 +1856,35 @@ class AccountTest {
       sizes += page.messages.size; from = page.nextFromMessageId
     } while (from != 0L)
     assertEquals(40, sizes.sum())
+  }
+
+  @Test fun leavingIsNotUndoneByOldBookmark() {
+    signIn(); val c = chat(ROOM)
+    val saved = listOf(Bookmark(ROOM, "", "alice", "", true))
+    keepsBookmarks = true
+    request(TdApi.LeaveChat(c.id))
+    val joins = transport.joins.size
+    transport.listener.onBookmarks(saved, true); settle()
+    assertEquals(joins, transport.joins.size)
+    request(TdApi.Close()); open()
+    keepsBookmarks = false
+    transport.listener.onBookmarks(saved, true); settle()
+    assertEquals(0, transport.joins.size)
+    assertEquals(listOf(ROOM), transport.unbookmarked)
+    // Прибрано; тепер така закладка означає, що людина повернулася з іншого пристрою
+    transport.listener.onBookmarks(saved, false); settle()
+    assertEquals(1, transport.joins.size)
+  }
+
+  @Test fun returningAfterUnfinishedLeavingSavesBookmark() {
+    signIn(); val c = chat(ROOM)
+    keepsBookmarks = true
+    request(TdApi.LeaveChat(c.id))
+    val saved = transport.bookmarked.size
+    assertEquals(c.id, chat(ROOM).id)
+    assertEquals(saved + 1, transport.bookmarked.size)
+    transport.listener.onBookmarks(listOf(Bookmark(ROOM, "", "alice", "", true)), true); settle()
+    assertEquals(1, transport.unbookmarked.size)
   }
 
   @Test fun logOutErasesEverything() {

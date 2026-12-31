@@ -456,7 +456,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun destroyRoom(room: String, done: (String?) -> Unit) = run("destroyRoom", { done(it) }) { rooms.destroy(room, done) }
   override fun invite(room: String, jid: String, password: String) = run("invite") { rooms.invite(room, jid, password) }
   override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) = run("saveBookmark", { done(it) }) { rooms.saveBookmark(bookmark, done) }
-  override fun removeBookmark(room: String) = run("removeBookmark") { rooms.removeBookmark(room) }
+  override fun removeBookmark(room: String, done: (String?) -> Unit) = run("removeBookmark", { done(it) }) { rooms.removeBookmark(room, done) }
   override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = run("fetchAvatar", { done(null) }) { rooms.fetchAvatar(key, done) }
   override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) =
     run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, isOpen, done) }
