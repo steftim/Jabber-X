@@ -55,8 +55,7 @@ object SyncFunctions {
       "commit_hash" -> TdApi.OptionValueString(Session.COMMIT)
       else -> null
     }
-    // Мовні пакети Telegram не використовуються: рядки беруться з ресурсів застосунку
-    is TdApi.GetLanguagePackString -> TdApi.Error(404, "Not Found")
+    is TdApi.GetLanguagePackString -> Languages.string(query.languagePackDatabasePath.orEmpty(), query.languagePackId.orEmpty(), query.key.orEmpty())
     is TdApi.GetPushReceiverId -> TdApi.Error(404, "Push is not used")
     else -> null
   }

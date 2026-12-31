@@ -42,6 +42,8 @@ class Session(private val updates: Receiver) {
       reply.receive(TdApi.Error(500, "Request aborted"))
       return
     }
+    // Мову можна вибрати ще до входу
+    Languages.handle(query)?.let { reply.receive(it); return }
     when (query) {
       is TdApi.SetAlarm ->
         if (query.seconds <= 0.0) {
@@ -67,6 +69,7 @@ class Session(private val updates: Receiver) {
       is TdApi.GetOption -> reply.receive(options[query.name] ?: TdApi.OptionValueEmpty())
       is TdApi.SetOption -> {
         setOption(query.name, query.value ?: TdApi.OptionValueEmpty())
+        if (query.name == "language_pack_database_path") (query.value as? TdApi.OptionValueString)?.value?.let(Languages::open)
         account?.onOption(query.name, query.value)
         reply.receive(TdApi.Ok())
       }
