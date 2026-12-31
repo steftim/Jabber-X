@@ -56,6 +56,12 @@ class MessageRow(
   val media: Media?,
   /** Не повідомлення людини, а подія, яку показує сам застосунок. */
   val service: Boolean,
+  /** Час останнього виправлення або 0. */
+  val editMillis: Long = 0,
+  /** На яке повідомлення це відповідь; саме воно може бути й не завантаженим. */
+  val replyId: String = "", val replyTo: String = "", val quote: String = "",
+  val occupant: String = "",
+  val isPlain: Boolean = false,
 )
 
 /**
@@ -108,6 +114,18 @@ class Store(private val file: File) {
       execSQL("CREATE INDEX messages_kind ON messages(chat_id, kind, id) WHERE kind<>''")
       execSQL("CREATE INDEX messages_file ON messages(file) WHERE file<>0")
       version = 3
+    }
+    if (version < 4) inTransaction {
+      for (c in listOf("edited INTEGER NOT NULL DEFAULT 0", "reply_id TEXT NOT NULL DEFAULT ''", "reply_to TEXT NOT NULL DEFAULT ''",
+        "quote TEXT NOT NULL DEFAULT ''", "occupant TEXT NOT NULL DEFAULT ''", "plain INTEGER NOT NULL DEFAULT 0")) execSQL("ALTER TABLE messages ADD COLUMN $c")
+      // Реакції посилаються на номер зі станзи, тож можуть з'явитися раніше за саме повідомлення
+      execSQL("CREATE TABLE reactions(chat_id INTEGER NOT NULL, target TEXT NOT NULL, sender INTEGER NOT NULL, emojis TEXT NOT NULL, millis INTEGER NOT NULL, PRIMARY KEY(chat_id, target, sender)) WITHOUT ROWID")
+      // Виправлення має власний номер, і деякі клієнти далі посилаються на нього
+      execSQL("CREATE TABLE aliases(chat_id INTEGER NOT NULL, alias TEXT NOT NULL, stanza_id TEXT NOT NULL, PRIMARY KEY(chat_id, alias)) WITHOUT ROWID")
+      execSQL("CREATE INDEX aliases_stanza ON aliases(chat_id, stanza_id)")
+      execSQL("CREATE TABLE waiting(chat_id INTEGER NOT NULL, target TEXT NOT NULL, retraction INTEGER NOT NULL, outgoing INTEGER NOT NULL, sender INTEGER NOT NULL, occupant TEXT NOT NULL, moderated INTEGER NOT NULL, millis INTEGER NOT NULL, text TEXT NOT NULL, media TEXT NOT NULL, plain INTEGER NOT NULL, aliases TEXT NOT NULL, PRIMARY KEY(chat_id, target, millis, sender, retraction)) WITHOUT ROWID")
+      execSQL("CREATE TABLE outbox(chat_id INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, stanza_id TEXT NOT NULL, value TEXT NOT NULL, before TEXT NOT NULL, PRIMARY KEY(chat_id, kind, target))")
+      version = 4
     }
   }
 
@@ -202,6 +220,7 @@ class Store(private val file: File) {
   private fun fileOf(c: Cursor) = FileRow(c.getInt(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4), c.getString(5))
   fun file(id: Int) = one("SELECT id,url,path,size,name,mime FROM files WHERE id=?", id, map = ::fileOf)
   fun fileByUrl(url: String) = one("SELECT id,url,path,size,name,mime FROM files WHERE url=? AND url<>''", url, map = ::fileOf)
+  fun fileByPath(path: String) = one("SELECT id,url,path,size,name,mime FROM files WHERE path=?", path, map = ::fileOf)
   fun addFile(url: String, path: String, size: Long, name: String, mime: String): FileRow {
     val id = db.insertOrThrow("files", null, ContentValues().apply {
       put("url", url); put("path", path); put("size", size); put("name", name); put("mime", mime)
@@ -249,10 +268,11 @@ class Store(private val file: File) {
     c.getLong(0), c.getLong(1), c.getString(2), c.getInt(3) != 0, c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getInt(8),
     c.getString(9), c.getInt(10) != 0, c.getInt(11) != 0,
     c.getLong(12), Media.fromJson(c.getString(13)), c.getInt(14) != 0,
+    c.getLong(15), c.getString(16), c.getString(17), c.getString(18), c.getString(19), c.getInt(20) != 0,
   )
 
   /** Додає повідомлення і повертає його; номер підбирається вільний, від часу [millis] уперед або, з [backwards], назад. */
-  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false, sender: Long = 0, media: Media? = null, service: Boolean = false): MessageRow {
+  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false, sender: Long = 0, media: Media? = null, service: Boolean = false, reply: Reply? = null, occupant: String = "", isPlain: Boolean = false): MessageRow {
     var time = millis
     while (one("SELECT 1 FROM messages WHERE chat_id=? AND id BETWEEN ? AND ?", chatId, time shl 20, (time shl 20) + 1) { 1 } != null) time += if (backwards) -1 else 1
     val id = (time shl 20) or (if (state == PENDING) 1L else 0L)
@@ -261,6 +281,8 @@ class Store(private val file: File) {
       put("date", date); put("text", text); put("notification_id", notificationId)
       put("archive_id", archiveId); put("markable", markable.int); put("sender", sender); put("service", service.int)
       put("kind", media?.kind?.name.orEmpty()); put("file", media?.file ?: 0); put("media", media?.toJson().orEmpty())
+      put("reply_id", reply?.id.orEmpty()); put("reply_to", reply?.to.orEmpty()); put("quote", reply?.quote.orEmpty())
+      put("occupant", occupant); put("plain", isPlain.int)
     })
     return message(chatId, id)!!
   }
@@ -273,7 +295,7 @@ class Store(private val file: File) {
       one("SELECT $MESSAGE FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?", m.archiveId, chatId, map = ::messageOf)?.let { return it }
     }
     if (m.stanzaId.isEmpty()) return null
-    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND text=?", m.stanzaId, chatId, outgoing.int, m.body, map = ::messageOf)
+    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0)", m.stanzaId, chatId, outgoing.int, m.body, map = ::messageOf)
   }
 
   fun isDeleted(chatId: Long, m: ChatMessage) =
@@ -286,8 +308,54 @@ class Store(private val file: File) {
     run("UPDATE messages SET kind=?, file=?, media=? WHERE chat_id=? AND id=?", media.kind.name, media.file, media.toJson(), m.chatId, m.id)
   fun mediaMessages(chatId: Long) = list("SELECT $MESSAGE FROM messages WHERE chat_id=? AND kind<>''", chatId, map = ::messageOf)
   fun setDelivered(m: MessageRow) = run("UPDATE messages SET delivered=1 WHERE chat_id=? AND id=?", m.chatId, m.id)
-  fun byStanza(chatId: Long, outgoing: Boolean, stanzaId: String) =
-    one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? ORDER BY id DESC", stanzaId, chatId, outgoing.int, map = ::messageOf)
+  fun byStanza(chatId: Long, outgoing: Boolean, stanzaId: String) = byRef(chatId, stanzaId).firstOrNull { it.outgoing == outgoing }
+
+  // Зв'язки між повідомленнями
+
+  /** Повідомлення, на які посилається цей номер, нові спершу. Номери авторів можуть повторюватися. */
+  fun byRef(chatId: Long, id: String): List<MessageRow> {
+    if (id.isEmpty()) return emptyList()
+    fun find(id: String) = list("SELECT $MESSAGE FROM messages WHERE id IN (SELECT id FROM messages WHERE stanza_id=? AND chat_id=? UNION SELECT id FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?) AND chat_id=? ORDER BY id DESC",
+      id, chatId, id, chatId, chatId, map = ::messageOf)
+    return find(id).ifEmpty { one("SELECT stanza_id FROM aliases WHERE chat_id=? AND alias=?", chatId, id) { it.getString(0) }?.let(::find).orEmpty() }
+  }
+  fun addAlias(chatId: Long, alias: String, stanzaId: String) {
+    if (stanzaId.isNotEmpty() && alias != stanzaId) run("INSERT OR IGNORE INTO aliases VALUES(?,?,?)", chatId, alias, stanzaId)
+  }
+  fun setEdited(m: MessageRow, text: String, media: Media?, isPlain: Boolean, millis: Long) =
+    run("UPDATE messages SET text=?, kind=?, file=?, media=?, plain=?, edited=MAX(edited,?) WHERE chat_id=? AND id=?",
+      text, media?.kind?.name.orEmpty(), media?.file ?: 0, media?.toJson().orEmpty(), isPlain.int, millis, m.chatId, m.id)
+  fun isDeletedRef(chatId: Long, id: String) = one("SELECT 1 FROM deleted WHERE chat_id=? AND (stanza_id=? OR archive_id=?)", chatId, id, id) { 1 } != null
+
+  private fun reactionOf(c: Cursor) = ReactionRow(c.getString(0), c.getLong(1), c.getString(2).split('\n').filter { it.isNotEmpty() }, c.getLong(3))
+  fun reaction(chatId: Long, target: String, sender: Long) =
+    one("SELECT target,sender,emojis,millis FROM reactions WHERE chat_id=? AND target=? AND sender=?", chatId, target, sender, map = ::reactionOf)
+  fun setReaction(chatId: Long, target: String, sender: Long, emojis: List<String>, millis: Long) =
+    run("INSERT OR REPLACE INTO reactions VALUES(?,?,?,?,?)", chatId, target, sender, emojis.joinToString("\n"), millis)
+  fun reactions(m: MessageRow) = list("SELECT target,sender,emojis,millis FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (?,?) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id=?))",
+    m.chatId, m.stanzaId, m.archiveId, m.chatId, m.stanzaId, map = ::reactionOf)
+
+  fun addWaiting(w: WaitingRow) = run("INSERT OR REPLACE INTO waiting VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", w.chatId, w.target, w.isRetraction.int, w.outgoing.int, w.sender,
+    w.occupant, w.isModerated.int, w.millis, w.text, w.media?.toJson().orEmpty(), w.isPlain.int, w.aliases.joinToString("\n"))
+  /** Віддає і прибирає все, що чекало на це повідомлення. */
+  fun takeWaiting(m: MessageRow): List<WaitingRow> {
+    val found = list("SELECT chat_id,target,retraction,outgoing,sender,occupant,moderated,millis,text,media,plain,aliases FROM waiting WHERE chat_id=? AND target<>'' AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId) { c ->
+      WaitingRow(c.getLong(0), c.getString(1), c.getInt(2) != 0, c.getInt(3) != 0, c.getLong(4), c.getString(5), c.getInt(6) != 0, c.getLong(7),
+        c.getString(8), Media.fromJson(c.getString(9)), c.getInt(10) != 0, c.getString(11).split('\n').filter { it.isNotEmpty() })
+    }
+    if (found.isNotEmpty()) run("DELETE FROM waiting WHERE chat_id=? AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId)
+    return found
+  }
+
+  private fun outboxOf(c: Cursor) = OutboxRow(c.getLong(0), OutboxRow.Kind.valueOf(c.getString(1)), c.getString(2), c.getString(3), c.getString(4), c.getString(5))
+  fun outbox() = list("SELECT chat_id,kind,target,stanza_id,value,before FROM outbox ORDER BY rowid", map = ::outboxOf)
+  fun outbox(chatId: Long, kind: OutboxRow.Kind, target: String) =
+    one("SELECT chat_id,kind,target,stanza_id,value,before FROM outbox WHERE chat_id=? AND kind=? AND target=?", chatId, kind, target, map = ::outboxOf)
+  fun outbox(stanzaId: String) = one("SELECT chat_id,kind,target,stanza_id,value,before FROM outbox WHERE stanza_id=?", stanzaId, map = ::outboxOf)
+  fun setOutbox(o: OutboxRow) = run("INSERT OR REPLACE INTO outbox VALUES(?,?,?,?,?,?)", o.chatId, o.kind.name, o.target, o.stanzaId, o.value, o.before)
+  fun removeOutbox(stanzaId: String) = run("DELETE FROM outbox WHERE stanza_id=?", stanzaId)
+  fun forgetOutbox(chatId: Long, targets: List<String>) = targets.forEach { run("DELETE FROM outbox WHERE chat_id=? AND target=?", chatId, it) }
+  fun clearOutbox(chatId: Long) = run("DELETE FROM outbox WHERE chat_id=?", chatId)
   fun firstUnread(chatId: Long) =
     one("SELECT m.id FROM messages m JOIN chats c ON c.id=m.chat_id WHERE m.chat_id=? AND m.outgoing=0 AND m.id>c.read_in ORDER BY m.id LIMIT 1", chatId) { it.getLong(0) }
   /** Останнє прочитане повідомлення, про яке співрозмовник просив повідомити. */
@@ -333,7 +401,7 @@ class Store(private val file: File) {
     db.rawQuery("SELECT $MESSAGE FROM messages WHERE $where", args.map { it.toString() }.toTypedArray()).use { c ->
       while (found.size < limit && c.moveToNext()) {
         val row = messageOf(c)
-        val text = if (row.media != null) file(row.media.file)?.name.orEmpty() else row.text
+        val text = if (row.media != null) file(row.media.file)?.name.orEmpty() else if (row.service) row.text else Styling.decode(row.text, row.isPlain).text
         if (text.contains(query, ignoreCase = true) && left-- <= 0) found += row
       }
     }
@@ -356,14 +424,20 @@ class Store(private val file: File) {
     return message(m.chatId, m.id)!!
   }
 
+  private fun deleteLinks(chatId: Long, ids: String, vararg args: Any) {
+    run("DELETE FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (SELECT stanza_id $ids) OR target IN (SELECT archive_id $ids) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)))", chatId, *args, *args, chatId, *args)
+    run("DELETE FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)", chatId, *args)
+  }
+
   fun deleteMessage(chatId: Long, id: Long) {
+    deleteLinks(chatId, "FROM messages WHERE chat_id=? AND id=?", chatId, id)
     run("INSERT OR IGNORE INTO deleted SELECT chat_id,stanza_id,archive_id FROM messages WHERE chat_id=? AND id=? AND (stanza_id<>'' OR archive_id<>'')", chatId, id)
     run("DELETE FROM messages WHERE chat_id=? AND id=?", chatId, id)
   }
   fun clearHistory(chatId: Long): LongArray {
     val ids = list("SELECT id FROM messages WHERE chat_id=?", chatId) { it.getLong(0) }.toLongArray()
     run("UPDATE chats SET cleared=MAX(cleared,?), archive_done=1 WHERE id=?", (ids.maxOrNull() ?: 0L) shr 20, chatId)
-    run("DELETE FROM messages WHERE chat_id=?", chatId)
+    for (table in listOf("messages", "reactions", "aliases", "waiting")) run("DELETE FROM $table WHERE chat_id=?", chatId)
     return ids
   }
 
@@ -404,7 +478,7 @@ class Store(private val file: File) {
     private const val PEER = "id,jid,name,in_roster,subscribed,asks,last_seen,kind,nick,avatar"
     private const val ROOM_COLUMNS = "id,nick,password,wanted,bookmarked,affiliation,description,archive_last,has_archive"
     private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared"
-    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service"
+    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service,edited,reply_id,reply_to,quote,occupant,plain"
 
     private val Boolean.int get() = if (this) 1 else 0
 

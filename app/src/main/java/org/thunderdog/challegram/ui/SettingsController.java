@@ -686,8 +686,6 @@ public class SettingsController extends ViewController<Void> implements
     }
 
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_devices, R.drawable.baseline_devices_other_24, R.string.Devices));
-    items.add(new ListItem(ListItem.TYPE_SEPARATOR));
 
     checkErrors(false);
 

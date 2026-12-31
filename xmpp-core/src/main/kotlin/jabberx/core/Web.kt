@@ -55,6 +55,7 @@ class HttpsWeb(certificate: String) : Web {
       progress(done, total)
       val n = from.read(buffer)
       if (n < 0) return done
+      progress(done, total) // скасоване завантаження не повинне дописувати у файл, який уже продовжує нове
       to.write(buffer, 0, n)
       done += n
     }

@@ -143,8 +143,6 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
 
       items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.SecurityTitle));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_sessions, R.drawable.baseline_devices_other_24, R.string.SessionsTitle));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_passcode, R.drawable.baseline_lock_24, R.string.PasscodeTitle));
       items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       if (SettingsPasskeysController.isAvailable(tdlib)) {

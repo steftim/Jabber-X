@@ -40,8 +40,9 @@ import java.security.MessageDigest
 import java.util.Date
 
 /** Запит із готовим вмістом. */
-private class RawIq(name: String, namespace: String, private val inner: String) : IQ(name, namespace) {
+private class RawIq(name: String, namespace: String, private val inner: String, private val id: String? = null) : IQ(name, namespace) {
   override fun getIQChildElementBuilder(xml: IQChildElementXmlStringBuilder): IQChildElementXmlStringBuilder {
+    xml.optAttribute("id", id)
     if (inner.isEmpty()) xml.setEmptyElement() else { xml.rightAngleBracket(); xml.append(inner) }
     return xml
   }
@@ -90,7 +91,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     val isSelf = MUCUser.Status.PRESENCE_TO_SELF_110 in user.status
     if (p.type == Presence.Type.available) {
       val item = user.item
-      listener.onOccupant(room, Occupant(nick, item?.jid?.asBareJid()?.toString().orEmpty(), rank(item?.affiliation), item?.role != MUCRole.visitor && item?.role != MUCRole.none))
+      listener.onOccupant(room, Occupant(nick, item?.jid?.asBareJid()?.toString().orEmpty(), rank(item?.affiliation), item?.role != MUCRole.visitor && item?.role != MUCRole.none, vCardHash(p)))
       if (isSelf && joining.remove(room)) listener.onRoomJoined(room, nick, MUCUser.Status.ROOM_CREATED_201 in user.status)
       return true
     }
@@ -188,6 +189,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       info.getIdentities("conference", "text").firstNotNullOfOrNull { it.name }.orEmpty(),
       form?.getField("muc#roominfo_description")?.firstValue.orEmpty(),
       info.containsFeature("urn:xmpp:mam:2"), info.containsFeature("muc_membersonly"), info.containsFeature("muc_passwordprotected"),
+      info.containsFeature(Annotations.MODERATE),
     )
   }
 
@@ -219,6 +221,9 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
 
   fun kick(room: String, nick: String, done: (String?) -> Unit) =
     ask(room, IQ.Type.set, "query", ADMIN, "<item role='none' nick='${esc(nick)}'/>") { _, e -> done(e) }
+
+  fun moderate(room: String, id: String, done: (String?) -> Unit) =
+    ask(RawIq("moderate", Annotations.MODERATE, "<retract xmlns='${Annotations.RETRACT}'/>", id), room, IQ.Type.set) { _, e -> done(e) }
 
   // Особисті вузли (PEP)
 
@@ -265,12 +270,15 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
 
   // Аватари
 
-  /** Старий спосіб: відбиток фото з vCard у присутності. Його ж мають кімнати. */
+  private fun vCardHash(p: Presence) =
+    (p.getExtensionElement("x", VCARD_UPDATE) as? StandardExtensionElement)?.getFirstElement("photo", VCARD_UPDATE)?.let { it.text.orEmpty().trim() }
+
+  /** Старий спосіб: відбиток фото з vCard у присутності. Його ж мають кімнати й учасники кімнат. */
   fun onVCardHash(p: Presence) {
-    val photo = (p.getExtensionElement("x", VCARD_UPDATE) as? StandardExtensionElement)?.getFirstElement("photo", VCARD_UPDATE) ?: return
+    val hash = vCardHash(p) ?: return
     if (MUCUser.from(p) != null) return
     val from = p.from?.asBareJid()?.toString() ?: return
-    listener.onAvatar(from, if (photo.text.isNullOrBlank()) "" else "vcard:$from:${photo.text.trim()}", true)
+    listener.onAvatar(from, if (hash.isEmpty()) "" else "vcard:$from:$hash", true)
   }
 
   fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) {
@@ -278,23 +286,30 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     val hash = key.substringAfterLast(':')
     val jid = key.substringAfter(':').substringBeforeLast(':')
     val check = { bytes: ByteArray? -> done(bytes?.takeIf { sha1(it).equals(hash, true) }) }
-    if (source == "vcard") {
-      ask(VCard(), jid, IQ.Type.get) { reply, _ -> check((reply as? VCard)?.avatar) }
-    } else {
+    val published = {
       ask(jid, IQ.Type.get, "pubsub", PUBSUB, "<items node='$DATA'><item id='${esc(hash)}'/></items>") { reply, _ ->
         val text = items(reply).firstOrNull()?.let(::tree)?.text
         check(try { text?.let { Base64.decode(it, Base64.DEFAULT) } } catch (_: IllegalArgumentException) { null })
       }
     }
+    if (source != "vcard") return published()
+    ask(VCard(), jid, IQ.Type.get) { reply, _ ->
+      val photo = (reply as? VCard)?.avatar
+      // Відбиток у присутності додає сервер, а в самій vCard фото може й не бути; в учасника кімнати вузлів немає
+      if (photo == null && '/' !in jid) published() else check(photo)
+    }
   }
 
   fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit) {
-    val open = options("access_model" to "presence")
-    if (image == null) return publish(METADATA, "current", "<metadata xmlns='$METADATA'/>", open, done)
-    val hash = sha1(image)
-    publish(DATA, hash, "<data xmlns='$DATA'>${Base64.encodeToString(image, Base64.NO_WRAP)}</data>", open) { error ->
-      if (error != null) return@publish done(error)
-      publish(METADATA, hash, "<metadata xmlns='$METADATA'><info bytes='${image.size}' id='$hash' type='image/jpeg' width='$width' height='$height'/></metadata>", open, done)
+    val hash = image?.let(::sha1)
+    // Вузол, який інший клієнт створив з іншим доступом, з нашою умовою не приймається: лишаємо доступ, вибраний раніше
+    fun send(node: String, item: String, content: String, then: () -> Unit) =
+      publish(node, item, content, options("access_model" to "presence")) { refused ->
+        if (refused == null) then() else publish(node, item, content, "") { error -> if (error == null) then() else done(error) }
+      }
+    if (image == null || hash == null) return send(METADATA, "current", "<metadata xmlns='$METADATA'/>") { done(null) }
+    send(DATA, hash, "<data xmlns='$DATA'>${Base64.encodeToString(image, Base64.NO_WRAP)}</data>") {
+      send(METADATA, hash, "<metadata xmlns='$METADATA'><info bytes='${image.size}' id='$hash' type='image/jpeg' width='$width' height='$height'/></metadata>") { done(null) }
     }
   }
 

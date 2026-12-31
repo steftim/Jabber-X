@@ -1,5 +1,6 @@
 package jabberx.core
 
+import android.util.Log
 import org.drinkless.tdlib.TdApi
 import java.security.SecureRandom
 
@@ -19,6 +20,10 @@ internal class Groups(private val a: Account) {
     var isJoining = false
     var nick = ""
     var canSpeak = true
+    /** Кімната дозволяє прибирати чужі повідомлення. */
+    var hasModeration = false
+    /** Властивості кімнати отримано після останнього з'єднання. */
+    var hasInfo = false
     /** Пропущеного немає: нові повідомлення продовжують відому частину архіву. */
     var isCaughtUp = false
     var attempts = 0
@@ -109,6 +114,20 @@ internal class Groups(private val a: Account) {
   private fun occupantPeer(room: Long, o: Occupant) = personFor(room, o.nick, o.jid)
 
   private fun personFor(room: Long, nick: String, author: String): PeerRow {
+    val p = findPerson(room, nick, author)
+    val o = live[room]?.occupants?.get(nick)?.takeIf { it.jid == author } ?: return p
+    return if (showAvatar(room, o, p)) store.peer(p.id)!! else p
+  }
+
+  /** Фото учасника, оголошене в кімнаті. Контакти оголошують його нам самі, і воно точніше. */
+  private fun showAvatar(room: Long, o: Occupant, p: PeerRow): Boolean {
+    val hash = o.avatar ?: return false
+    if (p.inRoster || p.id == a.me.id) return false
+    a.onAvatar(p.jid, if (hash.isEmpty()) "" else "vcard:${o.jid.ifEmpty { "${jid(room)}/${o.nick}" }}:$hash", true)
+    return true
+  }
+
+  private fun findPerson(room: Long, nick: String, author: String): PeerRow {
     if (author.isNotEmpty()) {
       val p = a.peerFor(author)
       // Чужу кімнату не питають, як звати людину з контактів
@@ -133,11 +152,24 @@ internal class Groups(private val a: Account) {
     return if (mine) a.me else personFor(room, m.nick, known)
   }
 
+  fun canSpeak(id: Long) = live[id]?.canSpeak != false
+  fun canModerate(id: Long) = live[id]?.let { it.isJoined && it.hasModeration } == true && store.room(id)!!.affiliation <= Rank.ADMIN
+
+  /** Адреса учасника всередині кімнати; невідомий нік замінює ім'я. */
+  fun addressOf(room: Long, userId: Long): String {
+    val l = live[room]
+    val peer = store.peer(userId) ?: return jid(room)
+    if (peer.kind == Store.OCCUPANT) return peer.jid
+    val nick = if (userId == a.me.id) l?.nick.orEmpty().ifEmpty { store.room(room)!!.nick }
+      else l?.occupants?.values?.firstOrNull { it.jid == peer.jid }?.nick ?: peer.nick.ifEmpty { Address.local(peer.jid) }
+    return "${jid(room)}/$nick"
+  }
+
   // Приєднання
 
   fun connected(resumed: Boolean) {
     if (resumed) return checkAll()
-    live.values.forEach { it.isJoined = false; it.isJoining = false; it.isCaughtUp = false; it.attempts = 0; it.occupants.clear() }
+    live.values.forEach { it.isJoined = false; it.isJoining = false; it.isCaughtUp = false; it.hasInfo = false; it.attempts = 0; it.occupants.clear() }
     store.rooms().filter { it.wanted }.forEach { join(it.id) }
   }
 
@@ -183,6 +215,9 @@ internal class Groups(private val a: Account) {
   }
 
   private fun applyInfo(id: Long, info: RoomInfo) {
+    live(id).hasInfo = true
+    live(id).hasModeration = info.canModerate
+    Log.i(TAG, "Кімната ${jid(id)}: архів ${info.hasArchive}, модерація ${info.canModerate}, наш ранг ${store.room(id)!!.affiliation}")
     store.setRoomHasArchive(id, info.hasArchive)
     rename(id, info.name)
     if (info.description.isNotEmpty() && store.room(id)!!.description.isEmpty()) store.setRoomDescription(id, info.description)
@@ -220,6 +255,8 @@ internal class Groups(private val a: Account) {
       // Кімнати вже не було, і сервер створив порожню. Стандартних налаштувань досить, щоб нею користуватися
       if (created) transport?.configureRoom(room, emptyMap()) {}
       entered(id, nick)
+      // До входу кімнати не було або сервер не відповів
+      if (!l.hasInfo) transport?.roomInfo(room, a.later { info -> if (info != null) applyInfo(id, info) })
     }
   }
 
@@ -317,6 +354,11 @@ internal class Groups(private val a: Account) {
     val l = live(id)
     val isMe = o.nick == l.nick
     val old = l.occupants.put(o.nick, o)
+    // Рядок для кожного учасника великої кімнати зайвий: решта отримає фото разом із першим повідомленням
+    store.peer(o.jid.ifEmpty { "$room/${o.nick}" })?.let { p ->
+      // Нік могла зайняти інша людина
+      if (o.avatar == null && old == null && p.kind == Store.OCCUPANT) a.onAvatar(p.jid, "", true) else showAvatar(id, o, p)
+    }
     if (!l.isJoined) return // до приєднання їх надходить багато поспіль
     if (isMe) {
       store.setRoomAffiliation(id, o.rank)

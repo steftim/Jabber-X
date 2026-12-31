@@ -174,6 +174,8 @@ public class ImageReader {
   }
 
   public static Bitmap readImage (ImageFile file, String path) {
+    // XMPP delivers originals: a bitmap that does not fit the cache would be recycled before it is drawn
+    final long maxBytes = file.shouldBeCached() ? Math.min(MAX_BITMAP_BYTES, ImageCache.instance().getMaxBitmapSize()) : MAX_BITMAP_BYTES;
     boolean needSquare = file.needDecodeSquare();
 
     ImageFile exifFile;
@@ -213,9 +215,9 @@ public class ImageReader {
               }
             }
             long pixels = (long) width * height;
-            if (pixels * MAX_BYTES_PER_PIXEL > MAX_BITMAP_BYTES) {
+            if (pixels * MAX_BYTES_PER_PIXEL > maxBytes) {
               // ImageDecoder tells its config only after decoding, BitmapFactory picks the same
-              double scale = Math.sqrt((double) MAX_BITMAP_BYTES / (pixels * bytesPerPixel(path)));
+              double scale = Math.sqrt((double) maxBytes / (pixels * bytesPerPixel(path)));
               if (scale < 1.0) {
                 width = (int) (width * scale);
                 height = (int) (height * scale);
@@ -280,14 +282,14 @@ public class ImageReader {
     int bytesPerPixel = bytesPerPixel(opts);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bytesPerPixel > 2 &&
       opts.inPreferredConfig == Bitmap.Config.RGB_565 &&
-      !fitsCanvas(opts.outWidth, opts.outHeight, opts.inSampleSize, bytesPerPixel)) {
+      !fits(opts.outWidth, opts.outHeight, opts.inSampleSize, bytesPerPixel, maxBytes)) {
       // Bounds were read for ARGB_8888, and only opaque images get RGB_565
       opts.inJustDecodeBounds = true;
       decodeFile(path, opts);
       opts.inJustDecodeBounds = false;
       bytesPerPixel = bytesPerPixel(opts);
     }
-    while (!fitsCanvas(opts.outWidth, opts.outHeight, opts.inSampleSize, bytesPerPixel)) {
+    while (!fits(opts.outWidth, opts.outHeight, opts.inSampleSize, bytesPerPixel, maxBytes)) {
       opts.inSampleSize *= 2;
     }
 
@@ -675,10 +677,10 @@ public class ImageReader {
     return calculateInSampleSize(options.outWidth, options.outHeight, reqWidth, reqHeight);
   }
 
-  private static boolean fitsCanvas (int width, int height, int sampleSize, int bytesPerPixel) {
+  private static boolean fits (int width, int height, int sampleSize, int bytesPerPixel, long maxBytes) {
     long pixels = (long) ((width + sampleSize - 1) / sampleSize) *
       ((height + sampleSize - 1) / sampleSize);
-    return pixels * bytesPerPixel <= MAX_BITMAP_BYTES;
+    return pixels * bytesPerPixel <= maxBytes;
   }
 
   private static int bytesPerPixel (BitmapFactory.Options opts) {

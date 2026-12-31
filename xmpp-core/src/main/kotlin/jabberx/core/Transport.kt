@@ -39,15 +39,42 @@ class ChatMessage(
   /** Справжня адреса автора, якщо кімната її показує. */
   val author: String = "",
   val attachment: Attachment? = null,
+  /** На яке повідомлення це відповідь. */
+  val reply: Reply? = null,
+  /** Номер повідомлення, новий текст якого тут. */
+  val replaces: String = "",
+  /** Номер повідомлення, яке слід прибрати. */
+  val retracts: String = "",
+  /** Прибирає не автор, а модератор: діє лише від самої кімнати. */
+  val isModerated: Boolean = false,
+  val reactsTo: String = "",
+  /** Усі реакції автора на [reactsTo]; порожньо: реакції знято. */
+  val reactions: List<String> = emptyList(),
+  /** Незмінний номер учасника (XEP-0421): нік може перейти до іншої людини. */
+  val occupant: String = "",
+  /** Відправник просить не тлумачити розмітку. */
+  val isPlain: Boolean = false,
+) {
+  val isAction get() = replaces.isNotEmpty() || retracts.isNotEmpty() || reactsTo.isNotEmpty()
+}
+
+/** Відповідь на повідомлення [id] автора [to]. [quote]: його текст або вибрана частина. */
+class Reply(val id: String, val to: String, val quote: String)
+
+/** Те, що надсилається: текст або дія над старішим повідомленням. Номери такі самі, як у [ChatMessage]. */
+class Outgoing(
+  val to: String, val stanzaId: String, val isRoom: Boolean, val body: String = "", val attachment: Attachment? = null,
+  val reply: Reply? = null, val replaces: String = "", val retracts: String = "",
+  val reactsTo: String = "", val reactions: List<String> = emptyList(),
 )
 
 /** Становище в кімнаті, від найвищого. */
 enum class Rank { OWNER, ADMIN, MEMBER, NONE, OUTCAST }
 
-/** Учасник, який зараз у кімнаті. */
-class Occupant(val nick: String, val jid: String, val rank: Rank, val canSpeak: Boolean)
+/** Учасник, який зараз у кімнаті. [avatar]: відбиток фото; порожній, якщо фото немає; null, якщо про нього не сказано. */
+class Occupant(val nick: String, val jid: String, val rank: Rank, val canSpeak: Boolean, val avatar: String? = null)
 
-class RoomInfo(val name: String, val description: String, val hasArchive: Boolean, val isMembersOnly: Boolean, val hasPassword: Boolean)
+class RoomInfo(val name: String, val description: String, val hasArchive: Boolean, val isMembersOnly: Boolean, val hasPassword: Boolean, val canModerate: Boolean = false)
 
 data class Bookmark(val room: String, val name: String, val nick: String, val password: String, val autojoin: Boolean)
 
@@ -108,7 +135,7 @@ interface TransportListener {
 /** З'єднання з XMPP-сервером. Методи не блокують. */
 interface Transport {
   fun connect()
-  fun sendMessage(to: String, stanzaId: String, body: String, attachment: Attachment?, isRoom: Boolean)
+  fun sendMessage(message: Outgoing)
   fun sendDelivered(to: String, stanzaId: String)
   fun sendDisplayed(to: String, stanzaId: String)
   /** Відповідь приходить у [TransportListener.onArchivePage] або onArchiveFailed. */
@@ -136,6 +163,8 @@ interface Transport {
   fun roomMembers(room: String, done: (Map<String, Rank>) -> Unit)
   fun setRank(room: String, jid: String, rank: Rank, done: (String?) -> Unit)
   fun kick(room: String, nick: String, done: (String?) -> Unit)
+  /** Прибирає чуже повідомлення в усіх (XEP-0425); [id]: номер, який дала кімната. */
+  fun moderate(room: String, id: String, done: (String?) -> Unit)
   fun destroyRoom(room: String, done: (String?) -> Unit)
   fun invite(room: String, jid: String, password: String)
   fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit)

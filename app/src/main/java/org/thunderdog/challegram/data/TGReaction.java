@@ -138,7 +138,9 @@ public class TGReaction {
   public void loadAllAnimationsAndCache () {
     if (emojiReaction != null) {
       loadAnimationAndCache(emojiReaction.staticIcon.sticker);
-      loadAnimationAndCache(emojiReaction.effectAnimation.sticker);
+      if (emojiReaction.effectAnimation != null) {
+        loadAnimationAndCache(emojiReaction.effectAnimation.sticker);
+      }
       loadAnimationAndCache(emojiReaction.activateAnimation.sticker);
 
       if (emojiReaction.aroundAnimation != null) {
@@ -183,7 +185,7 @@ public class TGReaction {
   }
 
   private TGStickerObj newEffectAnimationSicker () {
-    if (emojiReaction != null) {
+    if (emojiReaction != null && emojiReaction.effectAnimation != null) {
       return new TGStickerObj(tdlib, emojiReaction.effectAnimation, emojiReaction.emoji, emojiReaction.effectAnimation.fullType).setReactionType(type);
     } else {
       return null;

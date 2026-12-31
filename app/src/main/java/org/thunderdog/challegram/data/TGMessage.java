@@ -9734,7 +9734,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
         }
 
         context().openReactionPreview(tdlib, null, reaction, effectAnimation, startX, startY, Screen.dp(30), -1, true);
-        tdlib().ui().postDelayed(finishAnimation, 7500l);
+        // Static reactions have no loop to wait for
+        tdlib().ui().postDelayed(finishAnimation, nextSetReactionAnimation.fullscreenEmojiFinished && nextSetReactionAnimation.fullscreenEffectFinished ? 600l : 7500l);
       });
     }
   }

@@ -127,6 +127,11 @@ public class ImageCache {
     references = new HashMap<>();
   }
 
+  /** The largest bitmap worth caching, with some room left for the others. */
+  public int getMaxBitmapSize () {
+    return memcache.maxSize() / 4 * 3;
+  }
+
   private boolean hasInMemcache (String key) {
     return memcache.get(key) != null;
   }

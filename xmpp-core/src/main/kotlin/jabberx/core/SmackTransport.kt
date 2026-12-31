@@ -63,6 +63,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   /** Про невдачу з'єднання повідомляє сам [connect]: лише він знає її причину. */
   @Volatile private var connecting = false
   private val trust = Trust(credentials.certificate)
+  init { Annotations.register() }
 
   private val ownJid = JidCreate.entityBareFrom(credentials.jid)
   /** Відповіді архіву, які ще надходять: за номером запиту. */
@@ -194,6 +195,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     ServiceDiscoveryManager.getInstanceFor(c).apply {
       addFeature(ChatMarkersElements.NAMESPACE)
       addFeature("jabber:x:conference")
+      for (f in listOf(Annotations.REPLACE, Annotations.REACTIONS, Annotations.REPLY, Annotations.RETRACT, Annotations.STYLING)) addFeature(f)
       // «+notify» просить сервер надсилати зміни цих вузлів
       addFeature("${Rooms.METADATA}+notify")
       addFeature("${Rooms.BOOKMARKS}+notify")
@@ -249,7 +251,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     parse(message, null, "")?.let(listener::onMessage)
   }
 
-  /** Повертає null, якщо у станзі немає нічого для чату. */
+  /** Повертає null, якщо у станзі немає нічого для чату. Дії мають і текст, але він лише для клієнтів без підтримки. */
   private fun parse(message: Message, forwardDelay: DelayInformation?, archiveId: String, isCarbon: Boolean = false): ChatMessage? {
     if (message.type == Message.Type.groupchat) return parseRoom(message, forwardDelay, archiveId)
     if (message.type != Message.Type.chat && message.type != Message.Type.normal) return null
@@ -257,11 +259,12 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val other = (if (outgoing) message.to else message.from) ?: ownJid
     // Особисте повідомлення учасникові кімнати адресують на його нік
     val peer = if (MUCUser.from(message) != null) other else other.asBareJid()
-    val attachment = attachment(message)
-    val body = attachment?.url ?: message.body.orEmpty()
+    val extra = Annotations.read(message)
+    val attachment = attachment(message, extra.body)
+    val body = attachment?.url ?: extra.body
     val delivered = DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
     val displayed = ChatMarkersElements.DisplayedExtension.from(message)?.id
-    if (body.isEmpty() && delivered == null && displayed == null) return null
+    if (body.isEmpty() && delivered == null && displayed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     // Номеру вірять, лише якщо його поставив наш сервер
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == credentials.jid }?.id.orEmpty()
@@ -274,28 +277,33 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       markable = ChatMarkersElements.MarkableExtension.from(message) != null,
       deliveredId = delivered.orEmpty(), displayedId = displayed.orEmpty(),
       attachment = attachment,
+      reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
+      reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain,
     )
   }
 
   private fun parseRoom(message: Message, forwardDelay: DelayInformation?, archiveId: String): ChatMessage? {
     val room = message.from.asBareJid().toString()
-    val attachment = attachment(message)
-    val body = attachment?.url ?: message.body.orEmpty()
-    if (body.isEmpty()) return null
+    val extra = Annotations.read(message)
+    val attachment = attachment(message, extra.body)
+    val body = attachment?.url ?: extra.body
+    if (body.isEmpty() && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == room }?.id.orEmpty()
     }
     val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
     return ChatMessage(room, false, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
       delayed = stamp != null, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
-      author = MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty(), attachment = attachment)
+      author = MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty(), attachment = attachment,
+      reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
+      reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain)
   }
 
   /** Файл описують двома способами: простим посиланням, рівним тексту (XEP-0066), або докладно (XEP-0447). */
-  private fun attachment(message: Message): Attachment? {
+  private fun attachment(message: Message, body: String): Attachment? {
     val sharing = message.getExtensionElement("file-sharing", SFS) as? StandardExtensionElement
     val url = sharing?.getFirstElement("sources", SFS)?.getElements("url-data", URL_DATA)?.firstNotNullOfOrNull { it.getAttributeValue("target") }
-      ?: (message.getExtensionElement("x", OOB) as? StandardExtensionElement)?.getFirstElement("url", OOB)?.text?.trim()?.takeIf { it == message.body?.trim() }
+      ?: (message.getExtensionElement("x", OOB) as? StandardExtensionElement)?.getFirstElement("url", OOB)?.text?.trim()?.takeIf { it == body.trim() }
       ?: return null
     if (!url.startsWith("https://", true)) return null
     val file = sharing?.getFirstElement("file", FILE)
@@ -315,6 +323,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     return StandardExtensionElement.builder("file-sharing", SFS).addAttribute("disposition", "inline").addElement(file.build())
       .addElement(StandardExtensionElement.builder("sources", SFS).addElement(source).build()).build()
   }
+
+  override fun moderate(room: String, id: String, done: (String?) -> Unit) = run("moderate", { done(it) }) { rooms.moderate(room, id, done) }
 
   override fun queryArchive(query: ArchiveQuery) = run("queryArchive") {
     val version = MamVersion.MAM2
@@ -360,26 +370,29 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     listener.onArchivePage(id, ArchivePage(messages, iq.rsmSet?.first.orEmpty(), iq.rsmSet?.last.orEmpty(), iq.isComplete))
   }
 
-  override fun sendMessage(to: String, stanzaId: String, body: String, attachment: Attachment?, isRoom: Boolean) = run("sendMessage") {
-    val message = StanzaBuilder.buildMessage(stanzaId)
-      .to(JidCreate.from(to)).ofType(if (isRoom) Message.Type.groupchat else Message.Type.chat).setBody(body)
+  override fun sendMessage(message: Outgoing) = run("sendMessage") {
+    val o = message
+    val stanza = StanzaBuilder.buildMessage(o.stanzaId)
+      .to(JidCreate.from(o.to)).ofType(if (o.isRoom) Message.Type.groupchat else Message.Type.chat)
+    Annotations.write(stanza, o)
+    val attachment = o.attachment
     if (attachment != null) {
       // Це читають усі клієнти, а докладний опис лише нові
-      message.addExtension(StandardExtensionElement.builder("x", OOB).addElement("url", attachment.url).build())
-      message.addExtension(describe(attachment))
+      stanza.addExtension(StandardExtensionElement.builder("x", OOB).addElement("url", attachment.url).build())
+      stanza.addExtension(describe(attachment))
     }
-    if (isRoom) {
-      message.addExtension(OriginIdElement(stanzaId))
-    } else if (to != credentials.jid) {
-      message.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
+    if (o.isRoom) {
+      stanza.addExtension(OriginIdElement(o.stanzaId))
+    } else if (o.to != credentials.jid && o.replaces.isEmpty() && o.retracts.isEmpty() && o.reactsTo.isEmpty()) {
+      stanza.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
     }
     try {
-      connection.sendStanza(message.build() as Stanza)
+      connection.sendStanza(stanza.build() as Stanza)
     } catch (e: Exception) {
-      listener.onNotSent(stanzaId)
+      listener.onNotSent(o.stanzaId)
       throw e
     }
-    if (!connection.isSmEnabled) listener.onAccepted(stanzaId)
+    if (!connection.isSmEnabled) listener.onAccepted(o.stanzaId)
   }
 
   override fun sendDelivered(to: String, stanzaId: String) = sendMark("sendDelivered", to, DeliveryReceipt(stanzaId))

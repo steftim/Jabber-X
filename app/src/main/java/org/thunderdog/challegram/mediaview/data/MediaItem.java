@@ -341,7 +341,6 @@ public class MediaItem implements MessageSourceProvider, InvalidateContentProvid
       if (isWebp) {
         this.targetImage.setWebp();
       }
-      MediaWrapper.applyMaxSize(targetImage, targetSize);
     } else {
       this.targetImage = null;
     }

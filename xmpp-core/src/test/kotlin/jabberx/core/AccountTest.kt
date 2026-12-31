@@ -51,9 +51,15 @@ class AccountTest {
       else -> listener.onOnline(false)
     }
     val attachments = CopyOnWriteArrayList<Attachment?>()
-    override fun sendMessage(to: String, stanzaId: String, body: String, attachment: Attachment?, isRoom: Boolean) {
-      sent.add(Triple(to, stanzaId, body)); attachments.add(attachment)
+    /** Дії над старими повідомленнями. */
+    val actions = CopyOnWriteArrayList<Outgoing>()
+    val replies = CopyOnWriteArrayList<Reply?>()
+    val moderated = CopyOnWriteArrayList<String>()
+    override fun sendMessage(message: Outgoing) {
+      if (message.replaces.isNotEmpty() || message.retracts.isNotEmpty() || message.reactsTo.isNotEmpty()) { actions.add(message); return }
+      sent.add(Triple(message.to, message.stanzaId, message.body)); attachments.add(message.attachment); replies.add(message.reply)
     }
+    override fun moderate(room: String, id: String, done: (String?) -> Unit) { moderated.add(id); done(null) }
     /** Скільки наступних запитів лишити без відповіді. */
     var silent = 0
     override fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit) =
@@ -65,8 +71,10 @@ class AccountTest {
     val configured = CopyOnWriteArrayList<Map<String, String>>()
     val invited = CopyOnWriteArrayList<String>()
     val ranks = CopyOnWriteArrayList<Pair<String, Rank>>()
+    /** Скільки наступних запитів про кімнату лишити без відповіді. */
+    var unknownRooms = 0
     override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
-      done(if ("@rooms." in room) RoomInfo("Кімната", "", true, false, false) else null)
+      done(if (unknownRooms-- > 0) null else if ("@rooms." in room) RoomInfo("Кімната", "", true, false, false, true) else null)
     override fun roomService(done: (String?) -> Unit) = done("rooms.example.org")
     override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) {
       joins.add("$room/$nick")
@@ -93,7 +101,7 @@ class AccountTest {
     override fun invite(room: String, jid: String, password: String) { invited.add(jid) }
     override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) { bookmarked.add(bookmark); done(null) }
     override fun removeBookmark(room: String) { unbookmarked.add(room) }
-    override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = done(key.toByteArray())
+    override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = done(if (key.endsWith(":private")) null else key.toByteArray())
     override fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit) = done(null)
     override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) = done(null)
     override fun addContact(jid: String, name: String) { added.add(jid) }
@@ -212,6 +220,207 @@ class AccountTest {
   }
   private fun chat(jid: String) = (request(OpenJid(jid, "", false)) as TdApi.Chat)
   private fun roster(vararg jids: String) { transport.listener.onRoster(jids.map { RosterItem(it, "", true) }); settle() }
+
+  // Відповіді, виправлення, реакції, видалення
+
+  private val BOB = "bob@example.org"
+  private fun act(m: ChatMessage) { transport.listener.onMessage(m); settle() }
+  private fun action(peer: String = BOB, outgoing: Boolean = false, id: String = "act${tick++}", body: String = "", number: String = "", millis: Long = System.currentTimeMillis(),
+    replaces: String = "", retracts: String = "", reactsTo: String = "", reactions: List<String> = emptyList(), nick: String = "", moderated: Boolean = false, occupant: String = "", reply: Reply? = null) =
+    ChatMessage(peer, outgoing, id, number, body, millis, number.isNotEmpty(), isRoom = "@rooms." in peer, nick = nick, replaces = replaces, retracts = retracts,
+      isModerated = moderated, reactsTo = reactsTo, reactions = reactions, occupant = occupant, reply = reply)
+  private fun rows(chatId: Long) = (request(TdApi.GetChatHistory(chatId, 0, 0, 50, false)) as TdApi.Messages).messages.toList()
+  private fun textOf(m: TdApi.Message) = (m.content as TdApi.MessageText).text.text
+  private fun reactionsOf(m: TdApi.Message) = m.interactionInfo?.reactions?.reactions.orEmpty().map { Triple((it.type as TdApi.ReactionTypeEmoji).emoji, it.totalCount, it.isChosen) }
+  private fun sentByMe(chatId: Long, text: String): TdApi.Message {
+    send(chatId, text); transport.listener.onAccepted(transport.sent.last().second); settle()
+    return rows(chatId).first()
+  }
+  private fun textInput(text: String, vararg e: TdApi.TextEntity) = TdApi.InputMessageText(TdApi.FormattedText(text, arrayOf(*e)), null, true)
+  private fun properties(m: TdApi.Message) = request(TdApi.GetMessageProperties(m.chatId, m.id)) as TdApi.MessageProperties
+
+  @Test fun incomingEditKeepsPlaceAndCounts() {
+    signIn(); receive(BOB, "a", "перше"); receive(BOB, "b", "друге"); val c = chat(BOB); updates.clear()
+    act(action(body = "*перше* виправлене", replaces = "a", id = "a2"))
+    assertEquals(listOf("друге", "перше виправлене"), history(c.id))
+    val m = rows(c.id).last()
+    assertTrue(m.editDate > 0)
+    assertTrue((m.content as TdApi.MessageText).text.entities.single().type is TdApi.TextEntityTypeBold)
+    assertEquals(1, seen<TdApi.UpdateMessageEdited>().size)
+    assertEquals(0, seen<TdApi.UpdateNewMessage>().size)
+    assertEquals(2, chat(BOB).unreadCount)
+    // Дехто далі посилається на номер виправлення
+    act(action(body = "третій варіант", replaces = "a2")); act(action(reactsTo = "a2", reactions = listOf("👍")))
+    assertEquals("третій варіант", textOf(rows(c.id).last()))
+    assertEquals(listOf(Triple("👍", 1, false)), reactionsOf(rows(c.id).last()))
+  }
+
+  @Test fun nobodyChangesForeignMessages() {
+    signIn(); val c = chat(BOB); val mine = sentByMe(c.id, "моє"); val id = transport.sent.last().second
+    act(action(body = "підробка", replaces = id)); act(action(retracts = id))
+    assertEquals(listOf("підробка", "моє"), history(c.id))
+    assertEquals("моє", textOf(request(TdApi.GetMessage(c.id, mine.id)) as TdApi.Message))
+    val room = chat(ROOM)
+    inRoom(ROOM, "bob", "від боба", id = "x", author = BOB)
+    act(action(ROOM, nick = "хтось", body = "зло", replaces = "x")); act(action(ROOM, nick = "хтось", retracts = "x")); act(action(ROOM, nick = "хтось", retracts = "x", moderated = true))
+    assertTrue("від боба" in history(room.id))
+  }
+
+  @Test fun nickTakeoverCannotEdit() {
+    signIn(); val c = chat(ROOM)
+    act(action(ROOM, nick = "хтось", body = "справжнє", id = "x", occupant = "one"))
+    act(action(ROOM, nick = "хтось", body = "зло", replaces = "x", occupant = "two"))
+    assertTrue("справжнє" in history(c.id))
+    act(action(ROOM, nick = "новий нік", body = "виправлене", replaces = "x", occupant = "one"))
+    assertTrue("виправлене" in history(c.id)); assertFalse("справжнє" in history(c.id))
+  }
+
+  @Test fun ownEditWaitsForConnection() {
+    signIn(); val c = chat(BOB); val m = sentByMe(c.id, "помилка"); val id = transport.sent.last().second
+    transport.listener.onOffline(null); settle()
+    assertTrue(properties(m).canBeEdited)
+    val e = request(TdApi.EditMessageText(c.id, m.id, null, textInput("добре", TdApi.TextEntity(0, 5, TdApi.TextEntityTypeBold())))) as TdApi.Message
+    assertEquals("добре", textOf(e)); assertTrue(e.editDate > 0)
+    request(TdApi.EditMessageText(c.id, m.id, null, textInput("ще краще")))
+    assertEquals(0, transport.actions.size)
+    transport.listener.onOnline(false); settle()
+    val sent = transport.actions.single()
+    assertEquals(listOf(id, "ще краще"), listOf(sent.replaces, sent.body))
+    transport.listener.onAccepted(sent.stanzaId); settle()
+    reconnect(); assertEquals(1, transport.actions.size)
+    // Доставлено виправлення: отже, і саме повідомлення
+    transport.listener.onMessage(ChatMessage(BOB, false, "", "", "", clock(), displayedId = sent.stanzaId)); settle()
+    assertEquals(m.id, chat(BOB).lastReadOutboxMessageId)
+  }
+
+  @Test fun editedMessageIsNotDuplicatedByArchive() {
+    signIn(); val c = chat(BOB); val m = sentByMe(c.id, "було"); val id = transport.sent.last().second
+    request(TdApi.EditMessageText(c.id, m.id, null, textInput("стало")))
+    transport.listener.onAccepted(transport.actions.single().stanzaId); settle()
+    archived(BOB, "було", outgoing = true, id = id, time = System.currentTimeMillis())
+    archive.add(action(outgoing = true, id = transport.actions.single().stanzaId, body = "стало", number = "2", replaces = id))
+    reconnect()
+    assertEquals(listOf("стало"), history(c.id))
+  }
+
+  @Test fun rejectedChangesAreRolledBack() {
+    signIn(); val c = chat(BOB); val m = sentByMe(c.id, "було")
+    request(TdApi.EditMessageText(c.id, m.id, null, textInput("стало")))
+    request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("👍"), false, true))
+    transport.actions.forEach { transport.listener.onRejected(it.stanzaId, "ні") }; settle()
+    assertEquals("було", textOf(rows(c.id).single())); assertEquals(0, reactionsOf(rows(c.id).single()).size)
+  }
+
+  @Test fun archiveAppliesChangesReadBackwards() {
+    archived(BOB, "перше", id = "a"); archived(BOB, "друге", id = "b"); archived(BOB, "третє", id = "c")
+    archive.add(action(id = "e1", body = "проміжне", number = "4", millis = clock(), replaces = "a"))
+    archive.add(action(id = "e2", body = "остаточне", number = "5", millis = clock(), replaces = "a"))
+    archive.add(action(number = "6", millis = clock(), retracts = "b"))
+    archive.add(action(number = "7", millis = clock(), reactsTo = "c", reactions = listOf("🔥")))
+    archive.add(action(number = "8", millis = clock(), reactsTo = "c", reactions = listOf("👍", "🎉")))
+    signIn(); settle(); val c = chat(BOB)
+    assertEquals(listOf("третє", "остаточне"), history(c.id))
+    assertEquals(listOf("👍", "🎉"), reactionsOf(rows(c.id).first()).map { it.first })
+    reconnect()
+    assertEquals(listOf("третє", "остаточне"), history(c.id))
+  }
+
+  @Test fun missedPageNotifiesOnlyAboutWhatRemains() {
+    archived(BOB, "0"); signIn(); settle(); val c = chat(BOB)
+    transport.listener.onOffline(null); settle(); updates.clear()
+    archived(BOB, "передумав", id = "x"); archived(BOB, "чернетка", id = "y")
+    archive.add(action(number = "4", retracts = "x")); archive.add(action(number = "5", body = "готове", replaces = "y"))
+    transport.listener.onOnline(false); settle()
+    assertEquals(listOf("готове"), seen<TdApi.UpdateNewMessage>().map { textOf(it.message) })
+    assertEquals(1, seen<TdApi.UpdateNotificationGroup>().sumOf { it.addedNotifications.size })
+    assertEquals(listOf("готове", "0"), history(c.id))
+  }
+
+  @Test fun reactionsOfBothSides() {
+    signIn(); receive(BOB, "a", "новина"); val c = chat(BOB); val m = rows(c.id).single(); updates.clear()
+    act(action(reactsTo = "a", reactions = listOf("❤️")))
+    request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("❤️"), false, true))
+    request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("🔥"), false, true))
+    assertEquals(setOf(Triple("❤️", 2, true), Triple("🔥", 1, true)), reactionsOf(rows(c.id).single()).toSet())
+    assertEquals(listOf("❤️", "🔥"), transport.actions.last().reactions); assertEquals("a", transport.actions.last().reactsTo)
+    request(TdApi.RemoveMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("❤️")))
+    act(action(reactsTo = "a"))
+    assertEquals(listOf(Triple("🔥", 1, true)), reactionsOf(rows(c.id).single()))
+    assertEquals(1, (request(TdApi.GetMessageAddedReactions(c.id, m.id, null, "", 10)) as TdApi.AddedReactions).totalCount)
+    assertEquals(0, seen<TdApi.UpdateNewMessage>().size)
+    assertTrue((request(TdApi.GetMessageAvailableReactions(c.id, m.id, 8)) as TdApi.AvailableReactions).topReactions.isNotEmpty())
+  }
+
+  @Test fun roomRecreatedByJoiningIsAskedAgain() {
+    signIn(); transport.unknownRooms = 1
+    transport.listener.onBookmarks(listOf(Bookmark("new@rooms.example.org", "Нова", "alice", "", true)), false); settle()
+    transport.listener.onOccupant("new@rooms.example.org", Occupant("alice", "alice@example.org", Rank.OWNER, true)); settle()
+    act(action("new@rooms.example.org", nick = "bob", body = "спам", id = "x", number = "901"))
+    assertTrue(properties(rows(chat("new@rooms.example.org").id).first()).canBeDeletedForAllUsers)
+  }
+
+  @Test fun strangerReactionCreatesNothing() {
+    signIn(); updates.clear()
+    act(action("mallory@example.org", reactsTo = "a", reactions = listOf("👍"))); act(action("mallory@example.org", retracts = "a"))
+    assertEquals(0, seen<TdApi.UpdateNewChat>().size)
+  }
+
+  @Test fun reactionHasPicture() {
+    signIn()
+    val r = request(TdApi.GetEmojiReaction("👍")) as TdApi.EmojiReaction
+    assertTrue(File(r.staticIcon.thumbnail!!.file.local.path).length() > 0)
+    assertEquals(r.staticIcon.sticker.id, (request(TdApi.GetEmojiReaction("👍")) as TdApi.EmojiReaction).staticIcon.sticker.id)
+    assertTrue(request(TdApi.GetEmojiReaction("../../x")) is TdApi.Error)
+  }
+
+  @Test fun replyRefersAndSurvivesRestart() {
+    signIn(); receive(BOB, "a", "питання"); val c = chat(BOB); val q = rows(c.id).single()
+    assertTrue(properties(q).canBeReplied)
+    request(TdApi.SendMessage().apply { chatId = c.id; replyTo = TdApi.InputMessageReplyToMessage(q.id, null, 0, ""); inputMessageContent = textInput("відповідь") })
+    val r = transport.replies.single()!!
+    assertEquals(listOf("a", BOB, "питання", "відповідь"), listOf(r.id, r.to, r.quote, transport.sent.single().third))
+    val m = rows(c.id).first()
+    assertEquals(q.id, (m.replyTo as TdApi.MessageReplyToMessage).messageId)
+    assertEquals(q.id, (request(TdApi.GetRepliedMessage(c.id, m.id)) as TdApi.Message).id)
+    // Відповідь на те, чого немає на пристрої, показує цитату
+    act(action(body = "так", reply = Reply("невідоме", "alice@example.org", "давнє")))
+    assertEquals("давнє", (rows(c.id).first().replyTo as TdApi.MessageReplyToMessage).quote!!.text.text)
+    request(TdApi.Close()); open()
+    assertEquals(q.id, (rows(c.id).first { it.isOutgoing }.replyTo as TdApi.MessageReplyToMessage).messageId)
+  }
+
+  @Test fun retractingForEveryone() {
+    signIn(); receive(BOB, "a", "чуже"); val c = chat(BOB); val mine = sentByMe(c.id, "моє"); val id = transport.sent.last().second
+    val foreign = rows(c.id).last()
+    assertTrue(properties(mine).canBeDeletedForAllUsers); assertFalse(properties(foreign).canBeDeletedForAllUsers)
+    request(TdApi.DeleteMessages(c.id, longArrayOf(mine.id, foreign.id), true))
+    assertEquals(listOf(id), transport.actions.map { it.retracts })
+    assertEquals(emptyList<String>(), history(c.id))
+  }
+
+  @Test fun incomingRetractionRemovesNotification() {
+    signIn(); receive(BOB, "a", "секрет"); val c = chat(BOB); updates.clear()
+    act(action(retracts = "a"))
+    assertEquals(emptyList<String>(), history(c.id))
+    assertEquals(1, seen<TdApi.UpdateNotificationGroup>().sumOf { it.removedNotificationIds.size })
+    assertEquals(0, chat(BOB).unreadCount)
+  }
+
+  @Test fun roomUsesItsOwnNumbersAndModeration() {
+    signIn(); val c = chat(ROOM)
+    act(action(ROOM, nick = "bob", body = "спам", id = "x", number = "901"))
+    val m = rows(c.id).first { textOf(it) == "спам" }
+    request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("👎"), false, true))
+    assertEquals("901", transport.actions.single().reactsTo)
+    assertFalse("Звичайний учасник", properties(m).canBeDeletedForAllUsers)
+    transport.listener.onOccupant(ROOM, Occupant("alice", "alice@example.org", Rank.ADMIN, true)); settle()
+    assertTrue(properties(m).canBeDeletedForAllUsers)
+    request(TdApi.DeleteMessages(c.id, longArrayOf(m.id), true))
+    assertEquals(listOf("901"), transport.moderated)
+    assertTrue("Зникає, коли оголосить кімната", "спам" in history(c.id))
+    act(action(ROOM, retracts = "901", moderated = true))
+    assertFalse("спам" in history(c.id))
+  }
 
   // Файли
 
@@ -336,6 +545,40 @@ class AccountTest {
     eventually("аватар") { (request(TdApi.GetFile(photo.small.id)) as TdApi.File).local.isDownloadingCompleted }
     transport.listener.onAvatar("bob@example.org", "", false); settle()
     assertNull(seen<TdApi.UpdateChatPhoto>().last().photo)
+  }
+
+  @Test fun occupantsShowPhotosAnnouncedInTheRoom() {
+    signIn(); chat(ROOM)
+    fun photo(id: Long) = (request(TdApi.GetUser(id)) as TdApi.User).profilePhoto
+    fun enter(nick: String, jid: String, avatar: String?) { transport.listener.onOccupant(ROOM, Occupant(nick, jid, Rank.MEMBER, true, avatar)); settle() }
+    fun sender() = (seen<TdApi.UpdateNewMessage>().last().message.senderId as TdApi.MessageSenderUser).userId
+    // Фото оголошено до першого повідомлення
+    enter("carol", "carol@example.org", "abc")
+    inRoom(ROOM, "carol", "від Керол", author = "carol@example.org")
+    val carol = sender(); assertNotNull(photo(carol))
+    // Адресу приховано, а повідомлення вже є
+    inRoom(ROOM, "хтось", "від когось")
+    val hidden = sender(); assertNull(photo(hidden))
+    enter("хтось", "", "def")
+    val file = photo(hidden)!!.small.id
+    request(TdApi.DownloadFile(file, 1, 0, 0, false))
+    eventually("аватар") { (request(TdApi.GetFile(file)) as TdApi.File).local.isDownloadingCompleted }
+    val path = (request(TdApi.GetFile(file)) as TdApi.File).local.path
+    assertEquals("vcard:$ROOM/хтось:def", File(path).readText())
+    // Присутність без згадки про фото нічого не міняє, а нік, який зайняла інша людина, фото втрачає
+    enter("хтось", "", null); assertNotNull(photo(hidden))
+    transport.listener.onOccupantLeft(ROOM, "хтось"); enter("хтось", "", null); assertNull(photo(hidden))
+    enter("carol", "carol@example.org", ""); assertNull(photo(carol))
+    // Фото, якого сервер не віддає, поступається літері й не запитується знову
+    enter("хтось", "", "private"); request(TdApi.DownloadFile(photo(hidden)!!.small.id, 1, 0, 0, false)); settle()
+    assertNull(photo(hidden)); enter("хтось", "", "private"); assertNull(photo(hidden))
+    // Контакт оголошує фото сам
+    roster("bob@example.org"); transport.listener.onAvatar("bob@example.org", "pep:bob@example.org:own", false)
+    enter("bob", "bob@example.org", "other"); inRoom(ROOM, "bob", "від боба", author = "bob@example.org")
+    val f = photo(sender())!!.small.id
+    request(TdApi.DownloadFile(f, 1, 0, 0, false))
+    eventually("аватар") { (request(TdApi.GetFile(f)) as TdApi.File).local.isDownloadingCompleted }
+    assertEquals("pep:bob@example.org:own", File((request(TdApi.GetFile(f)) as TdApi.File).local.path).readText())
   }
 
   // Групи
