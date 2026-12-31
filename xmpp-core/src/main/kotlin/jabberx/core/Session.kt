@@ -156,14 +156,21 @@ class Session(private val updates: Receiver) {
     val relay = EventRelay()
     val transport = Core.transportFactory.create(credentials, relay)
     login = transport
-    relay.onConnectResult = { failure, online ->
+    relay.onConnectResult = handler@{ failure, online ->
       relay.onConnectResult = null
       login = null
       when {
         isClosed -> transport.close()
         online -> {
-          val row = AccountRow(jid, Core.vault.encrypt(query.password), credentials.host, port, credentials.certificate, resource)
-          database.saveAccount(row)
+          val row = try {
+            AccountRow(jid, Core.vault.encrypt(query.password), credentials.host, port, credentials.certificate, resource).also(database::saveAccount)
+          } catch (e: Exception) {
+            // Сховище ключів або диск відмовили: без відповіді вікно входу чекало б вічно
+            Log.e(TAG, "Обліковий запис не збережено", e)
+            transport.close()
+            reply.receive(TdApi.Error(500, "Can’t save the account on this device: ${e.message ?: e.javaClass.simpleName}"))
+            return@handler true
+          }
           reply.receive(TdApi.Ok())
           open(database, row, transport, relay)
         }

@@ -128,7 +128,8 @@ class AccountTest {
     override fun disablePush(service: String, node: String) { pushes.add("-$node@$service") }
     override fun ping() {}
     override fun drop() {}
-    override fun close() {}
+    @Volatile var isClosed = false
+    override fun close() { isClosed = true }
   }
 
   /** Опубліковані на сервері ключі, спільні для всіх з'єднань тесту. */
@@ -193,6 +194,12 @@ class AccountTest {
 
   /** Чи погоджується людина з кожним новим ключем. */
   @Volatile private var trustsNewKeys = true
+
+  /** Змушує базу відмовляти в додаванні рядків, як повний диск. */
+  private fun breakTable(name: String, isBroken: Boolean) =
+    android.database.sqlite.SQLiteDatabase.openDatabase(File(directory, "jabberx.db").path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use {
+      it.execSQL(if (isBroken) "CREATE TRIGGER broken BEFORE INSERT ON $name BEGIN SELECT RAISE(ABORT, 'broken'); END" else "DROP TRIGGER broken")
+    }
 
   /** [before]: запити, що приходять раніше за параметри. */
   private fun open(vararg before: TdApi.Function<*>) {
@@ -1778,6 +1785,22 @@ class AccountTest {
     request(TdApi.SetChatNotificationSettings(c.id, kept.apply { useDefaultShowPreview = true }))
     receive(BOB, "m3", "3")
     assertTrue(shown())
+  }
+
+  @Test fun unsavedAccountCanSignInAgain() {
+    Core.vault = object : PasswordVault {
+      override fun encrypt(password: String): ByteArray = throw java.security.GeneralSecurityException("no key")
+      override fun decrypt(data: ByteArray) = ""
+    }
+    assertEquals(500, (signIn() as TdApi.Error).code)
+    assertTrue(transport.isClosed)
+    Core.vault = PlainVault
+    breakTable("account", true)
+    assertEquals(500, (signIn() as TdApi.Error).code)
+    assertTrue(transport.isClosed)
+    breakTable("account", false)
+    assertTrue(signIn() is TdApi.Ok)
+    assertFalse(transport.isClosed)
   }
 
   @Test fun logOutErasesEverything() {
