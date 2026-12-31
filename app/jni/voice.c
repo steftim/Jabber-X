@@ -872,6 +872,25 @@ static inline void set_bits(uint8_t *bytes, int32_t bitOffset, int32_t value) {
     *((int32_t *) bytes) |= (value << bitOffset);
 }
 
+// The last value may be written past the end, so the bits are packed in a bigger buffer
+static jbyteArray pack_waveform(JNIEnv *env, const uint16_t *samples, int32_t count, uint16_t peak) {
+    const jsize length = (count * 5 + 7) / 8;
+    uint8_t *bytes = calloc((size_t) length + 4, 1);
+    if (bytes == NULL) {
+        return NULL;
+    }
+    for (int32_t i = 0; i < count; i++) {
+        int32_t value = min(31, abs((int32_t) samples[i]) * 31 / peak);
+        set_bits(bytes, i * 5, value & 31);
+    }
+    jbyteArray result = (*env)->NewByteArray(env, length);
+    if (result != NULL) {
+        (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *) bytes);
+    }
+    free(bytes);
+    return result;
+}
+
 JNIEXPORT jbyteArray Java_org_thunderdog_challegram_N_getWaveform(JNIEnv *env, jclass class, jstring path) {
     const char *pathStr = (*env)->GetStringUTFChars(env, path, 0);
     if (pathStr == NULL) {
@@ -894,15 +913,22 @@ JNIEXPORT jbyteArray Java_org_thunderdog_challegram_N_getWaveform(JNIEnv *env, j
 
     if (totalSamples <= 0) {
       logw(TAG_VOICE, "op_pcm_total: %d, path: %d", totalSamples, strlen(pathStr));
+      op_free(opusFile);
       (*env)->ReleaseStringUTFChars(env, path, pathStr);
       return result;
     }
 
-    uint16_t *samples = malloc(100 * 2);
+    uint16_t *samples = calloc((size_t) resultSamples, sizeof(uint16_t));
 
     size_t bufferSize = 1024 * 128;
     if (sampleBuffer == NULL) {
         sampleBuffer = malloc(bufferSize);
+    }
+    if (samples == NULL || sampleBuffer == NULL) {
+        free(samples);
+        op_free(opusFile);
+        (*env)->ReleaseStringUTFChars(env, path, pathStr);
+        return result;
     }
     uint64_t sampleIndex = 0;
     uint16_t peakSample = 0;
@@ -923,7 +949,8 @@ JNIEXPORT jbyteArray Java_org_thunderdog_challegram_N_getWaveform(JNIEnv *env, j
                 peakSample = 0;
             }
         }
-        if (readSamples == 0) {
+        // OP_HOLE is a gap in the data, reading goes on after it
+        if (readSamples <= 0 && readSamples != OP_HOLE) {
             break;
         }
     }
@@ -947,16 +974,7 @@ JNIEXPORT jbyteArray Java_org_thunderdog_challegram_N_getWaveform(JNIEnv *env, j
     //free(sampleBuffer);
     op_free(opusFile);
 
-    int bitstreamLength = (resultSamples * 5) / 8 + (((resultSamples * 5) % 8) == 0 ? 0 : 1);
-    result = (*env)->NewByteArray(env, bitstreamLength);
-    jbyte *bytes = (*env)->GetByteArrayElements(env, result, NULL);
-
-    for (int i = 0; i < resultSamples; i++) {
-        int32_t value = min(31, abs((int32_t) samples[i]) * 31 / peak);
-        set_bits((uint8_t *) bytes, i * 5, value & 31);
-    }
-
-    (*env)->ReleaseByteArrayElements(env, result, bytes, JNI_COMMIT);
+    result = pack_waveform(env, samples, resultSamples, peak);
     free(samples);
 
     (*env)->ReleaseStringUTFChars(env, path, pathStr);
@@ -969,7 +987,14 @@ JNIEXPORT jbyteArray Java_org_thunderdog_challegram_N_getWaveform2(JNIEnv *env, 
     jshort *sampleBuffer = (*env)->GetShortArrayElements(env, array, 0);
 
     const int32_t resultSamples = 100;
-    uint16_t *samples = malloc(100 * 2);
+    uint16_t *samples = calloc((size_t) resultSamples, sizeof(uint16_t));
+    if (sampleBuffer == NULL || samples == NULL) {
+        if (sampleBuffer != NULL) {
+            (*env)->ReleaseShortArrayElements(env, array, sampleBuffer, JNI_ABORT);
+        }
+        free(samples);
+        return NULL;
+    }
     uint64_t sampleIndex = 0;
     uint16_t peakSample = 0;
     int32_t sampleRate = (int32_t) max(1, length / resultSamples);
@@ -1004,19 +1029,9 @@ JNIEXPORT jbyteArray Java_org_thunderdog_challegram_N_getWaveform2(JNIEnv *env, 
         }
     }
 
-    (*env)->ReleaseShortArrayElements(env, array, sampleBuffer, 0);
+    (*env)->ReleaseShortArrayElements(env, array, sampleBuffer, JNI_ABORT);
 
-    uint32_t bitstreamLength = resultSamples * 5 / 8 + 1;
-    jbyteArray *result = (*env)->NewByteArray(env, bitstreamLength);
-    if (result) {
-        uint8_t *bytes = malloc(bitstreamLength + 4);
-        memset(bytes, 0, bitstreamLength + 4);
-        for (int32_t i = 0; i < resultSamples; i++) {
-            int32_t value = min(31, abs((int32_t) samples[i]) * 31 / peak);
-            set_bits(bytes, i * 5, value & 31);
-        }
-        (*env)->SetByteArrayRegion(env, result, 0, bitstreamLength, (jbyte *) bytes);
-    }
+    jbyteArray result = pack_waveform(env, samples, resultSamples, peak);
     free(samples);
 
     return result;
