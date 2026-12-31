@@ -1,0 +1,72 @@
+name: Release
+
+# git tag -s v0.1.0 -m "JabberX 0.1.0" && git push origin v0.1.0
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  # Cheap checks before the long build
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check that the tag is on the main branch
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/jabberx || { echo "::error::The tag is not on the jabberx branch"; exit 1; }
+      - name: Check that the signing key is set
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          printf '%s' "$SIGNING_KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.p12"
+          keytool -list -keystore "$RUNNER_TEMP/key.p12" -storetype PKCS12 -storepass:env SIGNING_PASSWORD -alias jabberx \
+            || { echo "::error::Set the secrets SIGNING_KEYSTORE and SIGNING_PASSWORD, see docs/RELEASE.md"; exit 1; }
+          rm "$RUNNER_TEMP/key.p12"
+
+  build:
+    needs: verify
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ github.ref_name }}
+
+  # The signing key is never available to the build itself
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-unsigned
+          path: unsigned
+      - name: Sign
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          mkdir out
+          for f in unsigned/*-unsigned.apk; do
+            ci/sign.sh "$f" "out/$(basename "$f" -unsigned.apk).apk"
+          done
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ci/notes.sh "$TAG" out > notes.md
+          (cd out && sha256sum -- *.apk > SHA256SUMS)
+          pre=(); [[ $TAG == v0.* ]] && pre=(--prerelease)
+          gh release create "$TAG" out/* --verify-tag --title "JabberX ${TAG#v}" --notes-file notes.md "${pre[@]}"
