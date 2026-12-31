@@ -59,6 +59,7 @@ public interface ChatListener extends ForumTopicInfoListener {
   default void onChatUnreadReactionCount (long chatId, int unreadReactionCount, boolean availabilityChanged) { }
   default void onChatDefaultDisableNotifications (long chatId, boolean defaultDisableNotifications) { }
   default void onChatDefaultMessageSenderIdChanged (long chatId, TdApi.MessageSender senderId) { }
+  default void onChatEncryptionChanged (long chatId, boolean isEncrypted) { }
   default void onChatClientDataChanged (long chatId, @Nullable String clientData)                             { }
   default void onChatAvailableReactionsUpdated (long chatId, TdApi.ChatAvailableReactions availableReactions) { }
 }

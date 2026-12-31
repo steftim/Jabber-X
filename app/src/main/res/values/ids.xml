@@ -135,6 +135,18 @@
   <item type="id" name="controller_request" />
   <item type="id" name="controller_phone" />
   <item type="id" name="controller_jid" />
+  <item type="id" name="controller_encryption" />
+  <item type="id" name="btn_omemo" />
+  <item type="id" name="btn_delivery" />
+  <item type="id" name="btn_deliveryOwn" />
+  <item type="id" name="btn_omemoKey" />
+  <item type="id" name="btn_avatarOpen" />
+  <item type="id" name="btn_keyVerify" />
+  <item type="id" name="btn_keyTrust" />
+  <item type="id" name="btn_keyDistrust" />
+  <item type="id" name="btn_keyCopy" />
+  <item type="id" name="btn_keyRemove" />
+  <item type="id" name="btn_xmppPrivacy" />
   <item type="id" name="edit_jid" />
   <item type="id" name="edit_jid_password" />
   <item type="id" name="edit_jid_server" />

@@ -45,6 +45,8 @@ class ChatRow(
   val archiveDone: Boolean,
   /** Час останнього повідомлення, видаленого разом з історією. */
   val cleared: Long,
+  /** Шифрування: 1 увімкнено, 0 вимкнено користувачем, -1 ще не вирішено. */
+  val encryption: Int,
 )
 
 class MessageRow(
@@ -62,6 +64,7 @@ class MessageRow(
   val replyId: String = "", val replyTo: String = "", val quote: String = "",
   val occupant: String = "",
   val isPlain: Boolean = false,
+  val isEncrypted: Boolean = false,
 )
 
 /**
@@ -126,6 +129,15 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE waiting(chat_id INTEGER NOT NULL, target TEXT NOT NULL, retraction INTEGER NOT NULL, outgoing INTEGER NOT NULL, sender INTEGER NOT NULL, occupant TEXT NOT NULL, moderated INTEGER NOT NULL, millis INTEGER NOT NULL, text TEXT NOT NULL, media TEXT NOT NULL, plain INTEGER NOT NULL, aliases TEXT NOT NULL, PRIMARY KEY(chat_id, target, millis, sender, retraction)) WITHOUT ROWID")
       execSQL("CREATE TABLE outbox(chat_id INTEGER NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL, stanza_id TEXT NOT NULL, value TEXT NOT NULL, before TEXT NOT NULL, PRIMARY KEY(chat_id, kind, target))")
       version = 4
+    }
+    if (version < 5) inTransaction {
+      // -1: вирішує загальне налаштування й підтримка в співрозмовника
+      execSQL("ALTER TABLE chats ADD COLUMN encryption INTEGER NOT NULL DEFAULT -1")
+      execSQL("CREATE TABLE omemo_prekeys(id INTEGER PRIMARY KEY, record BLOB NOT NULL, used INTEGER NOT NULL DEFAULT 0)")
+      execSQL("CREATE TABLE omemo_signed(id INTEGER PRIMARY KEY, record BLOB NOT NULL, millis INTEGER NOT NULL)")
+      execSQL("CREATE TABLE omemo_sessions(jid TEXT NOT NULL, device INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY(jid, device)) WITHOUT ROWID")
+      execSQL("CREATE TABLE omemo_devices(jid TEXT NOT NULL, device INTEGER NOT NULL, identity BLOB, trust INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(jid, device)) WITHOUT ROWID")
+      version = 5
     }
   }
 
@@ -221,6 +233,7 @@ class Store(private val file: File) {
   fun file(id: Int) = one("SELECT id,url,path,size,name,mime FROM files WHERE id=?", id, map = ::fileOf)
   fun fileByUrl(url: String) = one("SELECT id,url,path,size,name,mime FROM files WHERE url=? AND url<>''", url, map = ::fileOf)
   fun fileByPath(path: String) = one("SELECT id,url,path,size,name,mime FROM files WHERE path=?", path, map = ::fileOf)
+  fun isPathShared(id: Int, path: String) = one("SELECT 1 FROM files WHERE path=? AND id<>?", path, id) { 1 } != null
   fun addFile(url: String, path: String, size: Long, name: String, mime: String): FileRow {
     val id = db.insertOrThrow("files", null, ContentValues().apply {
       put("url", url); put("path", path); put("size", size); put("name", name); put("mime", mime)
@@ -243,7 +256,7 @@ class Store(private val file: File) {
 
   private fun chatOf(c: Cursor) = ChatRow(
     c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4) != 0, c.getInt(5), c.getString(6), c.getInt(7),
-    c.getInt(8) != 0, c.getLong(9), c.getInt(10) != 0, c.getLong(11), c.getString(12), c.getInt(13) != 0, c.getLong(14),
+    c.getInt(8) != 0, c.getLong(9), c.getInt(10) != 0, c.getLong(11), c.getString(12), c.getInt(13) != 0, c.getLong(14), c.getInt(15),
   )
 
   fun chats() = list("SELECT $CHAT FROM chats", map = ::chatOf)
@@ -257,6 +270,7 @@ class Store(private val file: File) {
   fun setReadOutbox(id: Long, messageId: Long) = run("UPDATE chats SET read_out=MAX(read_out,?) WHERE id=?", messageId, id)
   fun setArchiveFirst(id: Long, archiveId: String) = run("UPDATE chats SET archive_first=? WHERE id=?", archiveId, id)
   fun setArchiveDone(id: Long) = run("UPDATE chats SET archive_done=1 WHERE id=?", id)
+  fun setEncryption(id: Long, mode: Int) = run("UPDATE chats SET encryption=? WHERE id=?", mode, id)
   fun setMarkedUnread(id: Long, marked: Boolean) = run("UPDATE chats SET marked=? WHERE id=?", marked.int, id)
   fun setPinned(id: Long, pinned: Int) = run("UPDATE chats SET pinned=? WHERE id=?", pinned, id)
   fun setDraft(id: Long, text: String, date: Int) = run("UPDATE chats SET draft=?, draft_date=? WHERE id=?", text, date, id)
@@ -268,11 +282,11 @@ class Store(private val file: File) {
     c.getLong(0), c.getLong(1), c.getString(2), c.getInt(3) != 0, c.getInt(4), c.getInt(5), c.getString(6), c.getString(7), c.getInt(8),
     c.getString(9), c.getInt(10) != 0, c.getInt(11) != 0,
     c.getLong(12), Media.fromJson(c.getString(13)), c.getInt(14) != 0,
-    c.getLong(15), c.getString(16), c.getString(17), c.getString(18), c.getString(19), c.getInt(20) != 0,
+    c.getLong(15), c.getString(16), c.getString(17), c.getString(18), c.getString(19), c.getInt(20) != 0, c.getInt(21) != 0,
   )
 
   /** Додає повідомлення і повертає його; номер підбирається вільний, від часу [millis] уперед або, з [backwards], назад. */
-  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false, sender: Long = 0, media: Media? = null, service: Boolean = false, reply: Reply? = null, occupant: String = "", isPlain: Boolean = false): MessageRow {
+  fun addMessage(chatId: Long, millis: Long, stanzaId: String, outgoing: Boolean, state: Int, text: String, notificationId: Int = 0, date: Int = (millis / 1000).toInt(), archiveId: String = "", markable: Boolean = false, backwards: Boolean = false, sender: Long = 0, media: Media? = null, service: Boolean = false, reply: Reply? = null, occupant: String = "", isPlain: Boolean = false, isEncrypted: Boolean = false): MessageRow {
     var time = millis
     while (one("SELECT 1 FROM messages WHERE chat_id=? AND id BETWEEN ? AND ?", chatId, time shl 20, (time shl 20) + 1) { 1 } != null) time += if (backwards) -1 else 1
     val id = (time shl 20) or (if (state == PENDING) 1L else 0L)
@@ -282,7 +296,7 @@ class Store(private val file: File) {
       put("archive_id", archiveId); put("markable", markable.int); put("sender", sender); put("service", service.int)
       put("kind", media?.kind?.name.orEmpty()); put("file", media?.file ?: 0); put("media", media?.toJson().orEmpty())
       put("reply_id", reply?.id.orEmpty()); put("reply_to", reply?.to.orEmpty()); put("quote", reply?.quote.orEmpty())
-      put("occupant", occupant); put("plain", isPlain.int)
+      put("occupant", occupant); put("plain", isPlain.int); put("encryption", isEncrypted.int)
     })
     return message(chatId, id)!!
   }
@@ -295,7 +309,7 @@ class Store(private val file: File) {
       one("SELECT $MESSAGE FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?", m.archiveId, chatId, map = ::messageOf)?.let { return it }
     }
     if (m.stanzaId.isEmpty()) return null
-    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0)", m.stanzaId, chatId, outgoing.int, m.body, map = ::messageOf)
+    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0 OR ?)", m.stanzaId, chatId, outgoing.int, m.body, (m.sealed != null).int, map = ::messageOf)
   }
 
   fun isDeleted(chatId: Long, m: ChatMessage) =
@@ -303,6 +317,7 @@ class Store(private val file: File) {
       (m.stanzaId.isNotEmpty() && one("SELECT 1 FROM deleted WHERE chat_id=? AND stanza_id=? AND (archive_id='' OR ?='')", chatId, m.stanzaId, m.archiveId) { 1 } != null)
 
   fun setArchiveId(m: MessageRow, archiveId: String) = run("UPDATE messages SET archive_id=? WHERE chat_id=? AND id=?", archiveId, m.chatId, m.id)
+  fun setEncrypted(m: MessageRow, isEncrypted: Boolean) = run("UPDATE messages SET encryption=? WHERE chat_id=? AND id=?", isEncrypted.int, m.chatId, m.id)
   fun setText(m: MessageRow, text: String) = run("UPDATE messages SET text=? WHERE chat_id=? AND id=?", text, m.chatId, m.id)
   fun setMedia(m: MessageRow, media: Media) =
     run("UPDATE messages SET kind=?, file=?, media=? WHERE chat_id=? AND id=?", media.kind.name, media.file, media.toJson(), m.chatId, m.id)
@@ -322,6 +337,8 @@ class Store(private val file: File) {
   fun addAlias(chatId: Long, alias: String, stanzaId: String) {
     if (stanzaId.isNotEmpty() && alias != stanzaId) run("INSERT OR IGNORE INTO aliases VALUES(?,?,?)", chatId, alias, stanzaId)
   }
+  fun isAlias(chatId: Long, vararg ids: String) =
+    ids.any { it.isNotEmpty() && one("SELECT 1 FROM aliases WHERE chat_id=? AND alias=?", chatId, it) { 1 } != null }
   fun setEdited(m: MessageRow, text: String, media: Media?, isPlain: Boolean, millis: Long) =
     run("UPDATE messages SET text=?, kind=?, file=?, media=?, plain=?, edited=MAX(edited,?) WHERE chat_id=? AND id=?",
       text, media?.kind?.name.orEmpty(), media?.file ?: 0, media?.toJson().orEmpty(), isPlain.int, millis, m.chatId, m.id)
@@ -441,6 +458,30 @@ class Store(private val file: File) {
     return ids
   }
 
+  // OMEMO
+
+  private fun blob(sql: String, vararg args: Any) = one(sql, *args) { it.getBlob(0) }
+  fun preKeys() = list("SELECT id,record FROM omemo_prekeys WHERE used=0 ORDER BY id") { it.getInt(0) to it.getBlob(1) }
+  fun preKey(id: Int) = blob("SELECT record FROM omemo_prekeys WHERE id=?", id)
+  fun addPreKey(id: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_prekeys(id,record) VALUES(?,?)", id, record)
+  fun usePreKey(id: Int) = run("UPDATE omemo_prekeys SET used=1 WHERE id=?", id)
+  fun usedPreKeys() = one("SELECT COUNT(*) FROM omemo_prekeys WHERE used=1") { it.getInt(0) }!!
+  fun dropUsedPreKeys() = run("DELETE FROM omemo_prekeys WHERE used=1")
+  /** Нові спершу. */
+  fun signedKeys() = list("SELECT id,record,millis FROM omemo_signed ORDER BY millis DESC, id DESC") { Triple(it.getInt(0), it.getBlob(1), it.getLong(2)) }
+  fun addSignedKey(id: Int, record: ByteArray, millis: Long) = run("INSERT OR REPLACE INTO omemo_signed VALUES(?,?,?)", id, record, millis)
+  fun removeSignedKey(id: Int) = run("DELETE FROM omemo_signed WHERE id=?", id)
+  fun session(jid: String, device: Int) = blob("SELECT record FROM omemo_sessions WHERE jid=? AND device=?", jid, device)
+  fun setSession(jid: String, device: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_sessions VALUES(?,?,?)", jid, device, record)
+  fun removeSession(jid: String, device: Int) = run("DELETE FROM omemo_sessions WHERE jid=? AND device=?", jid, device)
+  private fun deviceOf(c: Cursor) = DeviceRow(c.getString(0), c.getInt(1), if (c.isNull(2)) null else c.getBlob(2), KeyTrust.entries[c.getInt(3)], c.getInt(4) != 0, c.getLong(5))
+  fun devices(jid: String) = list("SELECT jid,device,identity,trust,active,seen FROM omemo_devices WHERE jid=? ORDER BY seen DESC, device", jid, map = ::deviceOf)
+  fun device(jid: String, device: Int) = one("SELECT jid,device,identity,trust,active,seen FROM omemo_devices WHERE jid=? AND device=?", jid, device, map = ::deviceOf)
+  fun setDevice(d: DeviceRow) = db.insertWithOnConflict("omemo_devices", null, ContentValues().apply {
+    put("jid", d.jid); put("device", d.device); put("identity", d.identity); put("trust", d.trust.ordinal); put("active", d.isActive.int); put("seen", d.seen)
+  }, SQLiteDatabase.CONFLICT_REPLACE)
+  fun removeDevice(jid: String, device: Int) = run("DELETE FROM omemo_devices WHERE jid=? AND device=?", jid, device)
+
   // Сповіщення: номер групи збігається з порядковим номером чату, тож переживає перезапуск
 
   fun nextNotificationId(): Int {
@@ -477,8 +518,8 @@ class Store(private val file: File) {
 
     private const val PEER = "id,jid,name,in_roster,subscribed,asks,last_seen,kind,nick,avatar"
     private const val ROOM_COLUMNS = "id,nick,password,wanted,bookmarked,affiliation,description,archive_last,has_archive"
-    private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared"
-    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service,edited,reply_id,reply_to,quote,occupant,plain"
+    private const val CHAT = "id,read_in,read_out,(SELECT COUNT(*) FROM messages m WHERE m.chat_id=chats.id AND m.outgoing=0 AND m.id>chats.read_in),marked,pinned,draft,draft_date,default_mute,mute_until,listed,read_sent,archive_first,archive_done,cleared,encryption"
+    private const val MESSAGE = "chat_id,id,stanza_id,outgoing,state,date,text,error,notification_id,archive_id,delivered,markable,sender,media,service,edited,reply_id,reply_to,quote,occupant,plain,encryption"
 
     private val Boolean.int get() = if (this) 1 else 0
 

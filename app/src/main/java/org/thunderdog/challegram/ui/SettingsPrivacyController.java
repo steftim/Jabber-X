@@ -143,6 +143,8 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
 
       items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.SecurityTitle));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_xmppPrivacy, R.drawable.baseline_vpn_key_24, R.string.XmppPrivacy));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_passcode, R.drawable.baseline_lock_24, R.string.PasscodeTitle));
       items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       if (SettingsPasskeysController.isAvailable(tdlib)) {
@@ -374,7 +376,9 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
   @Override
   public void onClick (View v) {
     final int id = v.getId();
-    if (id == R.id.btn_syncContacts) {
+    if (id == R.id.btn_xmppPrivacy) {
+      navigateTo(new EncryptionController(context, tdlib));
+    } else if (id == R.id.btn_syncContacts) {
       if (tdlib.contacts().isSyncEnabled()) {
         tdlib.contacts().disableSync();
       } else {

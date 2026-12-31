@@ -22,6 +22,7 @@ import kotlinx.coroutines.MainScope
 import org.thunderdog.challegram.push.NoDeviceTokenRetriever
 import org.thunderdog.challegram.service.ConnectionService
 import org.thunderdog.challegram.service.PushHandler
+import org.thunderdog.challegram.service.UnifiedPush
 import org.thunderdog.challegram.telegram.TdlibManager
 import org.thunderdog.challegram.unsorted.AppContext
 import org.thunderdog.challegram.util.text.CodeHighlighter
@@ -50,9 +51,11 @@ class BaseApplication : TgxApplication(), Configuration.Provider {
       }
     )
 
-    Core.initialize(applicationContext) { hasAccounts ->
-      ConnectionService.update(applicationContext, hasAccounts)
+    Core.initialize(applicationContext) { hasAccounts, canSleep ->
+      ConnectionService.update(applicationContext, hasAccounts, canSleep)
+      UnifiedPush.stateChanged()
     }
+    UnifiedPush.start(applicationContext)
     AppContext.init(applicationContext)
   }
 

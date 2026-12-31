@@ -2792,6 +2792,15 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   }
 
   @Override
+  public void onChatEncryptionChanged (long chatId, boolean isEncrypted) {
+    runOnUiThreadOptional(() -> {
+      if (chatsView != null) {
+        chatsView.updateChatEncryption(chatId);
+      }
+    });
+  }
+
+  @Override
   public void onChatClientDataChanged (long chatId, @Nullable String clientData) {
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {

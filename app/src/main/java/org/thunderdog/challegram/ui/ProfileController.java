@@ -1779,6 +1779,8 @@ public class ProfileController extends ViewController<ProfileController.Args> im
           tdlib.ui().setValueForSetting(view, chat.id);
         } else if (itemId == R.id.btn_groupsInCommon) {
           view.setData(Lang.plural(R.string.xGroups, userFull.groupInCommonCount));
+        } else if (itemId == R.id.btn_omemo) {
+          view.setData(tdlib.isChatEncrypted(chat.id) ? R.string.XmppEncryptionOn : R.string.XmppEncryptionOff);
         } else if (itemId == R.id.btn_encryptionKey) {
           view.setData(R.string.PictureAndText);
         } else if (itemId == R.id.btn_peer_id) {
@@ -2428,6 +2430,10 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     return new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_peer_id, R.drawable.baseline_identifier_24, R.string.PeerId);
   }
 
+  private ListItem newXmppEncryptionItem () {
+    return new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_omemo, R.drawable.baseline_lock_24, R.string.XmppEncryption);
+  }
+
   private ListItem newEncryptionKeyItem () {
     return new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_encryptionKey, R.drawable.baseline_vpn_key_24, R.string.EncryptionKey);
   }
@@ -2504,6 +2510,10 @@ public class ProfileController extends ViewController<ProfileController.Args> im
 
     if (!isMe) {
       items.add(newNotificationItem());
+      if (chat != null) {
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+        items.add(newXmppEncryptionItem());
+      }
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
     }
 
@@ -3087,6 +3097,10 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
     }
     items.add(newNotificationItem());
+    if (chat != null) {
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(newXmppEncryptionItem());
+    }
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
     addMediaItems(items);
@@ -4861,6 +4875,10 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       }
     } else if (viewId == R.id.btn_notifications) {
       tdlib.ui().showMuteOptions(this, chat.id, true, null);
+    } else if (viewId == R.id.btn_omemo) {
+      EncryptionController c = new EncryptionController(context, tdlib);
+      c.setArguments(chat.id);
+      navigateTo(c);
     } else if (viewId == R.id.btn_encryptionKey) {
       if (secretChat != null && secretChat.keyHash != null && secretChat.keyHash.length > 0) {
         EncryptionKeyController controller = new EncryptionKeyController(context, tdlib);
@@ -6645,6 +6663,15 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     runOnUiThreadOptional(() -> {
       if (chat.id == chatId) {
         updateAvailableReactions();
+      }
+    });
+  }
+
+  @Override
+  public void onChatEncryptionChanged (long chatId, boolean isEncrypted) {
+    runOnUiThreadOptional(() -> {
+      if (chat != null && chat.id == chatId) {
+        updateValuedItem(R.id.btn_omemo);
       }
     });
   }

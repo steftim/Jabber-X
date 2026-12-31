@@ -49914,6 +49914,10 @@ public class TdApi {
          */
         public boolean isDelivered;
         /**
+         * jabberX: the message was end-to-end encrypted. Not a part of TDLib.
+         */
+        public boolean isEncrypted;
+        /**
          * True, if the message is pinned.
          */
         public boolean isPinned;

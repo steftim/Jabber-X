@@ -594,7 +594,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
     if (title != null) {
       int titleX = getLeftPadding(chatListMode);
       int titleTop = getTitleTop2(chatListMode);
-      if (chat.isSecretChat()) {
+      if (chat.showLock()) {
         Drawable d = Icons.getSecureDrawable();
         Icons.drawBitmapRtl(
           c,

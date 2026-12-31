@@ -24,6 +24,10 @@ internal class Groups(private val a: Account) {
     var hasModeration = false
     /** Властивості кімнати отримано після останнього з'єднання. */
     var hasInfo = false
+    /** Запит про властивості завершено, хоч би й невдало. */
+    var isAsked = false
+    var hasMembers = false
+    var isPrivate = false
     /** Пропущеного немає: нові повідомлення продовжують відому частину архіву. */
     var isCaughtUp = false
     var attempts = 0
@@ -40,6 +44,16 @@ internal class Groups(private val a: Account) {
 
   private val live = HashMap<Long, Live>()
   private fun live(id: Long) = live.getOrPut(id, ::Live)
+
+  /** Відомо, хто і на яких умовах читає кімнату. */
+  fun isDescribed(id: Long) = live[id]?.let { it.isAsked && it.hasMembers } == true
+
+  /** Адреси всіх, крім нас, хто може читати кімнату; null, якщо вона відкрита або приховує їх. */
+  fun readers(id: Long): List<String>? {
+    val l = live[id] ?: return null
+    if (!l.isPrivate || l.members.isEmpty() || l.occupants.values.any { it.jid.isEmpty() }) return null
+    return (l.members.filterValues { it < Rank.NONE }.keys + l.occupants.values.map { it.jid } - a.me.jid).sorted()
+  }
 
   fun isJoined(id: Long) = live[id]?.isJoined == true
   private fun jid(id: Long) = store.peer(id)!!.jid
@@ -197,12 +211,15 @@ internal class Groups(private val a: Account) {
     if (l.isJoined || l.isJoining || !a.isConnected) return
     l.isJoining = true
     l.isCaughtUp = false
+    l.isAsked = false
+    l.hasMembers = false
     l.occupants.clear()
     if (l.nick.isEmpty()) l.nick = r.nick
     if (l.creation != null) return enter(id)
     transport?.roomInfo(jid(id), a.later { info ->
       if (!l.isJoining) return@later
       if (info != null) applyInfo(id, info)
+      l.isAsked = info != null
       enter(id)
     })
   }
@@ -217,6 +234,7 @@ internal class Groups(private val a: Account) {
   private fun applyInfo(id: Long, info: RoomInfo) {
     live(id).hasInfo = true
     live(id).hasModeration = info.canModerate
+    live(id).isPrivate = info.isMembersOnly && info.showsAddresses
     Log.i(TAG, "Кімната ${jid(id)}: архів ${info.hasArchive}, модерація ${info.canModerate}, наш ранг ${store.room(id)!!.affiliation}")
     store.setRoomHasArchive(id, info.hasArchive)
     rename(id, info.name)
@@ -246,6 +264,7 @@ internal class Groups(private val a: Account) {
         }
         transport?.roomInfo(room, a.later { info ->
           if (info != null) applyInfo(id, info)
+          l.isAsked = true
           a.addService(id, "You created the group")
           entered(id, nick)
           creation.invited.forEach { add(id, it) {} }
@@ -256,7 +275,11 @@ internal class Groups(private val a: Account) {
       if (created) transport?.configureRoom(room, emptyMap()) {}
       entered(id, nick)
       // До входу кімнати не було або сервер не відповів
-      if (!l.hasInfo) transport?.roomInfo(room, a.later { info -> if (info != null) applyInfo(id, info) })
+      if (!l.isAsked) transport?.roomInfo(room, a.later { info ->
+        if (info != null) applyInfo(id, info)
+        l.isAsked = true
+        a.flushPending()
+      })
     }
   }
 
@@ -290,7 +313,9 @@ internal class Groups(private val a: Account) {
       val l = live(id)
       l.members.clear()
       l.members.putAll(members)
+      l.hasMembers = true
       membersChanged(id)
+      a.flushPending()
     })
   }
 

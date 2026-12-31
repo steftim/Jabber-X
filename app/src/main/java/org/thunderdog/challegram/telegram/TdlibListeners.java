@@ -1428,6 +1428,14 @@ public class TdlibListeners {
     });
   }
 
+  // updateChatEncryption
+
+  void updateChatEncryption (jabberx.core.UpdateChatEncryption update) {
+    runChatUpdate(update.chatId, listener ->
+      listener.onChatEncryptionChanged(update.chatId, update.isEncrypted)
+    );
+  }
+
   // updateChatClientDataChanged
 
   void updateChatClientDataChanged (long chatId, String newClientData) {

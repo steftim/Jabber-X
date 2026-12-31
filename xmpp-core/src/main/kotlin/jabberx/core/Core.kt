@@ -16,9 +16,39 @@ object Core {
   private val accounts = LinkedHashSet<Account>()
   private var listener: AccountsListener? = null
 
-  /** Повідомляє, чи потрібне постійне з'єднання. Викликається в CoreThread. */
+  /** Викликається в CoreThread. [canSleep]: про нові повідомлення сповістить шлюз, постійне з'єднання не потрібне. */
   fun interface AccountsListener {
-    fun onAccountsChanged(hasAccounts: Boolean)
+    fun onAccountsChanged(hasAccounts: Boolean, canSleep: Boolean)
+  }
+
+  /** Вузол для шлюзу сповіщень (XEP-0357); порожній: шлюз не використовується. Змінюється лише в CoreThread. */
+  internal var pushNode = ""
+    private set
+  private var reported: Pair<Boolean, Boolean>? = null
+
+  /** Чому сервер не будитиме додаток; порожньо, якщо будитиме або ще невідомо. */
+  @JvmStatic @Volatile var pushProblem = ""
+    private set
+  @JvmStatic @Volatile var isPushReady = false
+    private set
+
+  @JvmStatic
+  fun setPush(node: String) = CoreThread.post {
+    if (node != pushNode) {
+      pushNode = node
+      accounts.forEach { it.syncPush(false) }
+      report(true)
+    }
+  }
+
+  internal fun pushChanged() = report(true)
+
+  private fun report(force: Boolean = false) {
+    pushProblem = accounts.firstNotNullOfOrNull { it.pushProblem.ifEmpty { null } }.orEmpty()
+    isPushReady = accounts.isNotEmpty() && accounts.all { it.isPushReady }
+    val state = accounts.isNotEmpty() to isPushReady
+    if (force || state != reported) listener?.onAccountsChanged(state.first, state.second)
+    reported = state
   }
 
   @JvmStatic
@@ -47,11 +77,11 @@ object Core {
   }
 
   internal fun register(account: Account) {
-    if (accounts.add(account) && accounts.size == 1) listener?.onAccountsChanged(true)
+    if (accounts.add(account)) report()
   }
 
   internal fun unregister(account: Account) {
-    if (accounts.remove(account) && accounts.isEmpty()) listener?.onAccountsChanged(false)
+    if (accounts.remove(account)) report()
   }
 }
 
@@ -104,5 +134,6 @@ class EventRelay : TransportListener {
   override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean) = relay { it.onBookmarks(bookmarks, isAll) }
   override fun onBookmarkRemoved(room: String) = relay { it.onBookmarkRemoved(room) }
   override fun onAvatar(jid: String, key: String, isVCard: Boolean) = relay { it.onAvatar(jid, key, isVCard) }
+  override fun onDevices(jid: String, devices: List<Int>) = relay { it.onDevices(jid, devices) }
   override fun onNotSent(stanzaId: String) = relay { it.onNotSent(stanzaId) }
 }

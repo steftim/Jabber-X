@@ -253,6 +253,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
   // counters
 
   private final Counter viewCounter, replyCounter, shareCounter, isPinned, isEdited, isRestricted, isUnsupported;
+  private final Counter isEncrypted;
   private Counter shrinkedReactionsCounter, reactionsCounter;
   private final ReactionsCounterDrawable reactionsCounterDrawable;
   private final Counter isChannelHeaderCounter;
@@ -453,6 +454,12 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       .allBold(false)
       .callback(this)
       .drawable(R.drawable.deproko_baseline_pin_14, 14f, 0f, Gravity.CENTER_HORIZONTAL)
+      .build();
+    this.isEncrypted = new Counter.Builder()
+      .noBackground()
+      .allBold(false)
+      .callback(this)
+      .drawable(R.drawable.baseline_lock_14, 14f, 0f, Gravity.CENTER_HORIZONTAL)
       .build();
     this.isEdited = new Counter.Builder()
       .noBackground()
@@ -2239,7 +2246,9 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       }
 
       isPinned.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
+      isEncrypted.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
       right -= isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
+      right -= isEncrypted.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
       if (needMetadata) {
         right -= Screen.dp(COUNTER_ADD_MARGIN);
         if (replyCounter.getVisibility() > 0f) {
@@ -3486,6 +3495,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     }
 
     max -= isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN)) + Screen.dp(COUNTER_ADD_MARGIN);
+    max -= isEncrypted.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN)) + Screen.dp(COUNTER_ADD_MARGIN);
     if (shouldShowMessageRestrictedWarning()) {
       if (isRestrictedByTelegram()) {
         max -= isRestricted.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN)) + Screen.dp(COUNTER_ADD_MARGIN);
@@ -4100,7 +4110,9 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       startX += replyCounter.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN));
     }
     isPinned.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
+    isEncrypted.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
     startX += isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
+    startX += isEncrypted.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
 
     if (shouldShowMessageRestrictedWarning()) {
       if (isRestrictedByTelegram()) {
@@ -4218,6 +4230,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       width += replyCounter.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN), isTarget);
     }
     width += isPinned.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN), isTarget);
+    width += isEncrypted.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN), isTarget);
     if (shouldShowMessageRestrictedWarning()) {
       if (isRestrictedByTelegram()) {
         width += isRestricted.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN), isTarget);
@@ -6250,6 +6263,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     }
     shareCounter.setCount(interactionInfo != null ? interactionInfo.forwardCount : 0, animated);
     isPinned.showHide(isPinned(), animated);
+    isEncrypted.showHide(msg.isEncrypted, animated);
 
     if (combinedMessages != null) {
       messageReactions.setReactions(combinedMessages);
@@ -6289,6 +6303,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
   private static void copyFlags (TdApi.Message src, TdApi.Message dst) {
     dst.id = src.id;
     dst.date = src.date;
+    dst.isEncrypted = src.isEncrypted;
     dst.sendingState = src.sendingState;
     dst.schedulingState = src.schedulingState;
 
@@ -7013,7 +7028,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
             }
             break;
         }
-      } else if (counter == replyCounter || counter == shareCounter || counter == shrinkedReactionsCounter || counter == isPinned || counter == isTranslatedCounter) {
+      } else if (counter == replyCounter || counter == shareCounter || counter == shrinkedReactionsCounter || counter == isPinned || counter == isEncrypted || counter == isTranslatedCounter) {
         if (useBubbles() || (flags & FLAG_HEADER_ENABLED) != 0) {
           layoutInfo();
         }

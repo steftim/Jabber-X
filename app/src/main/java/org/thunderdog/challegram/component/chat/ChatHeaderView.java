@@ -103,7 +103,7 @@ public class ChatHeaderView extends ComplexHeaderView {
     setShowScam(tdlib.chatScam(chat));
     setShowFake(tdlib.chatFake(chat));
     setShowMute(tdlib.chatNeedsMuteIcon(chat));
-    setShowLock(ChatId.isSecret(chat.id));
+    setShowLock(ChatId.isSecret(chat.id) || tdlib.isChatEncrypted(chat.id));
     if (messageThread != null) {
       setEmojiStatus(null);
       setText(messageThread.chatHeaderTitle(), !StringUtils.isEmpty(forcedSubtitle) ? forcedSubtitle : messageThread.chatHeaderSubtitle());

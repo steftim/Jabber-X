@@ -67,6 +67,7 @@ import org.thunderdog.challegram.telegram.GlobalCallProblemsListener;
 import org.thunderdog.challegram.telegram.GlobalTokenStateListener;
 import org.thunderdog.challegram.telegram.NotificationSettingsListener;
 import org.thunderdog.challegram.telegram.Tdlib;
+import org.thunderdog.challegram.service.UnifiedPush;
 import org.thunderdog.challegram.telegram.TdlibAccount;
 import org.thunderdog.challegram.telegram.TdlibManager;
 import org.thunderdog.challegram.telegram.TdlibNotificationChannelGroup;
@@ -1146,6 +1147,10 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
           view.setIconColorId(hasCallProblem ? ColorId.iconNegative : ColorId.NONE);
         }
         final int itemId = item.getId();
+        if (itemId == R.id.btn_delivery) {
+          view.setData(UnifiedPush.describe(context));
+          return;
+        }
         if (itemId == R.id.btn_passcode) {
           view.setData(Passcode.instance().getModeName());
           return;
@@ -1608,6 +1613,12 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
         items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
         items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_notifications_snooze, R.drawable.baseline_bullhorn_24, R.string.Channels).setData(tdlib.notifications().scopeChannel()));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+
+        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_delivery, R.drawable.baseline_sync_24, R.string.XmppDelivery));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppDeliveryInfo));
+        UnifiedPush.setStateListener(() -> runOnUiThreadOptional(() -> adapter.updateValuedSettingById(R.id.btn_delivery)));
 
         if (!Config.FOREGROUND_SYNC_ALWAYS_ENABLED) {
           items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
@@ -2185,7 +2196,9 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
       checkInErrorMode();
       return;
     }
-    if (viewId == R.id.btn_notifications_preview) {
+    if (viewId == R.id.btn_delivery) {
+      showDeliveryOptions();
+    } else if (viewId == R.id.btn_notifications_preview) {
       TdApi.NotificationSettingsScope scope = getScope(item);
       tdlib.notifications().toggleDefaultShowPreview(scope);
       adapter.updateValuedSetting(item);
@@ -3216,9 +3229,34 @@ public class SettingsNotificationController extends RecyclerViewController<Setti
     return scope == null && customChatId == 0 && specificSection == Section.DEFAULT;
   }
 
+  private void showDeliveryOptions () {
+    List<String> packages = UnifiedPush.distributors(context);
+    int[] ids = new int[packages.size() + 1];
+    int[] icons = new int[ids.length];
+    String[] titles = new String[ids.length];
+    ids[0] = R.id.btn_deliveryOwn;
+    icons[0] = R.drawable.baseline_sync_24;
+    titles[0] = Lang.getString(R.string.XmppDeliveryOwn);
+    for (int i = 1; i < ids.length; i++) {
+      ids[i] = i;
+      icons[i] = R.drawable.baseline_notifications_24;
+      titles[i] = Lang.getString(R.string.XmppDeliveryPush, UnifiedPush.nameOf(context, packages.get(i - 1)));
+    }
+    showOptions(Lang.getString(packages.isEmpty() ? R.string.XmppDeliveryNone : R.string.XmppDelivery), ids, titles, null, icons, (itemView, id) -> {
+      if (id == R.id.btn_deliveryOwn) {
+        UnifiedPush.unregister(context);
+      } else {
+        UnifiedPush.register(context, packages.get(id - 1));
+      }
+      adapter.updateValuedSettingById(R.id.btn_delivery);
+      return true;
+    });
+  }
+
   @Override
   public void destroy () {
     super.destroy();
+    UnifiedPush.setStateListener(null);
     stopSounds();
     tdlib.listeners().unsubscribeFromSettingsUpdates(this);
     tdlib.settings().removeNotificationProblemAvailabilityChangeListener(this);

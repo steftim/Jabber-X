@@ -14,7 +14,7 @@ sealed interface ConnectFailure {
 }
 
 /** Одна станза: повідомлення з текстом або лише позначка доставки чи прочитання. */
-class ChatMessage(
+data class ChatMessage(
   /** Співрозмовник, незалежно від напрямку. */
   val peer: String,
   /** Надіслано нами, зокрема з іншого пристрою. */
@@ -54,19 +54,33 @@ class ChatMessage(
   val occupant: String = "",
   /** Відправник просить не тлумачити розмітку. */
   val isPlain: Boolean = false,
+  /** Зашифрований вміст; [body] тоді порожній, доки його не відкрито. */
+  val sealed: Sealed? = null,
+  /** Частина тексту, додана для клієнтів без підтримки відповідей: у зашифрованому тексті її видно лише після відкриття. */
+  val quoteRange: IntRange? = null,
 ) {
   val isAction get() = replaces.isNotEmpty() || retracts.isNotEmpty() || reactsTo.isNotEmpty()
 }
 
 /** Відповідь на повідомлення [id] автора [to]. [quote]: його текст або вибрана частина. */
-class Reply(val id: String, val to: String, val quote: String)
+data class Reply(val id: String, val to: String, val quote: String)
 
 /** Те, що надсилається: текст або дія над старішим повідомленням. Номери такі самі, як у [ChatMessage]. */
-class Outgoing(
+data class Outgoing(
   val to: String, val stanzaId: String, val isRoom: Boolean, val body: String = "", val attachment: Attachment? = null,
   val reply: Reply? = null, val replaces: String = "", val retracts: String = "",
   val reactsTo: String = "", val reactions: List<String> = emptyList(),
+  /** Замість [body] надсилається це. */
+  val sealed: Sealed? = null,
 )
+
+/** Повідомлення OMEMO: спільний ключ, зашифрований окремо для кожного пристрою. Без [payload] лише налагоджує сеанс. */
+class Sealed(val device: Int, val keys: List<Key>, val iv: ByteArray, val payload: ByteArray?) {
+  class Key(val device: Int, val isPreKey: Boolean, val data: ByteArray)
+}
+
+/** Відкриті ключі пристрою, з яких починається сеанс. */
+class Bundle(val signedId: Int, val signedKey: ByteArray, val signature: ByteArray, val identity: ByteArray, val preKeys: Map<Int, ByteArray>)
 
 /** Становище в кімнаті, від найвищого. */
 enum class Rank { OWNER, ADMIN, MEMBER, NONE, OUTCAST }
@@ -74,7 +88,9 @@ enum class Rank { OWNER, ADMIN, MEMBER, NONE, OUTCAST }
 /** Учасник, який зараз у кімнаті. [avatar]: відбиток фото; порожній, якщо фото немає; null, якщо про нього не сказано. */
 class Occupant(val nick: String, val jid: String, val rank: Rank, val canSpeak: Boolean, val avatar: String? = null)
 
-class RoomInfo(val name: String, val description: String, val hasArchive: Boolean, val isMembersOnly: Boolean, val hasPassword: Boolean, val canModerate: Boolean = false)
+class RoomInfo(val name: String, val description: String, val hasArchive: Boolean, val isMembersOnly: Boolean, val hasPassword: Boolean, val canModerate: Boolean = false,
+  /** Адреси учасників видно всім. */
+  val showsAddresses: Boolean = false)
 
 data class Bookmark(val room: String, val name: String, val nick: String, val password: String, val autojoin: Boolean)
 
@@ -128,6 +144,8 @@ interface TransportListener {
   fun onBookmarkRemoved(room: String)
   /** Новий аватар; порожній [key]: його прибрано. */
   fun onAvatar(jid: String, key: String, isVCard: Boolean)
+  /** Список пристроїв із OMEMO змінився. */
+  fun onDevices(jid: String, devices: List<Int>)
   /** Станза не потрапила до черги з'єднання, її треба надіслати знову. */
   fun onNotSent(stanzaId: String)
 }
@@ -144,6 +162,9 @@ interface Transport {
   fun removeContact(jid: String)
   fun approveSubscription(jid: String)
   fun setActive(active: Boolean)
+  /** Просить сервер будити додаток через його шлюз сповіщень. [done] отримує адресу шлюзу та причину відмови. */
+  fun enablePush(node: String, done: (service: String, error: String) -> Unit)
+  fun disablePush(service: String, node: String)
 
   // Методи з [done] відповідають у довільному потоці; null замість тексту помилки означає успіх
 
@@ -170,8 +191,17 @@ interface Transport {
   fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit)
   fun removeBookmark(room: String)
   fun fetchAvatar(key: String, done: (ByteArray?) -> Unit)
-  /** null прибирає аватар. */
-  fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit)
+  /** null прибирає аватар. [isOpen]: чи видно його не лише контактам; null: як було. */
+  fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit)
+  /** Змінює видимість уже опублікованого аватара. */
+  fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit)
+  /** Пристрої з OMEMO; порожній список: їх немає або сервер відмовив; null: відповіді не було. */
+  fun fetchDevices(jid: String, done: (List<Int>?) -> Unit)
+  fun fetchBundle(jid: String, device: Int, done: (Bundle?) -> Unit)
+  fun publishDevices(devices: List<Int>, done: (String?) -> Unit)
+  fun publishBundle(device: Int, bundle: Bundle, done: (String?) -> Unit)
+  /** Прибирає ключі власного пристрою. */
+  fun removeBundle(device: Int)
   fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit)
   /** Перевіряє, чи з'єднання живе; якщо ні, розриває його. */
   fun ping()

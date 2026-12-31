@@ -7,3 +7,8 @@
 -dontwarn org.jivesoftware.smack.**
 -dontwarn org.xmlpull.**
 -dontwarn org.minidns.**
+# protobuf-lite звертається до полів повідомлень за іменами
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite { <fields>; }
+-dontwarn org.bouncycastle.**
+# Реалізацію кривої curve25519-java знаходить за назвою класу
+-keep class org.whispersystems.curve25519.** { *; }

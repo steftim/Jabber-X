@@ -44,3 +44,79 @@ class UpdateMessageDelivered(@JvmField val chatId: Long, @JvmField val messageId
     const val CONSTRUCTOR = 0x6a780003
   }
 }
+
+/** У чаті ввімкнено або вимкнено шифрування. */
+class UpdateChatEncryption(@JvmField val chatId: Long, @JvmField val isEncrypted: Boolean) : TdApi.Update() {
+  override fun getConstructor() = CONSTRUCTOR
+  override fun toString() = "UpdateChatEncryption { chatId = $chatId, isEncrypted = $isEncrypted }"
+
+  companion object {
+    const val CONSTRUCTOR = 0x6a780004
+  }
+}
+
+// Шифрування й приватність
+
+/** Стан шифрування чату разом із ключами його учасників; [chatId] 0: лише власні пристрої. */
+class GetChatEncryption(@JvmField val chatId: Long) : TdApi.Function<ChatEncryption>() {
+  override fun getConstructor() = 0x6a780005
+  override fun toString() = "GetChatEncryption { chatId = $chatId }"
+}
+
+class ChatEncryption(
+  /** Нові повідомлення шифруватимуться. */
+  @JvmField val isEnabled: Boolean,
+  /** Чому шифрувати не вийде; порожньо: перешкод немає. */
+  @JvmField val problem: String,
+  @JvmField val keys: Array<EncryptionKey>,
+) : TdApi.Object() {
+  override fun getConstructor() = 0x6a780006
+  override fun toString() = "ChatEncryption { isEnabled = $isEnabled, keys = ${keys.size} }"
+}
+
+class EncryptionKey(
+  @JvmField val jid: String, @JvmField val name: String, @JvmField val device: Int,
+  /** Порожній, доки з пристроєм не було сеансу. */
+  @JvmField val fingerprint: String,
+  @JvmField val trust: KeyTrust,
+  /** Ключ цього самого пристрою. */
+  @JvmField val isCurrent: Boolean,
+  /** Пристрій самого користувача. */
+  @JvmField val isOwn: Boolean,
+)
+
+class SetChatEncryption(@JvmField val chatId: Long, @JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780007
+  override fun toString() = "SetChatEncryption { chatId = $chatId, isEnabled = $isEnabled }"
+}
+
+class SetKeyTrust(@JvmField val jid: String, @JvmField val device: Int, @JvmField val trust: KeyTrust) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780008
+  override fun toString() = "SetKeyTrust { device = $device, trust = $trust }"
+}
+
+/** Прибирає старий власний пристрій зі списку, щоб для нього більше не шифрували. */
+class RemoveOwnKey(@JvmField val device: Int) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780009
+  override fun toString() = "RemoveOwnKey { device = $device }"
+}
+
+class GetXmppSettings : TdApi.Function<XmppSettings>() {
+  override fun getConstructor() = 0x6a78000a
+  override fun toString() = "GetXmppSettings { }"
+}
+
+class XmppSettings(@JvmField val encryptByDefault: Boolean, /** Аватар видно не лише контактам. */ @JvmField val isAvatarOpen: Boolean) : TdApi.Object() {
+  override fun getConstructor() = 0x6a78000b
+  override fun toString() = "XmppSettings { encryptByDefault = $encryptByDefault, isAvatarOpen = $isAvatarOpen }"
+}
+
+class SetEncryptByDefault(@JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a78000c
+  override fun toString() = "SetEncryptByDefault { isEnabled = $isEnabled }"
+}
+
+class SetAvatarOpen(@JvmField val isOpen: Boolean) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a78000d
+  override fun toString() = "SetAvatarOpen { isOpen = $isOpen }"
+}

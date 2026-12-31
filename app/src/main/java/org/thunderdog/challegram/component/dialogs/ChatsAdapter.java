@@ -520,6 +520,11 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
     return -1;
   }
 
+  public int updateChatEncryption (long chatId) {
+    int index = indexOfChat(chatId);
+    return index != -1 && chats.get(index).updateChatEncryption(chatId) ? getItemPositionByChatIndex(index) : -1;
+  }
+
   public int updateChatClientData (long chatId, String clientData) {
     int index = indexOfChat(chatId);
     if (index != -1 && chats.get(index).updateChatClientData(chatId, clientData)) {

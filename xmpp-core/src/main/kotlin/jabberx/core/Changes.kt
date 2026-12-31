@@ -89,6 +89,8 @@ internal class Changes(private val a: Account) {
     }
     if (row.state != Store.DONE || isHistory && row.editMillis >= m.millis) return true
     aliases.forEach { store.addAlias(id, it, row.stanzaId) }
+    // Відкрите виправлення зашифрованого тексту не повинне виглядати захищеним
+    if (m.sealed == null && row.isEncrypted) store.setEncrypted(row, false)
     if (row.text == m.body && row.isPlain == m.isPlain) return true
     store.setEdited(row, m.body, m.attachment?.let(a::mediaOf), m.isPlain, m.millis)
     batch.edited += id to row.id

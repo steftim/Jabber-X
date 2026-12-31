@@ -6890,6 +6890,13 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return chat != null && chat.type.getConstructor() == TdApi.ChatTypeSecret.CONSTRUCTOR;
   }
 
+  /** Чати, у яких увімкнено OMEMO. */
+  private final java.util.Set<Long> encryptedChats = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+  public boolean isChatEncrypted (long chatId) {
+    return encryptedChats.contains(chatId);
+  }
+
   static final int CLIENT_DATA_VERSION = 0;
 
   public boolean hasPasscode (long chatId) {
@@ -10389,6 +10396,16 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
       }
       case TdApi.UpdateAnimatedEmojiMessageClicked.CONSTRUCTOR: {
         updateAnimatedEmojiMessageClicked((TdApi.UpdateAnimatedEmojiMessageClicked) update);
+        break;
+      }
+      case jabberx.core.UpdateChatEncryption.CONSTRUCTOR: {
+        jabberx.core.UpdateChatEncryption encryption = (jabberx.core.UpdateChatEncryption) update;
+        if (encryption.isEncrypted) {
+          encryptedChats.add(encryption.chatId);
+        } else {
+          encryptedChats.remove(encryption.chatId);
+        }
+        listeners.updateChatEncryption(encryption);
         break;
       }
       case jabberx.core.UpdateMessageDelivered.CONSTRUCTOR: {

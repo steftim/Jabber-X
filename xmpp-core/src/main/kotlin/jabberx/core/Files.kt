@@ -4,6 +4,7 @@ import android.util.Log
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -46,11 +47,15 @@ class Files(
     var isDownloading = false
     var isUploading = false
     var wantsUpload = false
+    /** Вивантаження почнеться, щойно стане відомо, чи шифрувати. */
+    var isExpected = false
+    /** Вивантажується зашифрованим. */
+    var isSealed = false
     var done = 0L
     var total = 0L
     var attempt = 0
     @Volatile var cancelled = false
-    val isIdle get() = generation == 0L && !isDownloading && !isUploading && !wantsUpload
+    val isIdle get() = generation == 0L && !isDownloading && !isUploading && !wantsUpload && !isExpected
   }
 
   private class Cancelled : IOException()
@@ -70,7 +75,7 @@ class Files(
     val isReady = f.path.isNotEmpty()
     val size = if (f.size > 0) f.size else 0L
     val expected = maxOf(size, w?.total ?: 0L)
-    val isUploading = w != null && (w.isUploading || w.wantsUpload)
+    val isUploading = w != null && (w.isUploading || w.wantsUpload || w.isExpected)
     val have = if (isReady) size else if (w != null && !w.isUploading) w.done else 0L
     return TdApi.File(
       f.id, size, expected,
@@ -173,13 +178,24 @@ class Files(
 
   // Вивантаження
 
+  /** Показує файл як такий, що надсилається, доки завантажуються ключі. */
+  fun expectUpload(id: Int) {
+    if (store.file(id)?.url != "") return
+    val w = active.getOrPut(id, ::Work)
+    if (w.isExpected || w.wantsUpload || w.isUploading) return
+    w.isExpected = true
+    publish(id)
+  }
+
   /** Готує файл до надсилання; результат приходить в [Owner.onUploaded] або [Owner.onUploadFailed]. */
-  fun upload(id: Int) {
+  fun upload(id: Int, isSealed: Boolean = false) {
     val f = store.file(id) ?: return owner.onUploadFailed(id, "The file does not exist")
     if (f.url.isNotEmpty()) return owner.onUploaded(f)
     val w = active.getOrPut(id, ::Work)
     if (w.wantsUpload || w.isUploading) return
+    w.isExpected = false
     w.wantsUpload = true
+    w.isSealed = isSealed
     w.attempt = 0
     if (w.generation != 0L) return publish(id)
     // Після перезапуску застосунку створювати файл уже нікому
@@ -197,22 +213,30 @@ class Files(
     w.isUploading = true
     w.done = 0
     w.total = f.size
-    owner.requestSlot(f.name, f.size, f.mime.ifEmpty { DEFAULT_MIME }) { slot, error ->
+    val sealed = if (w.isSealed) SealedFile.create() else null
+    // Сервер не повинен дізнатися ні назви, ні виду зашифрованого файлу
+    val name = if (sealed == null) f.name else UUID.randomUUID().toString() + f.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+    val mime = if (sealed == null) f.mime.ifEmpty { DEFAULT_MIME } else DEFAULT_MIME
+    owner.requestSlot(name, if (sealed == null) f.size else f.size + SealedFile.TAG, mime) { slot, error ->
       if (active[id] !== w || w.cancelled) return@requestSlot
       if (slot == null) return@requestSlot if (error.isEmpty()) retryUpload(id, w, "The server did not respond") else uploadFailed(id, w, error)
       work {
+        val copy = File(directory.apply { mkdirs() }, "$id-${System.nanoTime()}.sealed")
         val result = try {
-          web.put(slot, File(f.path), f.mime.ifEmpty { DEFAULT_MIME }, reporter(id, w))
+          sealed?.seal(File(f.path), copy) { if (w.cancelled) throw Cancelled() }
+          web.put(slot, if (sealed == null) File(f.path) else copy, mime, reporter(id, w))
           null
         } catch (e: IOException) {
           e
+        } finally {
+          copy.delete()
         }
         CoreThread.post {
           when {
             active[id] !== w || isClosed || w.cancelled -> {}
             result == null -> {
               active.remove(id)
-              store.setFileUrl(id, slot.getUrl)
+              store.setFileUrl(id, sealed?.at(slot.getUrl)?.link ?: slot.getUrl)
               publish(id)
               owner.onUploaded(store.file(id)!!)
             }
@@ -240,7 +264,7 @@ class Files(
   /** Повідомлення з файлом видалено до надсилання. */
   fun cancelUpload(id: Int) {
     val w = active[id] ?: return
-    if (!w.isUploading && !w.wantsUpload) return
+    if (!w.isUploading && !w.wantsUpload && !w.isExpected) return
     stop(id, w)
     publish(id)
   }
@@ -284,8 +308,21 @@ class Files(
 
   private fun startDownload(f: FileRow, w: Work): Unit = work {
     val part = File(target(f).path + ".part")
+    val sealed = SealedFile.parse(f.url)
     val error = try {
-      web.get(f.url, part, reporter(f.id, w))
+      web.get(sealed?.url ?: f.url, part, reporter(f.id, w))
+      if (sealed != null) {
+        val opened = File(target(f).path + ".opened")
+        try {
+          sealed.open(part, opened) { if (w.cancelled) throw Cancelled() }
+          if (!opened.renameTo(part)) throw IOException("The file can’t be saved")
+        } catch (e: IOException) {
+          // Пошкоджене завантаження продовжувати немає сенсу
+          opened.delete()
+          if (e !is Cancelled) part.delete()
+          throw e
+        }
+      }
       null
     } catch (e: IOException) {
       if (e !is Cancelled) Log.w(TAG, "Завантаження файлу: ${e.javaClass.simpleName}: ${e.message}")
@@ -321,7 +358,7 @@ class Files(
     val f = store.file(id) ?: return
     if (f.size > 0 || f.url.isEmpty() || f.path.isNotEmpty()) return
     work {
-      val size = try { web.size(f.url) } catch (_: IOException) { 0L }
+      val size = try { SealedFile.parse(f.url)?.let { web.size(it.url) - SealedFile.TAG } ?: web.size(f.url) } catch (_: IOException) { 0L }
       CoreThread.post {
         if (isClosed || size <= 0 || store.file(id)?.path != "") return@post
         store.setFilePath(id, "", size)
@@ -336,7 +373,7 @@ class Files(
     active[id]?.let { stop(id, it) }
     val f = store.file(id) ?: return
     // Чужі файли, вибрані користувачем, не чіпаємо
-    if (f.path.isNotEmpty() && File(f.path).parentFile == directory) File(f.path).delete()
+    if (f.path.isNotEmpty() && File(f.path).parentFile == directory && !store.isPathShared(id, f.path)) File(f.path).delete()
     if (f.url.isEmpty()) store.deleteFile(id) else { store.setFilePath(id, "", f.size); publish(id) }
   }
 

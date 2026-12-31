@@ -189,7 +189,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       info.getIdentities("conference", "text").firstNotNullOfOrNull { it.name }.orEmpty(),
       form?.getField("muc#roominfo_description")?.firstValue.orEmpty(),
       info.containsFeature("urn:xmpp:mam:2"), info.containsFeature("muc_membersonly"), info.containsFeature("muc_passwordprotected"),
-      info.containsFeature(Annotations.MODERATE),
+      info.containsFeature(Annotations.MODERATE), info.containsFeature("muc_nonanonymous"),
     )
   }
 
@@ -234,6 +234,42 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
   private fun publish(node: String, item: String, content: String, options: String, done: (String?) -> Unit) =
     ask(null, IQ.Type.set, "pubsub", PUBSUB, "<publish node='$node'><item id='${esc(item)}'>$content</item></publish>$options") { _, e -> done(e) }
 
+  /** Змінює, кому видно вміст уже створеного вузла. */
+  private fun setAccess(node: String, model: String, done: (String?) -> Unit) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner",
+    "<configure node='$node'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>$PUBSUB#node_config</value></field>" +
+      "<field var='pubsub#access_model'><value>$model</value></field></x></configure>") { _, e -> done(e) }
+
+  /** Публікує для всіх. Вузол, створений з іншим доступом, спершу відкривається. */
+  fun publishOpen(node: String, item: String, content: String, done: (String?) -> Unit) {
+    val open = options("persist_items" to "true", "access_model" to "open")
+    publish(node, item, content, open) { refused ->
+      if (refused == null) done(null) else setAccess(node, "open") { publish(node, item, content, open) { again ->
+        // Сервер без підтримки умов публікації
+        if (again == null) done(null) else publish(node, item, content, "", done)
+      } }
+    }
+  }
+
+  fun deleteNode(node: String) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner", "<delete node='$node'/>") { _, _ -> }
+
+  /** Відмову відрізняє від мовчання: лише перша означає, що пристроїв немає. */
+  fun fetchDevices(jid: String, done: (List<Int>?) -> Unit) {
+    val iq = RawIq("pubsub", PUBSUB, "<items node='${OmemoXml.DEVICES}'/>")
+    iq.type = IQ.Type.get
+    iq.to = JidCreate.from(jid)
+    connection.sendIqRequestAsync(iq).onSuccess { reply ->
+      done(items(reply as IQ).lastOrNull()?.let { OmemoXml.devices(tree(it)) }.orEmpty())
+    }.onError { e ->
+      when ((e as? XMPPException.XMPPErrorException)?.stanzaError?.condition) {
+        null, StanzaError.Condition.remote_server_timeout, StanzaError.Condition.resource_constraint, StanzaError.Condition.internal_server_error -> done(null)
+        else -> done(emptyList())
+      }
+    }
+  }
+
+  fun fetchBundle(jid: String, device: Int, done: (Bundle?) -> Unit) =
+    ask(jid, IQ.Type.get, "pubsub", PUBSUB, "<items node='${OmemoXml.BUNDLES}$device'/>") { reply, _ -> done(items(reply).lastOrNull()?.let { OmemoXml.bundle(tree(it)) }) }
+
   private fun items(iq: IQ?): List<PayloadItem<*>> =
     ((iq as? PubSub)?.getExtension<XmlElement>(PubSubElementType.ITEMS) as? ItemsExtension)?.items?.filterIsInstance<PayloadItem<*>>().orEmpty()
 
@@ -258,6 +294,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
         list.items.filterIsInstance<RetractItem>().forEach { listener.onBookmarkRemoved(it.id) }
         list.items.filterIsInstance<PayloadItem<*>>().mapNotNull(::bookmark).ifEmpty { null }?.let { listener.onBookmarks(it, false) }
       }
+      OmemoXml.DEVICES -> list.items.filterIsInstance<PayloadItem<*>>().lastOrNull()?.let { listener.onDevices(from, OmemoXml.devices(tree(it))) }
       METADATA -> {
         val item = list.items.filterIsInstance<PayloadItem<*>>().firstOrNull() ?: return
         val info = tree(item)?.getElements("info", METADATA).orEmpty()
@@ -300,17 +337,26 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     }
   }
 
-  fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit) {
+  fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) {
     val hash = image?.let(::sha1)
-    // Вузол, який інший клієнт створив з іншим доступом, з нашою умовою не приймається: лишаємо доступ, вибраний раніше
+    val model = if (isOpen == true) "open" else "presence"
     fun send(node: String, item: String, content: String, then: () -> Unit) =
-      publish(node, item, content, options("access_model" to "presence")) { refused ->
-        if (refused == null) then() else publish(node, item, content, "") { error -> if (error == null) then() else done(error) }
+      publish(node, item, content, options("access_model" to model)) { refused ->
+        val again = { publish(node, item, content, "") { error -> if (error == null) then() else done(error) } }
+        // Вузол, який інший клієнт створив з іншим доступом, з нашою умовою не приймається: без вибору людини лишаємо як було
+        if (refused == null) then() else if (isOpen == null) again() else setAccess(node, model) { again() }
       }
     if (image == null || hash == null) return send(METADATA, "current", "<metadata xmlns='$METADATA'/>") { done(null) }
     send(DATA, hash, "<data xmlns='$DATA'>${Base64.encodeToString(image, Base64.NO_WRAP)}</data>") {
       send(METADATA, hash, "<metadata xmlns='$METADATA'><info bytes='${image.size}' id='$hash' type='image/jpeg' width='$width' height='$height'/></metadata>") { done(null) }
     }
+  }
+
+  fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit) {
+    val model = if (isOpen) "open" else "presence"
+    // Якщо аватара немає, вузлів теж може не бути, і це не помилка
+    fun change(node: String, then: () -> Unit) = setAccess(node, model) { e -> if (e == null || "item-not-found" in e || "not exist" in e) then() else done(e) }
+    change(DATA) { change(METADATA) { done(null) } }
   }
 
   fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) = ask(room, IQ.Type.set, "vCard", "vcard-temp",

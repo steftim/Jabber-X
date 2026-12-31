@@ -541,6 +541,14 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     return false;
   }
 
+  public boolean updateChatEncryption (long chatId) {
+    if (getChatId() == chatId) {
+      setText();
+      return true;
+    }
+    return false;
+  }
+
   public boolean updateChatClientData (long chatId, String clientData) {
     if (getChatId() == chatId) {
       boolean hadPasscode = tdlib.hasPasscode(chat);
@@ -865,6 +873,11 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     return ChatId.isPrivate(getChatId());
   }
 
+  /** Замок біля назви: секретний чат або чат з OMEMO. */
+  public boolean showLock () {
+    return isSecretChat() || tdlib.isChatEncrypted(getChatId());
+  }
+
   public boolean isSecretChat () {
     return ChatId.isSecret(getChatId());
   }
@@ -996,7 +1009,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
 
   public void layoutTitle (boolean changed) {
     int avail = currentWidth - ChatView.getLeftPadding(listMode) - timeWidth - ChatView.getTimePaddingRight() - ChatView.getTimePaddingLeft();
-    final boolean isSecret = isSecretChat();
+    final boolean isSecret = showLock();
     if (showMute()) {
       avail = avail - ChatView.getMuteOffset() - Icons.getChatMuteDrawableWidth();
     }
@@ -1045,7 +1058,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       if (StringUtils.isEmpty(title)) {
         trimmedTitle = null;
       } else {
-        trimmedTitle = new Text.Builder(title, avail, getTitleStyleProvider(listMode), isSecretChat() ? TextColorSets.Regular.SECURE : TextColorSets.Regular.NORMAL)
+        trimmedTitle = new Text.Builder(title, avail, getTitleStyleProvider(listMode), showLock() ? TextColorSets.Regular.SECURE : TextColorSets.Regular.NORMAL)
           .singleLine()
           .allBold()
           .clipTextArea()
@@ -1235,7 +1248,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   }
 
   public int getEmojiStatusLeft () {
-    return emojiStatusLeft + (isSecretChat() ? Screen.dp(12) : 0);
+    return emojiStatusLeft + (showLock() ? Screen.dp(12) : 0);
   }
 
   public int getChecksRight () {

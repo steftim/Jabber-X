@@ -1,0 +1,237 @@
+package org.thunderdog.challegram.ui;
+
+import android.content.Context;
+import android.view.View;
+
+import org.drinkless.tdlib.TdApi;
+import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.component.base.SettingView;
+import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.telegram.Tdlib;
+import org.thunderdog.challegram.theme.ColorId;
+import org.thunderdog.challegram.tool.UI;
+import org.thunderdog.challegram.v.CustomRecyclerView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import jabberx.core.ChatEncryption;
+import jabberx.core.EncryptionKey;
+import jabberx.core.GetChatEncryption;
+import jabberx.core.GetXmppSettings;
+import jabberx.core.KeyTrust;
+import jabberx.core.RemoveOwnKey;
+import jabberx.core.SetAvatarOpen;
+import jabberx.core.SetChatEncryption;
+import jabberx.core.SetEncryptByDefault;
+import jabberx.core.SetKeyTrust;
+import jabberx.core.XmppSettings;
+import me.vkryl.core.collection.IntList;
+
+/** Шифрування чату та ключі його учасників. Без аргументу: загальні налаштування й власні пристрої. */
+public class EncryptionController extends RecyclerViewController<Long> implements View.OnClickListener {
+  private SettingsAdapter adapter;
+  private ChatEncryption state;
+  private XmppSettings settings;
+
+  public EncryptionController (Context context, Tdlib tdlib) {
+    super(context, tdlib);
+  }
+
+  private long chatId () {
+    Long chatId = getArguments();
+    return chatId != null ? chatId : 0;
+  }
+
+  @Override
+  public int getId () {
+    return R.id.controller_encryption;
+  }
+
+  @Override
+  public CharSequence getName () {
+    return Lang.getString(chatId() != 0 ? R.string.XmppEncryption : R.string.XmppPrivacy);
+  }
+
+  @Override
+  protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
+    adapter = new SettingsAdapter(this) {
+      @Override
+      protected void setValuedSetting (ListItem item, SettingView view, boolean isUpdate) {
+        final int id = item.getId();
+        if (id == R.id.btn_omemo) {
+          view.getToggler().setRadioEnabled(chatId() != 0 ? state != null && state.isEnabled : settings != null && settings.encryptByDefault, isUpdate);
+        } else if (id == R.id.btn_avatarOpen) {
+          view.getToggler().setRadioEnabled(settings != null && settings.isAvatarOpen, isUpdate);
+        } else if (id == R.id.btn_omemoKey) {
+          EncryptionKey key = (EncryptionKey) item.getData();
+          view.setData(key.fingerprint.isEmpty() ? Lang.getString(R.string.XmppKeyUnknown) : format(key.fingerprint));
+        }
+      }
+    };
+    recyclerView.setAdapter(adapter);
+    build();
+    load();
+  }
+
+  private void load () {
+    if (chatId() == 0) {
+      tdlib.send(new GetXmppSettings(), (result, error) -> runOnUiThreadOptional(() -> {
+        settings = result;
+        build();
+      }));
+    }
+    // Ключі доводиться чекати від сервера співрозмовника, тож перемикач видно ще до них
+    tdlib.send(new GetChatEncryption(chatId()), (result, error) -> runOnUiThreadOptional(() -> {
+      if (error != null) {
+        UI.showError(error);
+      } else {
+        state = result;
+        build();
+      }
+    }));
+  }
+
+  private static String format (String fingerprint) {
+    StringBuilder b = new StringBuilder(80);
+    for (int i = 0; i < fingerprint.length(); i += 8) {
+      if (i > 0) {
+        b.append(i == 32 ? '\n' : ' ');
+      }
+      b.append(fingerprint, i, Math.min(i + 8, fingerprint.length()));
+    }
+    return b.toString();
+  }
+
+  private static int titleOf (EncryptionKey key) {
+    if (key.isCurrent) {
+      return R.string.XmppKeyCurrent;
+    }
+    switch (key.trust) {
+      case VERIFIED: return R.string.XmppKeyVerified;
+      case TRUSTED: return R.string.XmppKeyTrusted;
+      case DISTRUSTED: return R.string.XmppKeyDistrusted;
+      default: return key.fingerprint.isEmpty() ? R.string.XmppKeyUnused : R.string.XmppKeyUndecided;
+    }
+  }
+
+  private static int iconOf (EncryptionKey key) {
+    if (key.isCurrent) {
+      return R.drawable.baseline_vpn_key_24;
+    }
+    switch (key.trust) {
+      case VERIFIED: return R.drawable.baseline_check_circle_24;
+      case TRUSTED: return R.drawable.baseline_lock_24;
+      case DISTRUSTED: return R.drawable.baseline_block_24;
+      default: return R.drawable.baseline_warning_24;
+    }
+  }
+
+  private void build () {
+    List<ListItem> items = new ArrayList<>();
+    items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
+    if (chatId() == 0) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_avatarOpen, 0, R.string.XmppAvatarOpen));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppAvatarOpenInfo));
+    }
+    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+    items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_omemo, 0, chatId() != 0 ? R.string.XmppEncryptChat : R.string.XmppEncryptByDefault));
+    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+    if (chatId() == 0) {
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppEncryptByDefaultInfo));
+    } else if (state == null) {
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.LoadingInformation));
+    } else if (!state.problem.isEmpty()) {
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, state.problem, false).setTextColorId(ColorId.textNegative));
+    } else {
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppEncryptChatInfo));
+    }
+    if (state != null) {
+      String owner = null;
+      for (EncryptionKey key : state.keys) {
+        if (!key.jid.equals(owner)) {
+          if (owner != null) {
+            items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+          }
+          owner = key.jid;
+          items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, key.isOwn ? Lang.getString(R.string.XmppOwnKeys) : key.name, false));
+          items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+        } else {
+          items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        }
+        items.add(new ListItem(ListItem.TYPE_INFO_MULTILINE, R.id.btn_omemoKey, iconOf(key), titleOf(key), false).setData(key));
+      }
+      if (owner != null) {
+        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppKeysInfo));
+      }
+    }
+    adapter.setItems(items, false);
+  }
+
+  /** Після відмови показує справжній стан замість перемкнутого. */
+  private void change (TdApi.Function<TdApi.Ok> request) {
+    tdlib.send(request, (ok, error) -> runOnUiThreadOptional(() -> {
+      if (error != null) {
+        UI.showError(error);
+      }
+      load();
+    }));
+  }
+
+  @Override
+  public void onClick (View v) {
+    final int id = v.getId();
+    if (id == R.id.btn_omemo) {
+      boolean enable = adapter.toggleView(v);
+      change(chatId() != 0 ? new SetChatEncryption(chatId(), enable) : new SetEncryptByDefault(enable));
+    } else if (id == R.id.btn_avatarOpen) {
+      change(new SetAvatarOpen(adapter.toggleView(v)));
+    } else if (id == R.id.btn_omemoKey) {
+      showKey((EncryptionKey) ((ListItem) v.getTag()).getData());
+    }
+  }
+
+  private void showKey (EncryptionKey key) {
+    final IntList ids = new IntList(5), icons = new IntList(5), colors = new IntList(5);
+    final List<String> titles = new ArrayList<>();
+    final boolean isKnown = !key.fingerprint.isEmpty();
+    if (!key.isCurrent && isKnown && key.trust != KeyTrust.VERIFIED) {
+      ids.append(R.id.btn_keyVerify); icons.append(R.drawable.baseline_check_circle_24); colors.append(OptionColor.BLUE);
+      titles.add(Lang.getString(R.string.XmppKeyVerify));
+    }
+    if (!key.isCurrent && isKnown && key.trust != KeyTrust.TRUSTED) {
+      ids.append(R.id.btn_keyTrust); icons.append(R.drawable.baseline_lock_24); colors.append(OptionColor.NORMAL);
+      titles.add(Lang.getString(R.string.XmppKeyTrust));
+    }
+    if (!key.isCurrent && key.trust != KeyTrust.DISTRUSTED) {
+      ids.append(R.id.btn_keyDistrust); icons.append(R.drawable.baseline_block_24); colors.append(OptionColor.RED);
+      titles.add(Lang.getString(R.string.XmppKeyDistrust));
+    }
+    if (isKnown) {
+      ids.append(R.id.btn_keyCopy); icons.append(R.drawable.baseline_content_copy_24); colors.append(OptionColor.NORMAL);
+      titles.add(Lang.getString(R.string.Copy));
+    }
+    if (!key.isCurrent && key.isOwn) {
+      ids.append(R.id.btn_keyRemove); icons.append(R.drawable.baseline_delete_forever_24); colors.append(OptionColor.RED);
+      titles.add(Lang.getString(R.string.XmppKeyRemove));
+    }
+    String info = key.jid + (isKnown ? "\n\n" + format(key.fingerprint) : "") + (key.isCurrent || !isKnown ? "" : "\n\n" + Lang.getString(R.string.XmppKeyHint));
+    showOptions(info, ids.get(), titles.toArray(new String[0]), colors.get(), icons.get(), (itemView, id) -> {
+      if (id == R.id.btn_keyVerify) {
+        change(new SetKeyTrust(key.jid, key.device, KeyTrust.VERIFIED));
+      } else if (id == R.id.btn_keyTrust) {
+        change(new SetKeyTrust(key.jid, key.device, KeyTrust.TRUSTED));
+      } else if (id == R.id.btn_keyDistrust) {
+        change(new SetKeyTrust(key.jid, key.device, KeyTrust.DISTRUSTED));
+      } else if (id == R.id.btn_keyCopy) {
+        UI.copyText(key.fingerprint, R.string.CopiedText);
+      } else if (id == R.id.btn_keyRemove) {
+        change(new RemoveOwnKey(key.device));
+      }
+      return true;
+    });
+  }
+}

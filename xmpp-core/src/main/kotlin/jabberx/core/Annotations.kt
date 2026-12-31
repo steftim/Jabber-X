@@ -35,7 +35,7 @@ internal object Annotations {
     /** Текст без частин, призначених для клієнтів без підтримки. */
     val body: String,
     val reply: Reply?, val replaces: String, val retracts: String, val isModerated: Boolean,
-    val reactsTo: String, val reactions: List<String>, val occupant: String, val isPlain: Boolean,
+    val reactsTo: String, val reactions: List<String>, val occupant: String, val isPlain: Boolean, val quoteRange: IntRange?,
   )
 
   private fun Message.child(name: String, namespace: String) = getExtensionElement(name, namespace) as? StandardExtensionElement
@@ -48,7 +48,8 @@ internal object Annotations {
     val retracts = retract?.id() ?: fastened?.takeIf { oldModerated != null || it.getFirstElement("retract", OLD_RETRACT) != null }?.id()
     val reactions = m.child("reactions", REACTIONS)
     val reply = m.child("reply", REPLY)?.takeIf { it.id().isNotEmpty() }
-    val (body, quote) = if (reply == null) m.body.orEmpty() to "" else split(m)
+    val range = if (reply == null) null else quoteRange(m)
+    val (body, quote) = if (range == null) m.body.orEmpty() to "" else split(m.body.orEmpty(), range)
     return Parsed(
       body, reply?.let { Reply(it.id(), it.getAttributeValue("to").orEmpty(), quote) },
       MessageCorrectExtension.from(m)?.idInitialMessage.orEmpty(),
@@ -56,7 +57,7 @@ internal object Annotations {
       reactions?.id().orEmpty(),
       reactions?.getElements("reaction", REACTIONS).orEmpty().map { it.text.orEmpty().trim() }.filter(::isReaction).distinct().take(MAX_REACTIONS),
       m.child("occupant-id", OCCUPANT)?.id().orEmpty(),
-      m.getExtensionElement("unstyled", STYLING) != null,
+      m.getExtensionElement("unstyled", STYLING) != null, range,
     )
   }
 
@@ -64,14 +65,17 @@ internal object Annotations {
   fun isReaction(text: String) = text.length in 1..32 && text.none { it.isLetter() || it.isWhitespace() || it.isISOControl() } &&
     text.codePoints().anyMatch { it >= 0xA9 && !Character.isDigit(it) }
 
-  /** Відділяє від тексту цитату, додану для клієнтів без підтримки відповідей. Межі рахуються в символах Unicode. */
-  private fun split(m: Message): Pair<String, String> {
-    val body = m.body.orEmpty()
+  private fun quoteRange(m: Message): IntRange? {
     val range = m.getExtensions("fallback", FALLBACK).filterIsInstance<StandardExtensionElement>()
-      .firstOrNull { it.getAttributeValue("for") == REPLY }?.getFirstElement("body", FALLBACK) ?: return body to ""
+      .firstOrNull { it.getAttributeValue("for") == REPLY }?.getFirstElement("body", FALLBACK) ?: return null
+    return (range.getAttributeValue("start")?.toIntOrNull() ?: 0)..(range.getAttributeValue("end")?.toIntOrNull() ?: Int.MAX_VALUE)
+  }
+
+  /** Відділяє від тексту цитату, додану для клієнтів без підтримки відповідей. Межі рахуються в символах Unicode, кінець не входить. */
+  fun split(body: String, range: IntRange): Pair<String, String> {
     val length = body.codePointCount(0, body.length)
-    val start = (range.getAttributeValue("start")?.toIntOrNull() ?: 0).coerceIn(0, length)
-    val end = (range.getAttributeValue("end")?.toIntOrNull() ?: length).coerceIn(start, length)
+    val start = range.first.coerceIn(0, length)
+    val end = range.last.coerceIn(start, length)
     val from = body.offsetByCodePoints(0, start)
     val to = body.offsetByCodePoints(from, end - start)
     val quote = body.substring(from, to).trim('\n').split('\n').joinToString("\n", transform = Styling::unquote)
@@ -79,6 +83,15 @@ internal object Annotations {
   }
 
   private fun element(name: String, namespace: String) = StandardExtensionElement.builder(name, namespace)
+
+  // Посилання на файл впізнають, лише коли воно є всім текстом
+  private fun quoteOf(o: Outgoing): String {
+    val quote = o.reply?.quote.orEmpty()
+    return if (quote.isEmpty() || o.attachment != null) "" else quote.split('\n').joinToString("") { "> $it\n" }
+  }
+
+  /** Увесь текст повідомлення разом із цитатою. */
+  fun text(o: Outgoing) = quoteOf(o) + o.body
 
   /** Додає до станзи текст і зв'язки; вкладення додає сам транспорт. */
   fun write(m: MessageBuilder, o: Outgoing) {
@@ -98,9 +111,14 @@ internal object Annotations {
       return
     }
     val reply = o.reply
-    // Посилання на файл впізнають, лише коли воно є всім текстом
-    val quote = if (reply == null || reply.quote.isEmpty() || o.attachment != null) "" else reply.quote.split('\n').joinToString("") { "> $it\n" }
-    m.setBody(quote + o.body)
+    val quote = quoteOf(o)
+    if (o.sealed == null) m.setBody(text(o)) else {
+      m.addExtension(OmemoXml.write(o.sealed))
+      m.addExtension(StoreHint.INSTANCE)
+      if (o.sealed.payload == null) return
+      m.addExtension(OmemoXml.method())
+      m.setBody(OmemoXml.FALLBACK)
+    }
     if (reply != null) m.addExtension(element("reply", REPLY).addAttribute("to", reply.to).addAttribute("id", reply.id).build())
     if (quote.isNotEmpty()) {
       val range = element("body", FALLBACK).addAttribute("start", "0").addAttribute("end", quote.codePointCount(0, quote.length).toString())

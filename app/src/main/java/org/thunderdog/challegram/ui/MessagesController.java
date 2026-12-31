@@ -11167,6 +11167,15 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   @Override
+  public void onChatEncryptionChanged (long chatId, boolean isEncrypted) {
+    runOnUiThreadOptional(() -> {
+      if (getHeaderChatId() == chatId) {
+        headerCell.setShowLock(isEncrypted);
+      }
+    });
+  }
+
+  @Override
   public void onChatTitleChanged (final long chatId, final String title) {
     runOnUiThreadOptional(() -> {
       if (getHeaderChatId() == chatId) {

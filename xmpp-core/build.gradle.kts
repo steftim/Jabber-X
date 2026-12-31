@@ -18,6 +18,10 @@ dependencies {
     implementation("org.igniterealtime.smack:smack-android-extensions:$smack")
     implementation("org.igniterealtime.smack:smack-tcp:$smack")
     implementation("org.igniterealtime.smack:smack-experimental:$smack")
+    // Подвійний храповик для OMEMO: чиста Java, той самий код, що й у Conversations
+    implementation("org.whispersystems:signal-protocol-java:2.8.1")
+    // Потокове шифрування файлів: системний AES-GCM тримає в пам'яті весь файл
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.16")

@@ -110,6 +110,9 @@
 
   <queries>
     <package android:name="com.google.android.apps.maps" />
+    <intent>
+      <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+    </intent>
     <package android:name="com.google.android.launcher.layouts.genymotion" />
     <package android:name="com.bluestacks" />
     <package android:name="com.bignox.app" />
@@ -155,6 +158,24 @@
       <property
         android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
         android:value="Keeps the connection to the user's XMPP server open, so that new messages arrive instantly without any push service." />
+    </service>
+    <receiver
+      android:name=".service.UnifiedPush$Receiver"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+        <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+        <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+        <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+        <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+      </intent-filter>
+    </receiver>
+    <service
+      android:name=".service.UnifiedPush$RaiseService"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
+      </intent-filter>
     </service>
     <receiver
       android:name=".service.ConnectionService$CheckReceiver"

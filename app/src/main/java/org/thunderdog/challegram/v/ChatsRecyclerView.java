@@ -251,6 +251,13 @@ public class ChatsRecyclerView extends CustomRecyclerView implements ClickHelper
     }
   }
 
+  public void updateChatEncryption (long chatId) {
+    int updated = adapter.updateChatEncryption(chatId);
+    if (updated != -1) {
+      invalidateViewAt(updated);
+    }
+  }
+
   public void updateChatClientData (long chatId, String clientData) {
     int updated = adapter.updateChatClientData(chatId, clientData);
     if (updated != -1) {

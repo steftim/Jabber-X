@@ -38,6 +38,7 @@ import org.jivesoftware.smackx.mam.element.MamVersion
 import org.jivesoftware.smackx.muc.packet.MUCUser
 import org.jivesoftware.smackx.ping.PingManager
 import org.jivesoftware.smackx.ping.packet.Ping
+import org.jivesoftware.smackx.push_notifications.PushNotificationsManager
 import org.jivesoftware.smackx.receipts.DeliveryReceipt
 import org.jivesoftware.smackx.receipts.DeliveryReceiptManager
 import org.jivesoftware.smackx.receipts.DeliveryReceiptRequest
@@ -199,6 +200,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       // «+notify» просить сервер надсилати зміни цих вузлів
       addFeature("${Rooms.METADATA}+notify")
       addFeature("${Rooms.BOOKMARKS}+notify")
+      addFeature("${OmemoXml.DEVICES}+notify")
     }
     c.addConnectionListener(object : ConnectionListener {
       override fun authenticated(connection: XMPPConnection, resumed: Boolean) {
@@ -260,11 +262,12 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     // Особисте повідомлення учасникові кімнати адресують на його нік
     val peer = if (MUCUser.from(message) != null) other else other.asBareJid()
     val extra = Annotations.read(message)
-    val attachment = attachment(message, extra.body)
-    val body = attachment?.url ?: extra.body
+    val sealed = OmemoXml.read(message)
+    val attachment = if (sealed != null) null else attachment(message, extra.body)
+    val body = if (sealed != null) "" else attachment?.url ?: extra.body
     val delivered = DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
     val displayed = ChatMarkersElements.DisplayedExtension.from(message)?.id
-    if (body.isEmpty() && delivered == null && displayed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
+    if (body.isEmpty() && sealed == null && delivered == null && displayed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     // Номеру вірять, лише якщо його поставив наш сервер
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == credentials.jid }?.id.orEmpty()
@@ -279,15 +282,17 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       attachment = attachment,
       reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
       reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain,
+      sealed = sealed, quoteRange = extra.quoteRange,
     )
   }
 
   private fun parseRoom(message: Message, forwardDelay: DelayInformation?, archiveId: String): ChatMessage? {
     val room = message.from.asBareJid().toString()
     val extra = Annotations.read(message)
-    val attachment = attachment(message, extra.body)
-    val body = attachment?.url ?: extra.body
-    if (body.isEmpty() && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
+    val sealed = OmemoXml.read(message)
+    val attachment = if (sealed != null) null else attachment(message, extra.body)
+    val body = if (sealed != null) "" else attachment?.url ?: extra.body
+    if (body.isEmpty() && sealed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == room }?.id.orEmpty()
     }
@@ -296,7 +301,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       delayed = stamp != null, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
       author = MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty(), attachment = attachment,
       reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
-      reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain)
+      reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain,
+      sealed = sealed, quoteRange = extra.quoteRange)
   }
 
   /** Файл описують двома способами: простим посиланням, рівним тексту (XEP-0066), або докладно (XEP-0447). */
@@ -376,14 +382,14 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       .to(JidCreate.from(o.to)).ofType(if (o.isRoom) Message.Type.groupchat else Message.Type.chat)
     Annotations.write(stanza, o)
     val attachment = o.attachment
-    if (attachment != null) {
+    if (attachment != null && o.sealed == null) {
       // Це читають усі клієнти, а докладний опис лише нові
       stanza.addExtension(StandardExtensionElement.builder("x", OOB).addElement("url", attachment.url).build())
       stanza.addExtension(describe(attachment))
     }
     if (o.isRoom) {
       stanza.addExtension(OriginIdElement(o.stanzaId))
-    } else if (o.to != credentials.jid && o.replaces.isEmpty() && o.retracts.isEmpty() && o.reactsTo.isEmpty()) {
+    } else if (o.to != credentials.jid && (o.sealed == null || o.sealed.payload != null) && o.replaces.isEmpty() && o.retracts.isEmpty() && o.reactsTo.isEmpty()) {
       stanza.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
     }
     try {
@@ -462,10 +468,37 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) = run("saveBookmark", { done(it) }) { rooms.saveBookmark(bookmark, done) }
   override fun removeBookmark(room: String) = run("removeBookmark") { rooms.removeBookmark(room) }
   override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = run("fetchAvatar", { done(null) }) { rooms.fetchAvatar(key, done) }
-  override fun publishAvatar(image: ByteArray?, width: Int, height: Int, done: (String?) -> Unit) =
-    run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, done) }
+  override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) =
+    run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, isOpen, done) }
+  override fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit) = run("setAvatarOpen", { done(it) }) { rooms.setAvatarOpen(isOpen, done) }
+  override fun fetchDevices(jid: String, done: (List<Int>?) -> Unit) = run("fetchDevices", { done(null) }) { rooms.fetchDevices(jid, done) }
+  override fun fetchBundle(jid: String, device: Int, done: (Bundle?) -> Unit) = run("fetchBundle", { done(null) }) { rooms.fetchBundle(jid, device, done) }
+  override fun publishDevices(devices: List<Int>, done: (String?) -> Unit) = run("publishDevices", { done(it) }) {
+    rooms.publishOpen(OmemoXml.DEVICES, "current", OmemoXml.devices(devices), done)
+  }
+  override fun publishBundle(device: Int, bundle: Bundle, done: (String?) -> Unit) = run("publishBundle", { done(it) }) {
+    rooms.publishOpen(OmemoXml.BUNDLES + device, "current", OmemoXml.bundle(bundle), done)
+  }
+  override fun removeBundle(device: Int) = run("removeBundle") { rooms.deleteNode(OmemoXml.BUNDLES + device) }
   override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) =
     run("publishRoomAvatar", { done(it) }) { rooms.publishRoomAvatar(room, image, done) }
+
+  override fun enablePush(node: String, done: (service: String, error: String) -> Unit) = ask({
+    val disco = ServiceDiscoveryManager.getInstanceFor(connection)
+    if (!PushNotificationsManager.getInstanceFor(connection).isSupported) done("", "The XMPP server does not support push notifications (XEP-0357).") else {
+      val found = disco.discoverItems(connection.xmppServiceDomain).items.map { it.entityID }.firstOrNull { jid ->
+        try { disco.discoverInfo(jid).hasIdentity("pubsub", "push") } catch (_: XMPPException) { false } catch (_: SmackException.NoResponseException) { false }
+      }
+      if (found == null) done("", "The XMPP server has no push gateway.") else {
+        PushNotificationsManager.getInstanceFor(connection).enable(found, node)
+        done(found.toString(), "")
+      }
+    }
+  }, { done("", it) })
+
+  override fun disablePush(service: String, node: String) = ask({
+    PushNotificationsManager.getInstanceFor(connection).disable(JidCreate.from(service), node)
+  }, {})
 
   override fun setActive(active: Boolean) = run("setActive") {
     if (connection.isAuthenticated && ClientStateIndicationManager.isSupported(connection)) {
