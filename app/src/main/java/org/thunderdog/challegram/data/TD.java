@@ -6667,18 +6667,16 @@ public class TD {
     R.id.chatType_archived
   };
 
+  // XMPP has neither channels nor bots, and there is no archive
   public static final int[] CHAT_TYPES_TO_INCLUDE = {
     R.id.chatType_contact,
     R.id.chatType_nonContact,
-    R.id.chatType_group,
-    R.id.chatType_channel,
-    R.id.chatType_bot
+    R.id.chatType_group
   };
 
   public static final int[] CHAT_TYPES_TO_EXCLUDE = {
     R.id.chatType_muted,
-    R.id.chatType_read,
-    R.id.chatType_archived
+    R.id.chatType_read
   };
 
   public static boolean isChatType (@IdRes int id) {

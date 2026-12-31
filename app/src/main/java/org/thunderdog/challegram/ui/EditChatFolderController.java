@@ -266,13 +266,6 @@ public class EditChatFolderController extends EditBaseController<EditChatFolderC
     }
 
     if (chatFolderId != NO_CHAT_FOLDER_ID) {
-      items.add(new ListItem(ListItem.TYPE_HEADER_PADDED, 0, 0, R.string.InviteLinks));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP, 0));
-      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_createInviteLink, R.drawable.baseline_add_link_24, R.string.CreateANewLink)
-        .setTextColorId(ColorId.textNeutral)
-        .setDrawModifier(new PremiumLockModifier()));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM, inviteLinksNextItemId));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.ChatFolderInviteLinksInfo));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_removeFolder, R.drawable.baseline_delete_24, R.string.RemoveFolder).setTextColorId(ColorId.textNegative));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));

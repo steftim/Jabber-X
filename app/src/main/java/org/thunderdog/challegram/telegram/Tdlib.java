@@ -10408,6 +10408,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         listeners.updateNewKeys((jabberx.core.UpdateNewKeys) update);
         break;
       }
+      case jabberx.core.UpdateCannotEncrypt.CONSTRUCTOR: {
+        listeners.updateCannotEncrypt((jabberx.core.UpdateCannotEncrypt) update);
+        break;
+      }
       case jabberx.core.UpdateChatEncryption.CONSTRUCTOR: {
         jabberx.core.UpdateChatEncryption encryption = (jabberx.core.UpdateChatEncryption) update;
         if (encryption.isEncrypted()) {

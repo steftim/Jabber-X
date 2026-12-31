@@ -162,6 +162,10 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE pq_starts(kem INTEGER NOT NULL, signed INTEGER NOT NULL, base TEXT NOT NULL, PRIMARY KEY(kem, signed, base)) WITHOUT ROWID")
       version = 6
     }
+    if (version < 7) inTransaction {
+      execSQL("CREATE TABLE folders(id INTEGER PRIMARY KEY AUTOINCREMENT, place INTEGER NOT NULL, data TEXT NOT NULL)")
+      version = 7
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -205,6 +209,14 @@ class Store(private val file: File) {
 
   fun option(name: String) = one("SELECT value FROM options WHERE name=?", name) { it.getString(0) }
   fun setOption(name: String, value: String) = run("INSERT OR REPLACE INTO options VALUES(?,?)", name, value)
+
+  // Папки чатів
+
+  fun folders() = list("SELECT id, data FROM folders ORDER BY place, id") { it.getInt(0) to it.getString(1) }
+  fun addFolder(place: Int, data: String) = db.insertOrThrow("folders", null, ContentValues().apply { put("place", place); put("data", data) }).toInt()
+  fun setFolder(id: Int, data: String) = run("UPDATE folders SET data=? WHERE id=?", data, id)
+  fun setFolderPlace(id: Int, place: Int) = run("UPDATE folders SET place=? WHERE id=?", place, id)
+  fun deleteFolder(id: Int) = run("DELETE FROM folders WHERE id=?", id)
 
   // Співрозмовники
 

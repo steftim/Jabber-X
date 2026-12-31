@@ -223,8 +223,8 @@ interface Transport {
   fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit)
   /** Змінює видимість уже опублікованого аватара. */
   fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit)
-  /** Пристрої з шифруванням; порожній список: їх немає або сервер відмовив; null: відповіді не було. */
-  fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit)
+  /** Пристрої з шифруванням; null: відповіді не було. */
+  fun fetchDevices(scheme: Scheme, jid: String, done: (DeviceList?) -> Unit)
   fun fetchBundle(scheme: Scheme, jid: String, device: Int, done: (Bundle?) -> Unit)
   fun publishDevices(scheme: Scheme, devices: List<Int>, done: (String?) -> Unit)
   fun publishBundle(scheme: Scheme, device: Int, bundle: Bundle, done: (String?) -> Unit)
@@ -241,3 +241,6 @@ interface Transport {
     fun create(credentials: Credentials, listener: TransportListener): Transport
   }
 }
+
+/** [isRefused]: сервер людини не дозволив дізнатися, чи є в неї пристрої з шифруванням. */
+class DeviceList(val ids: List<Int>, val isRefused: Boolean = false)

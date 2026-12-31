@@ -28,6 +28,7 @@ import jabberx.core.SetChatEncryption;
 import jabberx.core.SetEncryptByDefault;
 import jabberx.core.SetKeyTrust;
 import jabberx.core.SkipNewKeys;
+import jabberx.core.SendUnencrypted;
 import jabberx.core.XmppSettings;
 import me.vkryl.core.collection.IntList;
 
@@ -252,6 +253,25 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       }
       return true;
     });
+  }
+
+  /** Повідомлення не надіслано, бо співрозмовник не має ключів: відкрито воно піде лише зі згоди людини. */
+  public static PopupLayout askAboutPlainText (ViewController<?> c, long chatId, String reason) {
+    return c.showOptions(Lang.getString(R.string.XmppCannotEncrypt, reason),
+      new int[] {R.id.btn_encryptionOff, R.id.btn_omemoKey, R.id.btn_cancel},
+      new String[] {Lang.getString(R.string.XmppCannotEncryptSend), Lang.getString(R.string.XmppCannotEncryptSettings), Lang.getString(R.string.XmppNewKeysSkip)},
+      new int[] {OptionColor.RED, OptionColor.NORMAL, OptionColor.NORMAL},
+      new int[] {R.drawable.baseline_warning_24, R.drawable.baseline_vpn_key_24, R.drawable.baseline_cancel_24},
+      (itemView, id) -> {
+        if (id == R.id.btn_encryptionOff) {
+          c.tdlib().client().send(new SendUnencrypted(chatId), c.tdlib().messageHandler());
+        } else if (id == R.id.btn_omemoKey) {
+          EncryptionController screen = new EncryptionController(c.context(), c.tdlib());
+          screen.setArguments(chatId);
+          c.navigateTo(screen);
+        }
+        return true;
+      });
   }
 
   private void showKey (EncryptionKey key) {

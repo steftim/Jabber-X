@@ -11192,6 +11192,31 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
   }
 
+  private String cannotEncryptReason;
+
+  @Override
+  public void onChatCannotBeEncrypted (long chatId, String reason) {
+    runOnUiThreadOptional(() -> {
+      // Наступний запит скасовує попередній, навіть з тим самим текстом
+      cannotEncryptReason = new String(reason);
+      askAboutPlainText(chatId, cannotEncryptReason, 50);
+    });
+  }
+
+  @SuppressWarnings("StringEquality")
+  private void askAboutPlainText (long chatId, String reason, int attempts) {
+    if (getChatId() != chatId || inPreviewMode() || cannotEncryptReason != reason) {
+      return;
+    }
+    if (newKeysPopup != null && !newKeysPopup.isWindowHidden()) {
+      newKeysPopup.hideWindow(true);
+    }
+    newKeysPopup = EncryptionController.askAboutPlainText(this, chatId, reason);
+    if (newKeysPopup == null && attempts > 0) {
+      runOnUiThreadOptional(() -> askAboutPlainText(chatId, reason, attempts - 1), null, 100);
+    }
+  }
+
   @Override
   public void onChatEncryptionChanged (long chatId, boolean isEncrypted) {
     runOnUiThreadOptional(() -> {

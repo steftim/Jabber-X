@@ -1245,7 +1245,8 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   private boolean foldersAlertShown;
 
   private boolean showFoldersSetupSuggestion () {
-    if (isFocused() && hasFolders() && Settings.instance().hasPendingFeatureAddedNotification(FeatureAvailability.Feature.CHAT_FOLDERS) && !foldersAlertShown) {
+    // The announcement is about Telegram
+    if (false && isFocused() && hasFolders() && Settings.instance().hasPendingFeatureAddedNotification(FeatureAvailability.Feature.CHAT_FOLDERS) && !foldersAlertShown) {
       foldersAlertShown = true;
       ChatFoldersFeatureController c = new ChatFoldersFeatureController(context(), tdlib());
       c.show();
@@ -2445,9 +2446,6 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         options.item(new OptionItem(R.id.btn_changeFolderIcon, Lang.getString(R.string.ChatFolderChangeIcon), OptionColor.NORMAL, R.drawable.baseline_image_24));
       }
       options.item(new OptionItem(R.id.btn_folderIncludeChats, Lang.getString(R.string.ChatFolderAddChats), OptionColor.NORMAL, R.drawable.baseline_add_24));
-      if (chatFolderInfo != null) {
-        options.item(new OptionItem(R.id.btn_shareFolder, Lang.getString(R.string.ShareFolder), OptionColor.NORMAL, R.drawable.baseline_share_arrow_24));
-      }
     }
     if (isMain) {
       if (!Config.RESTRICT_HIDING_MAIN_LIST) {

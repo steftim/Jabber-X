@@ -36,7 +36,6 @@ import org.thunderdog.challegram.loader.ImageFile;
 import org.thunderdog.challegram.loader.ImageReceiver;
 import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.telegram.Tdlib;
-import org.thunderdog.challegram.telegram.TdlibWallpaperManager;
 import org.thunderdog.challegram.theme.ChatStyleChangeListener;
 import org.thunderdog.challegram.theme.TGBackground;
 import org.thunderdog.challegram.theme.Theme;
@@ -191,7 +190,7 @@ public class WallpaperAdapter extends RecyclerView.Adapter<WallpaperAdapter.View
         if (thumb != null) {
           path = thumb.getFilePath();
         } else {
-          path = "custom";
+          path = TGBackground.PLACEHOLDER_PATH;
         }
       }
       customWallpaper = new TGBackground(tdlib, path);
@@ -225,7 +224,10 @@ public class WallpaperAdapter extends RecyclerView.Adapter<WallpaperAdapter.View
       if (!found)
         newList.add(legacyBackground);
     }
-    String defaultWallpaper = TdlibWallpaperManager.extractWallpaperName(Theme.getDefaultWallpaper(themeId));
+    Collections.addAll(newList, TGBackground.newGradients(tdlib));
+    String themeWallpaper = Theme.getDefaultWallpaper(themeId);
+    TGBackground defaultBackground = StringUtils.isEmpty(themeWallpaper) ? null : TGBackground.forName(tdlib, themeWallpaper);
+    String defaultWallpaper = defaultBackground != null ? defaultBackground.getName() : null;
     if (defaultWallpaper != null) {
       boolean found = false;
       for (TGBackground background : newList) {
@@ -235,16 +237,7 @@ public class WallpaperAdapter extends RecyclerView.Adapter<WallpaperAdapter.View
         }
       }
       if (!found) {
-        if (defaultWallpaper.length() == 6) {
-          try {
-            int solidColor = Color.parseColor("#" + defaultWallpaper);
-            newList.add(new TGBackground(tdlib, solidColor));
-            found = true;
-          } catch (IllegalArgumentException ignored) { }
-        }
-        if (!found) {
-          newList.add(TGBackground.newUnknownWallpaper(tdlib, defaultWallpaper));
-        }
+        newList.add(defaultBackground);
       }
     }
     Collections.sort(newList, (a, b) -> {

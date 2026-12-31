@@ -148,8 +148,6 @@ public class SettingsFoldersController extends RecyclerViewController<Void> impl
     items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_chatFolderStyle, 0, R.string.ChatFoldersAppearance));
     items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
     items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_appBadge, 0, R.string.BadgeCounter));
-    items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
-    items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_archiveAsFolder, 0, R.string.ArchiveAsFolder));
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
     items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.ChatFolders));
@@ -499,18 +497,6 @@ public class SettingsFoldersController extends RecyclerViewController<Void> impl
     if (viewHolder == null)
       return;
     ListItem listItem = (ListItem) viewHolder.itemView.getTag();
-    if (isMainChatFolder(listItem) && !tdlib.hasPremium()) {
-      UI.forceVibrateError(viewHolder.itemView);
-      CharSequence markdown = Lang.getString(R.string.PremiumRequiredMoveFolder, Lang.getString(R.string.CategoryMain));
-      context()
-        .tooltipManager()
-        .builder(viewHolder.itemView)
-        .icon(R.drawable.dotvhs_baseline_folders_reorder_24)
-        .controller(this)
-        .show(tdlib, Strings.buildMarkdown(this, markdown))
-        .hideDelayed();
-      return;
-    }
     itemTouchHelper.startDrag(viewHolder);
   }
 
@@ -612,10 +598,6 @@ public class SettingsFoldersController extends RecyclerViewController<Void> impl
     if (archiveChatListPosition > chatFoldersIds.size()) {
       archiveChatListPosition = Integer.MAX_VALUE;
     }
-    if (mainChatListPosition > 0 && !tdlib.hasPremium()) {
-      updateChatFolders();
-      return;
-    }
     if (archiveChatListPosition != -1) {
       tdlib.settings().setArchiveChatListPosition(archiveChatListPosition);
     }
@@ -655,7 +637,7 @@ public class SettingsFoldersController extends RecyclerViewController<Void> impl
   }
 
   private boolean canMoveChatFolder (ListItem item) {
-    return isChatFolder(item) && (tdlib.hasPremium() || !isMainChatFolder(item));
+    return isChatFolder(item);
   }
 
   private int indexOfFirstChatFolder () {
@@ -733,7 +715,6 @@ public class SettingsFoldersController extends RecyclerViewController<Void> impl
     item.setString(R.string.CategoryMain);
     item.setLongId(MAIN_CHAT_FOLDER_ID);
     item.setIconRes(R.drawable.baseline_forum_24);
-    item.setDrawModifier(tdlib.hasPremium() ? null : premiumLockModifier);
     return item;
   }
 

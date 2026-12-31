@@ -444,7 +444,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) =
     run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, isOpen, done) }
   override fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit) = run("setAvatarOpen", { done(it) }) { rooms.setAvatarOpen(isOpen, done) }
-  override fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit) = run("fetchDevices", { done(null) }) { rooms.fetchDevices(scheme, jid, done) }
+  override fun fetchDevices(scheme: Scheme, jid: String, done: (DeviceList?) -> Unit) = run("fetchDevices", { done(null) }) { rooms.fetchDevices(scheme, jid, done) }
   override fun fetchBundle(scheme: Scheme, jid: String, device: Int, done: (Bundle?) -> Unit) = run("fetchBundle", { done(null) }) { rooms.fetchBundle(scheme, jid, device, done) }
   override fun publishDevices(scheme: Scheme, devices: List<Int>, done: (String?) -> Unit) = run("publishDevices", { done(it) }) {
     if (scheme == Scheme.PQ) rooms.publishOpen(PqXml.DEVICES, "current", PqXml.devices(devices), done = done)

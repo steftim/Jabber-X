@@ -108,6 +108,19 @@ class SkipNewKeys(@JvmField val chatId: Long) : TdApi.Function<TdApi.Ok>() {
   override fun toString() = "SkipNewKeys { chatId = $chatId }"
 }
 
+/** Повідомлення не надіслано: у співрозмовника немає ключів. Надіслати їх відкрито: [SendUnencrypted]. */
+class UpdateCannotEncrypt(@JvmField val chatId: Long, @JvmField val reason: String) : TdApi.Update() {
+  override fun getConstructor() = CONSTRUCTOR
+  override fun toString() = "UpdateCannotEncrypt { chatId = $chatId }"
+  companion object { const val CONSTRUCTOR = 0x6a780010 }
+}
+
+/** Вимикає шифрування чату й надсилає те, що через нього не пішло. Відповідь: нові повідомлення, як у [TdApi.ResendMessages]. */
+class SendUnencrypted(@JvmField val chatId: Long) : TdApi.Function<TdApi.Messages>() {
+  override fun getConstructor() = 0x6a780011
+  override fun toString() = "SendUnencrypted { chatId = $chatId }"
+}
+
 class SetChatEncryption(@JvmField val chatId: Long, /** Те саме, що в [ChatEncryption.mode]. */ @JvmField val mode: Int) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a780007
   override fun toString() = "SetChatEncryption { chatId = $chatId, mode = $mode }"

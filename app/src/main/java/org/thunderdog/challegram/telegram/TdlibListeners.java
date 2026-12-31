@@ -1436,6 +1436,14 @@ public class TdlibListeners {
     );
   }
 
+  // updateCannotEncrypt
+
+  void updateCannotEncrypt (jabberx.core.UpdateCannotEncrypt update) {
+    runChatUpdate(update.chatId, listener ->
+      listener.onChatCannotBeEncrypted(update.chatId, update.reason)
+    );
+  }
+
   // updateChatEncryption
 
   void updateChatEncryption (jabberx.core.UpdateChatEncryption update) {

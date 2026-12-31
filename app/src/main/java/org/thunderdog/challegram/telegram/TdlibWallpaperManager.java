@@ -26,7 +26,6 @@ import org.thunderdog.challegram.tool.UI;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import me.vkryl.core.ArrayUtils;
 import me.vkryl.core.StringUtils;
@@ -63,7 +62,7 @@ public class TdlibWallpaperManager {
         TGBackground currentBackground = tdlib.settings().getWallpaper(newWallpaperUsageId, true);
         if (StringUtils.isEmpty(oldWallpaper) && (currentBackground == null || currentBackground.isEmpty())) {
           fetchBackground(newThemeId, true);
-        } else if (!StringUtils.isEmpty(oldWallpaper) && currentBackground != null && oldWallpaper.equals(extractWallpaperName(currentBackground.getName()))) {
+        } else if (!StringUtils.isEmpty(oldWallpaper) && currentBackground != null && TGBackground.compare(TGBackground.forName(tdlib, oldWallpaper), currentBackground)) {
           fetchBackground(newThemeId, true);
         }
       }
@@ -80,49 +79,12 @@ public class TdlibWallpaperManager {
     if (StringUtils.isEmpty(name)) {
       tdlib.settings().setWallpaper(TGBackground.newEmptyWallpaper(tdlib), force, Theme.getWallpaperIdentifier(themeId));
     } else {
-      tdlib.client().send(new TdApi.SearchBackground(name), result -> {
-        if (result.getConstructor() == TdApi.Background.CONSTRUCTOR) {
-          TGBackground background = new TGBackground(tdlib, (TdApi.Background) result);
-          tdlib.ui().post(() -> {
-            boolean needForce = force && (tdlib.settings().globalDaylightTheme() == themeId || tdlib.settings().globalNightTheme() == themeId);
-            tdlib.settings().setWallpaper(background, needForce, Theme.getWallpaperIdentifier(themeId));
-          });
-        }
+      TGBackground background = TGBackground.forName(tdlib, name);
+      tdlib.ui().post(() -> {
+        boolean needForce = force && (tdlib.settings().globalDaylightTheme() == themeId || tdlib.settings().globalNightTheme() == themeId);
+        tdlib.settings().setWallpaper(background, needForce, Theme.getWallpaperIdentifier(themeId));
       });
     }
-  }
-
-  public void loadWallpaper (String wallpaper, long timeoutMs, Runnable onDone) {
-    if (StringUtils.isEmpty(wallpaper)) {
-      onDone.run();
-      return;
-    }
-    Runnable after;
-    if (timeoutMs > 0) {
-      AtomicBoolean executed = new AtomicBoolean(false);
-      after = new Runnable() {
-        @Override
-        public void run () {
-          if (!executed.getAndSet(true)) {
-            onDone.run();
-            UI.removePendingRunnable(this);
-          }
-        }
-      };
-      UI.post(after, timeoutMs);
-    } else {
-      after = onDone;
-    }
-    tdlib.client().send(new TdApi.SearchBackground(wallpaper), result -> {
-      if (result.getConstructor() == TdApi.Background.CONSTRUCTOR) {
-        TdApi.Background background = (TdApi.Background) result;
-        if (background.document != null) {
-          tdlib.client().send(new TdApi.DownloadFile(background.document.document.id, TdlibFilesManager.PRIORITY_CHAT_WALLPAPER, 0, 0, true), fileResult -> tdlib.ui().post(after));
-          return;
-        }
-      }
-      tdlib.ui().post(after);
-    });
   }
 
   public static String extractWallpaperName (String wallpaper) {

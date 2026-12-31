@@ -48,7 +48,7 @@ public final class FeatureAvailability {
   @Retention(RetentionPolicy.SOURCE)
   @SuppressWarnings("ConstantConditions")
   public @interface Released {
-    boolean CHAT_FOLDERS = false; // XMPP has no folders
+    boolean CHAT_FOLDERS = true; // Local: the XMPP server knows nothing about them
     boolean CHAT_ARCHIVE = false; // The XMPP core has one list of chats
     boolean PINNED_MESSAGES = false; // The XMPP core does not pin messages
   }

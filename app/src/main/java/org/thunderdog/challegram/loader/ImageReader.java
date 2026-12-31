@@ -102,6 +102,11 @@ public class ImageReader {
       return;
     }
 
+    if (file instanceof ImagePatternFile) {
+      listener.onImageLoaded(true, ((ImagePatternFile) file).draw());
+      return;
+    }
+
     if (file instanceof ImageApicFile) {
       readBytes(file, ((ImageApicFile) file).getApic().pictureData, listener);
       return;

@@ -19,22 +19,18 @@ import android.graphics.Color;
 
 import androidx.annotation.Nullable;
 
-import org.drinkless.tdlib.Client;
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.loader.DoubleImageReceiver;
 import org.thunderdog.challegram.loader.ImageFile;
 import org.thunderdog.challegram.loader.ImageFileLocal;
-import org.thunderdog.challegram.loader.ImageFileRemote;
+import org.thunderdog.challegram.loader.ImagePatternFile;
 import org.thunderdog.challegram.telegram.Tdlib;
-import org.thunderdog.challegram.telegram.TdlibFilesManager;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.unsorted.Settings;
 
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 
 import me.vkryl.core.ColorUtils;
 import me.vkryl.core.StringUtils;
@@ -43,6 +39,9 @@ import tgx.td.Td;
 import tgx.td.TdConstants;
 
 public class TGBackground {
+  /** Stands for "pick a photo" while there is nothing to show in its place. */
+  public static final String PLACEHOLDER_PATH = "custom";
+
   private final int accountId;
   private final String name;
   private TdApi.BackgroundType type;
@@ -50,7 +49,6 @@ public class TGBackground {
   private final boolean isVector;
 
   private int legacyWallpaperId;
-  private String legacyRemoteId;
 
   private ImageFile target;
   private ImageFile preview;
@@ -63,7 +61,7 @@ public class TGBackground {
       return base;
     }
 
-    return new TGBackground(tdlib, base.name, makeBlurredBackgroundType(base.type, blurIfSupported), base.isVector, base.legacyWallpaperId, base.legacyRemoteId);
+    return new TGBackground(tdlib, base.name, makeBlurredBackgroundType(base.type, blurIfSupported), base.isVector, base.legacyWallpaperId);
   }
 
   public static TdApi.BackgroundType makeBlurredBackgroundType (TdApi.BackgroundType base, boolean isBlurred) {
@@ -82,24 +80,37 @@ public class TGBackground {
     return new TGBackground(tdlib, (String) null);
   }
 
-  public static TGBackground newUnknownWallpaper (Tdlib tdlib, String name) {
-    int legacyWallpaperId = resolveLegacyWallpaperId(name, null);
-    if (legacyWallpaperId != 0)
-      return newLegacyWallpaper(tdlib, legacyWallpaperId);
-    return new TGBackground(tdlib, name, null, false, 0);
+  /** A wallpaper by its name from a theme file or settings. Nothing is downloaded: unknown names give the default wallpaper. */
+  public static TGBackground forName (Tdlib tdlib, String name) {
+    TdApi.BackgroundFill fill = LocalWallpaper.parseFill(name);
+    if (fill != null) {
+      return new TGBackground(tdlib, fill);
+    }
+    return newLocalWallpaper(tdlib, LocalWallpaper.forAnyName(name));
+  }
+
+  private static TGBackground newLocalWallpaper (Tdlib tdlib, LocalWallpaper wallpaper) {
+    return new TGBackground(tdlib, wallpaper.name, wallpaper.type(), false, wallpaper.id);
   }
 
   public static TGBackground newLegacyWallpaper (Tdlib tdlib, int legacyWallpaperId) {
-    final TGBackground background;
     if (legacyWallpaperId == ID_SOLID_BLUE) {
-      background = new TGBackground(tdlib, COLOR_SOLID_BLUE, legacyWallpaperId);
-    } else {
-      String name = getBackgroundForLegacyWallpaperId(legacyWallpaperId);
-      if (name == null)
-        return null;
-      background = new TGBackground(tdlib, name, new TdApi.BackgroundTypeWallpaper(false, false), false, legacyWallpaperId);
+      return new TGBackground(tdlib, COLOR_SOLID_BLUE, legacyWallpaperId);
     }
-    return background;
+    LocalWallpaper wallpaper = LocalWallpaper.forId(legacyWallpaperId);
+    return wallpaper != null ? newLocalWallpaper(tdlib, wallpaper) : null;
+  }
+
+  public static TGBackground[] newGradients (Tdlib tdlib) {
+    TGBackground[] result = new TGBackground[LocalWallpaper.GRADIENTS.length];
+    for (int i = 0; i < result.length; i++) {
+      result[i] = new TGBackground(tdlib, LocalWallpaper.GRADIENTS[i]);
+    }
+    return result;
+  }
+
+  private TGBackground (Tdlib tdlib, TdApi.BackgroundFill fill) {
+    this(tdlib, getNameForFill(fill), new TdApi.BackgroundTypeFill(fill), false, resolveLegacyWallpaperId(null, new TdApi.BackgroundTypeFill(fill)));
   }
 
   public TGBackground (Tdlib tdlib, @Nullable String localPath) {
@@ -109,7 +120,7 @@ public class TGBackground {
     this.legacyWallpaperId = 0;
     this.customPath = localPath;
     this.isVector = false;
-    if (!StringUtils.isEmpty(localPath)) {
+    if (!StringUtils.isEmpty(localPath) && !PLACEHOLDER_PATH.equals(localPath)) {
       setTarget(new ImageFileLocal(localPath), false);
       ImageFileLocal preview = new ImageFileLocal(localPath);
       preview.setSize(Screen.dp(105f));
@@ -118,83 +129,17 @@ public class TGBackground {
   }
 
   private TGBackground (Tdlib tdlib, String name, TdApi.BackgroundType type, boolean isVector, int legacyWallpaperId) {
-    this(tdlib, name, type, isVector, legacyWallpaperId, null);
-  }
-
-  private TGBackground (Tdlib tdlib, String name, TdApi.BackgroundType type, boolean isVector, int legacyWallpaperId, String legacyRemoteIdKey) {
     this.accountId = tdlib.id();
     this.name = name;
     this.type = type;
     this.customPath = null;
     this.isVector = isVector;
     this.legacyWallpaperId = legacyWallpaperId;
-    this.legacyRemoteId = StringUtils.isEmpty(legacyRemoteIdKey) ? null : Settings.instance().getString(legacyRemoteIdKey, null);
 
-    boolean needImages;
-    boolean needBlur = false;
-    if (type != null) {
-      switch (type.getConstructor()) {
-        case TdApi.BackgroundTypePattern.CONSTRUCTOR:
-          needImages = true;
-          break;
-        case TdApi.BackgroundTypeWallpaper.CONSTRUCTOR:
-          needBlur = ((TdApi.BackgroundTypeWallpaper) type).isBlurred;
-          needImages = true;
-          break;
-        case TdApi.BackgroundTypeFill.CONSTRUCTOR:
-        case TdApi.BackgroundTypeChatTheme.CONSTRUCTOR:
-          needImages = false;
-          break;
-        default:
-          throw Td.unsupported(type);
-      }
-    } else {
-      needImages = true;
-    }
-
-    String additionalSuffix = needBlur ? "_blurred" : "";
-
-    if (needImages) {
-      setTarget(new ImageFileRemote(tdlib, null, "background_" + name + additionalSuffix) {
-        @Override
-        public void extractFile (Client.ResultHandler handler) {
-          Runnable onFail = () -> this.tdlib().client().send(new TdApi.SearchBackground(name), result -> {
-            if (result.getConstructor() == TdApi.Background.CONSTRUCTOR) {
-              TdApi.Background background = (TdApi.Background) result;
-              handler.onResult(background.document != null ? background.document.document : new TdApi.Error(-1, "Document is inaccessible"));
-            } else {
-              handler.onResult(result);
-            }
-          });
-          if (!StringUtils.isEmpty(legacyRemoteId)) {
-            this.tdlib().client().send(new TdApi.GetRemoteFile(legacyRemoteId, new TdApi.FileTypeWallpaper()), result -> {
-              if (result.getConstructor() == TdApi.File.CONSTRUCTOR && TD.isFileLoadedAndExists((TdApi.File) result)) {
-                handler.onResult(result);
-              } else {
-                Settings.instance().remove(legacyRemoteIdKey);
-                legacyRemoteId = null;
-                onFail.run();
-              }
-            });
-          } else {
-            onFail.run();
-          }
-        }
-      }, needBlur);
-
-      setPreview(new ImageFileRemote(tdlib, null, "background_preview_" + name + additionalSuffix) {
-        @Override
-        public void extractFile (Client.ResultHandler handler) {
-          this.tdlib().client().send(new TdApi.SearchBackground(name), result -> {
-            if (result.getConstructor() == TdApi.Background.CONSTRUCTOR) {
-              TdApi.Background background = (TdApi.Background) result;
-              handler.onResult(background.document != null && background.document.thumbnail != null ? background.document.thumbnail.file : new TdApi.Error(-1, "Document preview is inaccessible"));
-            } else {
-              handler.onResult(result);
-            }
-          });
-        }
-      });
+    LocalWallpaper wallpaper = isPattern() ? LocalWallpaper.forName(name) : null;
+    if (wallpaper != null) {
+      setTarget(new ImagePatternFile(wallpaper.pattern, Screen.dp(280f)), false);
+      setPreview(new ImagePatternFile(wallpaper.pattern, Screen.dp(140f)));
     }
   }
 
@@ -292,7 +237,7 @@ public class TGBackground {
     this.preview = preview;
     if (preview != null) {
       preview.setNeedPalette(true);
-      preview.setScaleType(ImageFile.CENTER_CROP);
+      preview.setScaleType(isPattern() ? ImageFile.CENTER_REPEAT : ImageFile.CENTER_CROP);
       // preview.setSize(Screen.dp(90f));
     }
   }
@@ -540,16 +485,6 @@ public class TGBackground {
     }
   }
 
-  public void load (Tdlib tdlib) {
-    if (target instanceof ImageFileRemote) {
-      ((ImageFileRemote) target).extractFile(result -> {
-        if (result instanceof TdApi.File) {
-          tdlib.send(new TdApi.DownloadFile(((TdApi.File) result).id, TdlibFilesManager.PRIORITY_CHAT_WALLPAPER, 0, 0, false), tdlib.errorHandler());
-        }
-      });
-    }
-  }
-
   private static final int BACKGROUND_TYPE_FILL = 1;
   private static final int BACKGROUND_TYPE_WALLPAPER = 2;
   private static final int BACKGROUND_TYPE_PATTERN = 3;
@@ -612,10 +547,7 @@ public class TGBackground {
 
     SharedPreferences.Editor editor = Settings.instance().edit();
 
-    if (StringUtils.isEmpty(legacyRemoteId))
-      editor.remove(key + "_remote_id");
-    else
-      editor.putString(key + "_remote_id", legacyRemoteId);
+    editor.remove(key + "_remote_id");
     if (isEmpty()) {
       editor.putBoolean(key + "_empty", true);
     } else {
@@ -767,7 +699,10 @@ public class TGBackground {
       default:
         return null;
     }
-    return new TGBackground(tdlib, name, type, isVector, resolveLegacyWallpaperId(name, type), key + "_legacy_id");
+    if (type.getConstructor() != TdApi.BackgroundTypeFill.CONSTRUCTOR) {
+      return forName(tdlib, name);
+    }
+    return new TGBackground(tdlib, name, type, isVector, resolveLegacyWallpaperId(name, type));
   }
 
   public static void migrateLegacyWallpaper (SharedPreferences.Editor editor, String prefix, int legacyWallpaperId, int color, String persistentId) {
@@ -792,7 +727,7 @@ public class TGBackground {
 
   // LEGACY
 
-  private static final int ID_SOLID_BLUE = 1000000;
+  static final int ID_SOLID_BLUE = 1000000;
   public static final int ID_CATS_BLUE = 1000001;
   public static final int ID_CATS_PINK = 36;
   public static final int ID_CATS_GREEN = 35;
@@ -1005,7 +940,12 @@ public class TGBackground {
   // Wallpaper to Background API conversion
 
   public static int[] getLegacyWallpaperIds () {
-    return new int[] {ID_CATS_BLUE, ID_SOLID_BLUE, 106, 103, 105, ID_CITY, 109, 111, 110, ID_CITY_BW, ID_CATS_BEIGE, 15, 14, ID_POLYGONS, ID_PAINT, ID_CATS_ORANGE, 16, 12, ID_GALAXY, 7, ID_BLUE_CIRCLES, 4, 19, 1, 17, 6, ID_CATS_GREEN, ID_CATS_PINK};
+    int[] ids = new int[LocalWallpaper.ALL.length + 1];
+    for (int i = 0; i < LocalWallpaper.ALL.length; i++) {
+      ids[i] = LocalWallpaper.ALL[i].id;
+    }
+    ids[ids.length - 1] = ID_SOLID_BLUE;
+    return ids;
   }
 
   public static int getLegacyWallpaperColor (int legacyWallpaperId) {
@@ -1026,8 +966,6 @@ public class TGBackground {
     return (solidColor & 0xffffff) == COLOR_SOLID_BLUE ? ID_SOLID_BLUE : 0;
   }
 
-  private static Map<String, Integer> backgroundNameToLegacyWallpaperIdMap;
-
   public static int resolveLegacyWallpaperId (String name, TdApi.BackgroundType type) {
     if (type != null) {
       switch (type.getConstructor()) {
@@ -1038,26 +976,10 @@ public class TGBackground {
           }
           return 0;
         }
-        case TdApi.BackgroundTypePattern.CONSTRUCTOR:
-          return 0;
-        case TdApi.BackgroundTypeWallpaper.CONSTRUCTOR:
-          break;
       }
     }
-    if (StringUtils.isEmpty(name)) {
-      return 0;
-    }
-    if (backgroundNameToLegacyWallpaperIdMap == null) {
-      int[] wallpaperIds = getLegacyWallpaperIds();
-      backgroundNameToLegacyWallpaperIdMap = new HashMap<>(wallpaperIds.length);
-      for (int wallpaperId : wallpaperIds) {
-        String backgroundName = getBackgroundForLegacyWallpaperId(wallpaperId);
-        if (backgroundName != null)
-          backgroundNameToLegacyWallpaperIdMap.put(backgroundName, wallpaperId);
-      }
-    }
-    Integer result = backgroundNameToLegacyWallpaperIdMap.get(name);
-    return result != null ? result : 0;
+    LocalWallpaper wallpaper = LocalWallpaper.forName(name);
+    return wallpaper != null ? wallpaper.id : 0;
   }
 
   public static int getLegacyOverlayColor (int legacyWallpaperId, int defaultColor) {
@@ -1124,74 +1046,8 @@ public class TGBackground {
     }
   }
 
-  public static String getBackgroundForLegacyWallpaperId (int wallpaperId) {
-    switch (wallpaperId) {
-      // default ones, available in any app
-      case ID_GRAY_FOREST:
-        return "7F-AWfPJgVIBAAAA5NdzN7l5zWM";
-      case 105:
-        return "Qe9IiLLfiVIBAAAAn_BDUKSYaCs";
-      case 13:
-        return "vG0wx9kyiVIBAAAAkhlpL_sW9dg";
-      case 21:
-        return "SJTGO1MxgVIBAAAA-AChMYdDH58";
-      case 2:
-        return "YRZSyB-VgVIBAAAAsaNJPdNxxpM";
-
-      // uploaded by myself
-      case 106:
-        return "8vCBxkOtEVEBAAAA5hiHfYHN_8A";
-      case 103:
-        return "VDfKfArxEFEBAAAAWkmjzkSYtK0";
-      case 107:
-        return "_18_b7s2GVEDAAAAxtY3yyRnLmk";
-      case 1000001:
-        return "Z86jxWuHGVECAAAA9XUiUlLRgY0";
-      case 109:
-        return "ZFubnSx4GFEBAAAAJcREqDYeZc8";
-      case 111:
-        return "DNHJ7mmeGVEBAAAAeSmU7YZuDQI";
-      case 110:
-        return "gAAMuM3xEFEDAAAAChFy8V6dHCE";
-      case 112:
-        return "m3N0O6nVGFEBAAAApdOEjJV8_WE";
-      case 32:
-        return "r9rsZJd4GVEBAAAAhO9TCoJvZuI";
-      case 15:
-        return "gvnMKHV4GVECAAAAUXErPvdsu_M";
-      case 14:
-        return "VWHGDTX6GVECAAAAY2jkcp5eC5g";
-      case 5:
-        return "axDtyTPwEVECAAAARm9eM8a3QLI";
-      case 11:
-        return "fUJ1tAoXEVEBAAAARV_-KCYufFw";
-      case 33:
-        return "4GxoHR-KEVEBAAAApJ2vw7X40ng";
-      case 16:
-        return "VDopCxj6EFEDAAAAsX0JZu28bgw";
-      case 12:
-        return "TFZYLbcDEVEBAAAAzrIWPPqFgRs";
-      case 10:
-        return "cfI-qxRrEVECAAAA_o1jhbsHa14";
-      case 7:
-        return "fm91uT9iEFEBAAAAY7IRPuCvJNs";
-      case 114:
-        return "d8H77nPOGFECAAAArdOApK8bYj4";
-      case 4:
-        return "6goyzlSsEVEDAAAAW-mw5A6C42Q";
-      case 19:
-        return "ENXuz6t_EFEEAAAASyyprFX01MI";
-      case 1:
-        return "zLuqruxGEVEBAAAAHmhS93uFDlI";
-      case 17:
-        return "RB5LhCkREFECAAAA5KTABa4Zrmc";
-      case 6:
-        return "051BDerTGFECAAAAvsFaINUzGrE";
-      case 35:
-        return "RoIieAeGGFEBAAAATN-bGmJbmIo";
-      case 36:
-        return "7_Fl55MMGFECAAAAx_nwn_5oOZ8";
-    }
-    return null;
+  public static @Nullable String getBackgroundForLegacyWallpaperId (int wallpaperId) {
+    LocalWallpaper wallpaper = LocalWallpaper.forId(wallpaperId);
+    return wallpaper != null ? wallpaper.name : null;
   }
 }

@@ -490,7 +490,6 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
       ThemeManager.instance().notifyChatWallpaperChanged(tdlib, wallpaper, 0, usageIdentifier);
       if (wallpaper != null) {
         wallpaper.save(usageIdentifier);
-        wallpaper.load(tdlib);
       } else {
         SharedPreferences.Editor editor = Settings.instance().edit();
         Settings.instance().deleteWallpaper(tdlib, editor, usageIdentifier);

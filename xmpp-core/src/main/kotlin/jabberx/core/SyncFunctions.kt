@@ -47,6 +47,7 @@ object SyncFunctions {
     is TdApi.GetFileMimeType -> TdApi.Text(mimeType(query.fileName))
     is TdApi.GetFileExtension -> TdApi.Text(extension(query.mimeType))
     is TdApi.CleanFileName -> TdApi.Text(cleanFileName(query.fileName))
+    is TdApi.GetChatFolderDefaultIconName -> TdApi.ChatFolderIcon(Folders.defaultIcon(query.folder))
     is TdApi.GetCountryFlagEmoji -> TdApi.Text(countryFlag(query.countryCode))
 
     is TdApi.GetOption -> when (query.name) {

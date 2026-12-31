@@ -24,6 +24,8 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
   /** Чиї списки пристроїв отримано в цьому з'єднанні. */
   private val known = HashSet<String>()
   private val asked = HashSet<Any>()
+  /** Чиї сервери не дозволили подивитися на пристрої. */
+  private val refused = HashSet<String>()
   /** Скільки разів поспіль сервер людини не відповів. */
   private val misses = HashMap<String, Int>()
   /** Пристрої, ключів яких немає або вони пошкоджені. */
@@ -40,7 +42,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
   fun connected() {
     if (!isAvailable) return
-    for (set in listOf(known, asked, unusable, healed)) set.clear()
+    for (set in listOf(known, asked, refused, unusable, healed)) set.clear()
     misses.clear()
     isPublished = false
     announced = 0
@@ -55,10 +57,10 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
         return@later
       }
       known += me
-      setDevices(me, list)
+      setDevices(me, list.ids)
       // Набір PQ-OMEMO2 важить близько 80 КБ, тож цілим звіряється не частіше разу на добу
       val checked = store.option(CHECKED)?.toLongOrNull() ?: 0L
-      if (isPq && keys.device in list && !keys.hasUsed() && System.currentTimeMillis() - checked in 0..DAY) return@later announce()
+      if (isPq && keys.device in list.ids && !keys.hasUsed() && System.currentTimeMillis() - checked in 0..DAY) return@later announce()
       transport?.fetchBundle(scheme, me, keys.device, a.later { old ->
         keys.refill()
         val new = keys.bundle()
@@ -91,6 +93,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
   fun onDevices(jid: String, list: List<Int>) {
     known += jid
+    refused -= jid
     misses.remove(jid)
     setDevices(jid, list)
     if (jid == me && isPublished) announce()
@@ -129,18 +132,40 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     class Encrypt(val scheme: Scheme, val to: List<Pair<String, Int>>) : Plan
     /** Повідомлення чекає, доки людина вирішить, чи довіряти новим ключам. */
     class Ask(val keys: List<EncryptionKey>) : Plan
-    class Fail(val reason: String) : Plan
+    /** [isUnreadable]: співрозмовник шифрування не має, тож людина може вирішити написати відкрито. */
+    class Fail(val reason: String, val isUnreadable: Boolean = false) : Plan
   }
 
-  /** [isRequired]: відкритим текстом надсилати не можна. */
+  private fun isNeverEncrypted(peer: PeerRow) = peer.id == a.me.id || peer.kind == Store.OCCUPANT
+
+  /** Чи може чат узагалі бути зашифрованим; null: про кімнату ще невідомо. */
+  fun isPossible(peer: PeerRow): Boolean? = when {
+    isNeverEncrypted(peer) -> false
+    !peer.isRoom -> true
+    !a.groups.isDescribed(peer.id) -> null
+    else -> a.groups.readers(peer.id) != null
+  }
+
+  /** Наступна спроба спитає сервер ще раз про тих, чиїх ключів досі немає. */
+  fun retry(peer: PeerRow) {
+    val people = if (peer.isRoom) a.groups.readers(peer.id).orEmpty() else listOf(peer.jid)
+    for (jid in people) {
+      if (jid in refused || table.devices(jid).none { it.isActive }) known -= jid
+      unusable.removeAll { it.first == jid }
+    }
+  }
+
+  /**
+   * Без [isRequired] відкритим текстом ідуть лише чати, де шифрування неможливе: відкриті кімнати й кімнати зі схованими
+   * адресами. Якщо в когось просто немає ключів, повідомлення не надсилається, доки людина сама не вимкне шифрування.
+   */
   fun plan(peer: PeerRow, isRequired: Boolean): Plan {
-    if (peer.id == a.me.id || peer.kind == Store.OCCUPANT) return Plan.Plain
+    if (isNeverEncrypted(peer)) return Plan.Plain
     if (!isAvailable) return Plan.Fail("Post-quantum encryption does not work on this device.")
     val people = if (!peer.isRoom) listOf(peer.jid) else {
       if (!a.groups.isDescribed(peer.id)) return Plan.Wait
       a.groups.readers(peer.id) ?: return if (isRequired) Plan.Fail("This group is open to anyone or hides addresses, so messages in it can’t be encrypted. You can turn encryption off for this chat.") else Plan.Plain
     }
-    if (people.isEmpty() && !isRequired) return Plan.Plain
 
     for (jid in people + me) if (jid !in known) {
       val count = misses[jid] ?: 0
@@ -156,9 +181,10 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
     val devices = people.associateWith { jid -> table.devices(jid).filter { it.isActive } }
     devices.entries.firstOrNull { it.value.isEmpty() }?.let { (jid, _) ->
-      return if (!isRequired) Plan.Plain else Plan.Fail(
-        if (isPq) "${nameOf(jid)} can’t read messages with post-quantum encryption. You can choose another encryption for this chat."
-        else "${nameOf(jid)} can’t read encrypted messages. You can turn encryption off for this chat.")
+      return Plan.Fail(
+        if (jid in refused) "The server of ${nameOf(jid)} does not let you see their encryption keys. They may be visible to contacts only."
+        else if (isPq) "${nameOf(jid)} can’t read messages with post-quantum encryption. You can choose another encryption for this chat."
+        else "${nameOf(jid)} can’t read encrypted messages. You can turn encryption off for this chat.", true)
     }
     val all = devices.values.flatten() + table.devices(me).filter { it.isActive && it.device != keys.device }
     for (d in all) {
@@ -172,10 +198,8 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     for ((jid, list) in devices) if (list.none(::canRead)) {
       // Наступна спроба питатиме знову
       unusable.removeAll { it.first == jid }
-      return Plan.Fail(when {
-        list.any { it.trust == KeyTrust.DISTRUSTED } -> "You don’t trust any device of ${nameOf(jid)}."
-        else -> "The encryption keys of ${nameOf(jid)} are not available. Try again or turn encryption off for this chat."
-      })
+      return if (list.any { it.trust == KeyTrust.DISTRUSTED }) Plan.Fail("You don’t trust any device of ${nameOf(jid)}.")
+      else Plan.Fail("The encryption keys of ${nameOf(jid)} are not available. Try again or turn encryption off for this chat.", true)
     }
     return Plan.Encrypt(scheme, all.filter(::canRead).map { it.jid to it.device })
   }
@@ -185,7 +209,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
   /** Уже відомі ключі учасників чату, про які людину ще не питали. */
   fun undecided(peer: PeerRow): List<EncryptionKey> {
-    if (peer.id == a.me.id || peer.kind == Store.OCCUPANT || !isAvailable) return emptyList()
+    if (isNeverEncrypted(peer) || !isAvailable) return emptyList()
     val people = if (peer.isRoom) a.groups.readers(peer.id) ?: return emptyList() else listOf(peer.jid)
     return (people + me).flatMap { table.devices(it) }.filter { it.isActive && isNew(it) }.map(::keyOf)
   }
@@ -196,8 +220,9 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
     if (!asked.add(jid)) return
     transport?.fetchDevices(scheme, jid, a.later { list ->
       if (!asked.remove(jid) || !a.isConnected) return@later
-      if (list != null) return@later onDevices(jid, list)
-      misses[jid] = (misses[jid] ?: 0) + 1
+      if (list != null && !list.isRefused) return@later onDevices(jid, list.ids)
+      // Раніше отримані пристрої лишаються: відмова не означає, що їх більше немає
+      if (list != null) { known += jid; refused += jid } else misses[jid] = (misses[jid] ?: 0) + 1
       a.flushPending()
     })
   }
@@ -231,13 +256,14 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
 
   /** Для екрана налаштувань: чекає на ключі, але недовго. */
   fun describe(peer: PeerRow?, attempts: Int = 20, done: (ChatEncryption) -> Unit) {
+    if (peer != null && attempts == 20) retry(peer)
     val plan = if (peer == null) Plan.Plain else if (!isAvailable) plan(peer, true) else if (!a.isConnected) Plan.Fail("No connection") else plan(peer, true)
     if (plan is Plan.Wait && attempts > 0) return CoreThread.postDelayed({ if (!a.isClosed) describe(peer, attempts - 1, done) }, 0.4)
-    val people = if (peer == null || peer.id == a.me.id || peer.kind == Store.OCCUPANT) emptyList() else if (peer.isRoom) a.groups.readers(peer.id).orEmpty() else listOf(peer.jid)
+    val people = if (peer == null || isNeverEncrypted(peer)) emptyList() else if (peer.isRoom) a.groups.readers(peer.id).orEmpty() else listOf(peer.jid)
     if (!isAvailable) return done(ChatEncryption(OFF, if (peer == null) "" else (plan as Plan.Fail).reason, emptyArray(), false))
     val own = EncryptionKey(me, a.displayName(a.me), keys.device, keys.ownFingerprint, KeyTrust.VERIFIED, true, true, isPq)
     val others = (people + me).flatMap { jid -> table.devices(jid) }.filter { it.isActive && !(it.jid == me && it.device == keys.device) }.map(::keyOf)
-    val mode = peer?.let { store.chat(it.id)?.encryption } ?: AUTO
+    val mode = peer?.let { store.chat(it.id)?.let(a::effectiveMode) } ?: OFF
     val problem = when (plan) {
       is Plan.Fail -> plan.reason
       Plan.Wait -> "The server does not respond."
@@ -245,7 +271,7 @@ internal class Omemo(private val a: Account, private val scheme: Scheme) {
       is Plan.Ask -> "New keys need your confirmation before a message can be sent."
       is Plan.Encrypt -> ""
     }
-    done(ChatEncryption(if (mode != AUTO) mode else if (a.encryptsByDefault && (problem.isEmpty() || plan is Plan.Ask)) ON else OFF, problem, (others + own).toTypedArray(), PqNative.isAvailable))
+    done(ChatEncryption(mode, problem, (others + own).toTypedArray(), PqNative.isAvailable))
   }
 
   fun setTrust(jid: String, device: Int, trust: KeyTrust): Boolean {

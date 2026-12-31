@@ -21,6 +21,8 @@ plugins {
 
 val config = tgxConfig.config.get()
 val useLegacyPackaging = tgxConfig.useLegacyPackaging.get()
+// Without calls their native library and Opus weights are never loaded, so they are left out of the APK
+val callsAvailable = false
 val useLegacyNdk = tgxConfig.useLegacyNdk.get()
 val globalAbiFilters = tgxConfig.abiFilters.get()
 val appliedNdkVersion = if (useLegacyNdk) {
@@ -631,7 +633,7 @@ android {
         }
 
         // XMPP calls (Jingle) are not supported yet
-        buildConfigBool("CALLS_AVAILABLE", false)
+        buildConfigBool("CALLS_AVAILABLE", callsAvailable)
         buildConfigBool("IN_APP_UPDATES_AVAILABLE", false)
         buildConfigBool("VP9_ENCODER_AVAILABLE", !variant.isLegacy)
 
@@ -870,7 +872,9 @@ android {
           generateEmojiSetsTask, GenerateEmojiSetsTask::kotlinOutputDir
         )
       }
-      if (!sdkVariant.isLegacy) {
+      if (!callsAvailable) {
+        variant.packaging.jniLibs.excludes.add("**/libtgcallsjni.so")
+      } else if (!sdkVariant.isLegacy) {
         variant.sources.assets?.addGeneratedSourceDirectory(
           generateOpusDnnWeightsTask, GenerateOpusDnnWeightsTask::outputDir
         )

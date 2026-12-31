@@ -107,8 +107,8 @@ class AccountTest {
     override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) = done(null)
     @Volatile var isAvatarOpen: Boolean? = null
     override fun setAvatarOpen(isOpen: Boolean, done: (String?) -> Unit) { isAvatarOpen = isOpen; done(null) }
-    override fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit) {
-      if (jid in Pep.silent) done(null) else done(Pep.devices(scheme)[jid].orEmpty())
+    override fun fetchDevices(scheme: Scheme, jid: String, done: (DeviceList?) -> Unit) {
+      if (jid in Pep.silent) done(null) else if (jid in Pep.closed) done(DeviceList(emptyList(), true)) else done(DeviceList(Pep.devices(scheme)[jid].orEmpty()))
     }
     override fun fetchBundle(scheme: Scheme, jid: String, device: Int, done: (Bundle?) -> Unit) = done(Pep.bundles(scheme)[jid to device])
     override fun publishDevices(scheme: Scheme, devices: List<Int>, done: (String?) -> Unit) { Pep.devices(scheme)[ME] = devices; done(null) }
@@ -137,6 +137,8 @@ class AccountTest {
     fun bundles(s: Scheme) = if (s == Scheme.PQ) pqBundles else bundles
     /** Чиї сервери не відповідають. */
     val silent: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Чиї сервери відмовляються показати пристрої. */
+    val closed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
   }
 
   /** Файловий сервер: адреса завантаження повертає те, що вивантажили. */
@@ -173,7 +175,7 @@ class AccountTest {
   @Before fun setUp() {
     directory = File.createTempFile("jabberx", "").apply { delete(); mkdirs() }
     Core.vault = PlainVault
-    Pep.devices.clear(); Pep.bundles.clear(); Pep.pqDevices.clear(); Pep.pqBundles.clear(); Pep.silent.clear()
+    Pep.devices.clear(); Pep.bundles.clear(); Pep.pqDevices.clear(); Pep.pqBundles.clear(); Pep.silent.clear(); Pep.closed.clear()
     FakeWeb.files.clear(); FakeWeb.downloads.clear(); FakeWeb.broken = 0
     Core.webFactory = Web.Factory { FakeWeb }
     Core.transportFactory = Transport.Factory { c, l -> FakeTransport(c, l).also(transports::add) }
@@ -224,7 +226,10 @@ class AccountTest {
   }
 
   private inline fun <reified T> seen() = updates.filterIsInstance<T>()
+  /** Без шифрування: більшість перевірок стосується не його, а ключів у співрозмовників там немає. */
   private fun signIn(password: String = "secret", certificate: String = "good") =
+    signInEncrypted(password, certificate).also { request(SetEncryptByDefault(false)) }
+  private fun signInEncrypted(password: String = "secret", certificate: String = "good") =
     request(SignIn("Alice@Example.org", password, "", 0, certificate))
 
   private fun receive(from: String, id: String, text: String, time: Long = System.currentTimeMillis()) {
@@ -306,7 +311,7 @@ class AccountTest {
   private fun lastOf(o: Outgoing?) = o!!.sealed!!.scheme
 
   @Test fun postQuantumChatHidesEverything() {
-    val bob = PqDevice(BOB).publish(); Device(BOB).publish(); signIn(); roster(BOB); val c = chat(BOB); usePq(c.id)
+    val bob = PqDevice(BOB).publish(); Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
     assertEquals(100, Pep.pqBundles[ME to Pep.pqDevices[ME]!!.single()]!!.preKeys.size)
     val m = send(c.id, "привіт")
     val o = transport.sealed.single()
@@ -334,7 +339,7 @@ class AccountTest {
   }
 
   @Test fun postQuantumMessagesAreChangedOnlyByTheirKey() {
-    val bob = PqDevice(BOB).publish(); val other = PqDevice(BOB, "bob2").publish(); signIn(); roster(BOB); val c = chat(BOB); usePq(c.id)
+    val bob = PqDevice(BOB).publish(); val other = PqDevice(BOB, "bob2").publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
     act(bob.say("перше", id = "a"))
     // Сервер або інший пристрій не змінить, не прибере й не позначить
     act(action(retracts = "a")); act(action(reactsTo = "a", reactions = listOf("👎"))); act(other.send(Outgoing(ME, "x", false, retracts = "a")))
@@ -350,7 +355,7 @@ class AccountTest {
   }
 
   @Test fun postQuantumNeverFallsBack() {
-    Device(BOB).publish(); signIn(); val c = chat(BOB); usePq(c.id)
+    Device(BOB).publish(); signInEncrypted(); val c = chat(BOB); usePq(c.id)
     send(c.id, "секрет"); assertTrue(lastError(), "post-quantum" in lastError()); assertEquals(0, transport.sent.size)
     // Звичайне шифрування лишається, доки людина не вибере іншого, а відповідь захищеним автоматично вмикає лише новий чат
     val dave = PqDevice("dave@example.org").publish(); act(dave.say("квант")); val d = chat("dave@example.org")
@@ -363,7 +368,7 @@ class AccountTest {
 
   @Test fun postQuantumKeysWaitForConsent() {
     trustsNewKeys = false
-    val bob = PqDevice(BOB).publish(); signIn(); roster(BOB); val c = chat(BOB); usePq(c.id)
+    val bob = PqDevice(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
     send(c.id, "зачекай"); assertEquals(0, transport.sent.size)
     val key = seen<UpdateNewKeys>().last().keys.single()
     assertTrue(key.isPostQuantum); assertEquals(bob.keys.ownFingerprint, key.fingerprint); assertEquals(128, key.fingerprint.length)
@@ -374,7 +379,7 @@ class AccountTest {
   }
 
   @Test fun postQuantumRoomAndFiles() {
-    val bob = PqDevice(BOB).publish(); signIn(); roster(BOB)
+    val bob = PqDevice(BOB).publish(); signInEncrypted(); roster(BOB)
     val room = chat("private@rooms.example.org")
     usePq(room.id); send(room.id, "усім")
     val o = transport.sealed.last(); assertEquals("усім", bob.read(o, "private@rooms.example.org"))
@@ -399,7 +404,7 @@ class AccountTest {
     val field = Core::class.java.getDeclaredField("listener").apply { isAccessible = true }
     CoreThread.post { field.set(Core, Core.AccountsListener { a, b -> states.add(a to b) }) }
     try {
-      signIn(); assertEquals(true to false, states.last()); assertTrue(transport.pushes.isEmpty())
+      signInEncrypted(); assertEquals(true to false, states.last()); assertTrue(transport.pushes.isEmpty())
       Core.setPush("one"); settle(); assertEquals(true to true, states.last()); assertTrue(Core.isPushReady)
       // Нова адреса витісняє стару; відмова шлюзу повертає власне з'єднання
       Core.setPush("bad"); settle()
@@ -416,9 +421,10 @@ class AccountTest {
   }
 
   @Test fun conversationIsEncryptedBothWays() {
-    val bob = Device(BOB).publish(); signIn(); roster(BOB); val c = chat(BOB)
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB)
     assertEquals(1, Pep.devices[ME]!!.size); assertEquals(100, Pep.bundles[ME to Pep.devices[ME]!!.single()]!!.preKeys.size)
-    assertFalse(isEncrypted(c.id))
+    // Замок видно ще до першого повідомлення
+    assertTrue(isEncrypted(c.id))
     val m = send(c.id, "привіт")
     val o = transport.sealed.single()
     assertEquals(m.id, rows(c.id).single().id)
@@ -436,9 +442,61 @@ class AccountTest {
     act(bob.send("і вам", replaces = "e0"))
   }
 
-  @Test fun plainForThoseWithoutKeysAndWhenTurnedOff() {
-    signIn(); val c = chat("carol@example.org")
-    send(c.id, "відкрито"); assertEquals(0, transport.sealed.size); assertEquals("відкрито", transport.sent.single().third)
+  @Test fun nothingIsSentPlainUntilThePersonAgrees() {
+    signInEncrypted(); val c = chat("carol@example.org")
+    assertEquals(ChatEncryption.OMEMO, encryption(c.id).mode)
+    send(c.id, "раз"); send(c.id, "два"); assertEquals(0, transport.sent.size); assertTrue(lastError(), "can’t read encrypted" in lastError())
+    assertEquals(2, seen<UpdateCannotEncrypt>().count { it.chatId == c.id })
+    // Ключі з'явилися, хоча сервер про це не сповістив
+    val carol = Device("carol@example.org").publish(); send(c.id, "три"); assertEquals("три", carol.read(transport.sealed.single()))
+    // Інша людина ключів так і не має: згода надсилає затримане по одному разу
+    val d = chat("dave@example.org"); send(d.id, "а"); send(d.id, "б"); assertEquals(1, transport.sent.size)
+    assertEquals(2, (request(SendUnencrypted(d.id)) as TdApi.Messages).messages.size); assertEquals(listOf("а", "б"), transport.sent.drop(1).map { it.third }); assertEquals(listOf("б", "а"), history(d.id))
+    assertEquals(ChatEncryption.OFF, encryption(d.id).mode); assertFalse(isEncrypted(d.id))
+    request(SendUnencrypted(d.id)); assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun modeDoesNotDependOnConnectionOrKeys() {
+    trustsNewKeys = false
+    Device(BOB).publish(); signInEncrypted(); val c = chat(BOB); val d = chat("dave@example.org")
+    encryption(c.id).let { assertEquals(ChatEncryption.OMEMO, it.mode); assertTrue(it.problem, "confirmation" in it.problem); assertEquals(KeyTrust.UNDECIDED, it.keys.first().trust) }
+    transport.listener.onOffline(null); settle()
+    for (id in listOf(c.id, d.id)) encryption(id).let { assertEquals(ChatEncryption.OMEMO, it.mode); assertTrue(it.problem.isNotEmpty()) }
+    // Чат із собою шифрувати немає для кого
+    transport.listener.onOnline(false); settle(); assertEquals(ChatEncryption.OFF, encryption(chat(ME).id).mode)
+    request(SetEncryptByDefault(false)); assertEquals(ChatEncryption.OFF, encryption(d.id).mode); assertFalse(isEncrypted(d.id))
+    request(SetEncryptByDefault(true)); assertTrue(isEncrypted(d.id))
+  }
+
+  @Test fun openingChatAsksAboutKeysAtOnce() {
+    trustsNewKeys = false
+    val bob = Device(BOB).publish(); signInEncrypted(); val c = chat(BOB)
+    fun questions() = seen<UpdateNewKeys>()
+    assertTrue(questions().isEmpty())
+    request(TdApi.OpenChat(c.id)); val q = questions().single(); assertFalse(q.isSending); assertEquals(bob.keys.device, q.keys.single().device)
+    // Відкладене не повторюється щоразу, але надіслати без відповіді не можна
+    request(TdApi.CloseChat(c.id)); request(TdApi.OpenChat(c.id)); assertEquals(1, questions().size)
+    send(c.id, "раз"); assertEquals(0, transport.sent.size); assertEquals(2, questions().size)
+    request(SetKeyTrust(BOB, bob.keys.device, false, KeyTrust.TRUSTED)); assertEquals("раз", bob.read(transport.sealed.single()))
+    // Новий пристрій під час розмови
+    val new = Device(BOB, "новий").publish(); transport.listener.onDevices(Scheme.OMEMO, BOB, Pep.devices[BOB]!!); settle()
+    assertEquals(3, questions().size); assertEquals(new.keys.device, questions().last().keys.single().device)
+    // Відкрите без зв'язку питає, щойно зв'язок з'явиться
+    val dave = Device("dave@example.org").publish(); val d = chat("dave@example.org")
+    transport.listener.onOffline(null); settle(); request(TdApi.OpenChat(d.id)); assertEquals(3, questions().size)
+    transport.listener.onOnline(false); settle(); assertEquals(dave.keys.device, questions().last().keys.single().device)
+  }
+
+  @Test fun refusedDeviceListIsNotAnEmptyOne() {
+    val bob = Device(BOB).publish(); signInEncrypted(); val c = chat(BOB); send(c.id, "раз")
+    Pep.closed += BOB; reconnect(); send(c.id, "два"); assertEquals("два", bob.read(transport.sealed.last()))
+    Pep.closed += "dave@example.org"; val d = chat("dave@example.org"); send(d.id, "обережно")
+    assertEquals(2, transport.sent.size); assertTrue(lastError(), "does not let you see" in lastError())
+    val dave = Device("dave@example.org").publish(); Pep.closed.clear(); send(d.id, "тепер"); assertEquals("тепер", dave.read(transport.sealed.last()))
+  }
+
+  @Test fun plainWhenTurnedOff() {
+    signInEncrypted()
     val bob = Device(BOB).publish(); val b = chat(BOB)
     request(SetChatEncryption(b.id, ChatEncryption.OFF)); send(b.id, "теж"); assertEquals(0, transport.sealed.size)
     // Вимкнене людиною не вмикається саме, навіть якщо їй пишуть зашифровано
@@ -451,7 +509,7 @@ class AccountTest {
   }
 
   @Test fun encryptedChatNeverFallsBackToPlain() {
-    Device(BOB).publish(); signIn(); val c = chat(BOB); send(c.id, "перше"); assertEquals(1, transport.sent.size)
+    Device(BOB).publish(); signInEncrypted(); val c = chat(BOB); send(c.id, "перше"); assertEquals(1, transport.sent.size)
     Pep.devices.remove(BOB); reconnect(); transport.listener.onAccepted(transport.sent.first().second); settle()
     val before = transport.sent.size
     send(c.id, "друге")
@@ -461,7 +519,7 @@ class AccountTest {
   }
 
   @Test fun silentServerIsNotTakenForLackOfKeys() {
-    Pep.silent += BOB; signIn(); val c = chat(BOB)
+    Pep.silent += BOB; signInEncrypted(); val c = chat(BOB)
     send(c.id, "обережно")
     assertEquals(0, transport.sent.size); assertTrue(lastError(), "does not respond" in lastError())
     // Ключі, відомі раніше, придатні й без відповіді
@@ -470,7 +528,7 @@ class AccountTest {
   }
 
   @Test fun orderIsKeptWhileKeysAreLoading() {
-    signIn(); val c = chat(BOB); val bob = Device(BOB).publish()
+    signInEncrypted(); val c = chat(BOB); val bob = Device(BOB).publish()
     transport.listener.onOffline(null); settle()
     send(c.id, "1"); send(c.id, "2"); send(c.id, "3")
     transport.listener.onOnline(false); settle()
@@ -478,7 +536,7 @@ class AccountTest {
   }
 
   @Test fun ownDevicesReadAndWrite() {
-    val bob = Device(BOB).publish(); val laptop = Device(ME, "laptop").publish(); signIn(); val c = chat(BOB)
+    val bob = Device(BOB).publish(); val laptop = Device(ME, "laptop").publish(); signInEncrypted(); val c = chat(BOB)
     assertEquals(2, Pep.devices[ME]!!.size)
     send(c.id, "з телефона")
     assertEquals("з телефона", laptop.read(transport.sealed.last())); assertEquals("з телефона", bob.read(transport.sealed.last()))
@@ -491,7 +549,7 @@ class AccountTest {
   }
 
   @Test fun archiveDoesNotDecryptTwice() {
-    val bob = Device(BOB).publish(); signIn(); roster(BOB); val c = chat(BOB)
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB)
     val live = bob.send("наживо", id = "x", number = "1"); act(live); archive.add(live.copy(delayed = true))
     val missed = bob.send("пропущене", id = "y", number = "2", millis = System.currentTimeMillis() + 1); archive.add(missed.copy(delayed = true))
     archive.add(bob.send("пропущене виправлене", id = "z", number = "3", replaces = "y", millis = System.currentTimeMillis() + 2).copy(delayed = true))
@@ -505,7 +563,7 @@ class AccountTest {
   }
 
   @Test fun unreadableMessagesAreMarkedAndSessionHeals() {
-    val bob = Device(BOB).publish(); signIn(); roster(BOB); val c = chat(BOB); act(bob.send("працює"))
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); act(bob.send("працює"))
     val stranger = Device(BOB, "інший")
     act(ChatMessage(BOB, false, "n", "", "", System.currentTimeMillis(), sealed = stranger.keys.seal("не нам".toByteArray(), emptyList())))
     assertEquals(Omemo.UNREADABLE, history(c.id).first())
@@ -521,7 +579,7 @@ class AccountTest {
 
   @Test fun newKeysAreConfirmedBeforeSending() {
     trustsNewKeys = false
-    val bob = Device(BOB).publish(); signIn(); val c = chat(BOB)
+    val bob = Device(BOB).publish(); signInEncrypted(); val c = chat(BOB)
     fun questions() = seen<UpdateNewKeys>()
     send(c.id, "раз"); assertTrue(transport.sent.isEmpty()); assertTrue(transport.sealed.isEmpty())
     val q = questions().single(); assertTrue(q.isSending); assertEquals(c.id, q.chatId)
@@ -544,13 +602,13 @@ class AccountTest {
     send(c.id, "чотири"); assertEquals(6, questions().size)
     request(SetKeyTrust(BOB, new.keys.device, false, KeyTrust.DISTRUSTED))
     assertEquals("чотири", bob.read(transport.sealed.last())); assertEquals("Unreadable", new.read(transport.sealed.last()))
-    // Вимкнене шифрування ні про що не питає
+    // Про ще один пристрій питає одразу, а вимкнене шифрування вже ні про що
     Device(BOB, "третій").publish(); transport.listener.onDevices(Scheme.OMEMO, BOB, Pep.devices[BOB]!!); settle()
-    request(SetChatEncryption(c.id, ChatEncryption.OFF)); send(c.id, "відкрито"); assertEquals("відкрито", transport.sent.last().third); assertEquals(6, questions().size)
+    request(SetChatEncryption(c.id, ChatEncryption.OFF)); send(c.id, "відкрито"); assertEquals("відкрито", transport.sent.last().third); assertEquals(7, questions().size)
   }
 
   @Test fun verificationRequiresConfirmingNewKeys() {
-    val bob = Device(BOB).publish(); signIn(); val c = chat(BOB); send(c.id, "раз")
+    val bob = Device(BOB).publish(); signInEncrypted(); val c = chat(BOB); send(c.id, "раз")
     trustsNewKeys = false
     val key = encryption(c.id).keys.single { it.jid == BOB }
     assertEquals(DeviceRow.fingerprintOf(bob.keys.publicKey), key.fingerprint); assertEquals(KeyTrust.TRUSTED, key.trust)
@@ -566,7 +624,7 @@ class AccountTest {
   }
 
   @Test fun privateRoomIsEncryptedForEveryMember() {
-    val room = "private@rooms.example.org"; val bob = Device(BOB).publish(); signIn(); val c = chat(room)
+    val room = "private@rooms.example.org"; val bob = Device(BOB).publish(); signInEncrypted(); val c = chat(room)
     send(c.id, "усім"); val o = transport.sealed.last { it.isRoom }
     assertEquals("усім", bob.read(o))
     // Відлуння кімнати не створює копії
@@ -578,11 +636,12 @@ class AccountTest {
     val before = transport.sent.size; send(c.id, "далі"); assertEquals(before, transport.sent.size); assertTrue(lastError(), "can’t read encrypted" in lastError())
     // Відкрита кімната лишається відкритою
     val open = chat(ROOM); send(open.id, "публічно"); assertEquals("публічно", transport.sent.last().third); assertFalse(transport.sealed.any { it.to == ROOM })
-    assertTrue(encryption(open.id).problem.isNotEmpty())
+    assertTrue(encryption(open.id).problem.isNotEmpty()); assertEquals(ChatEncryption.OFF, encryption(open.id).mode)
+    assertTrue(isEncrypted(c.id)); assertFalse(isEncrypted(open.id))
   }
 
   @Test fun filesAreEncryptedBothWays() {
-    val bob = Device(BOB).publish(); signIn(); roster(BOB); val c = chat(BOB)
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB)
     sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("звіт.txt").path)))
     eventually("надсилання") { transport.sealed.size == 1 }
     val link = SealedFile.parse(bob.read(transport.sealed.single()))!!
@@ -590,7 +649,7 @@ class AccountTest {
     val a = File(directory, "a").apply { writeBytes(stored) }; val b = File(directory, "b"); link.open(a, b)
     assertArrayEquals(sourceFile("звіт.txt").readBytes(), b.readBytes()); assertFalse(stored.contentEquals(b.readBytes()))
     // Той самий файл у відкритий чат: інша копія, без ключа в посиланні
-    val open = chat("carol@example.org")
+    val open = chat("carol@example.org"); request(SetChatEncryption(open.id, ChatEncryption.OFF))
     sendFile(open.id, document(TdApi.InputFileId((rows(c.id).first().content as TdApi.MessageDocument).document.document.id)))
     eventually("відкрита копія") { transport.sent.size == 2 }
     assertTrue(transport.sent.last().third, transport.sent.last().third.startsWith("https://"))
@@ -1131,6 +1190,58 @@ class AccountTest {
   }
 
   /** Застосунок відкрили раніше, ніж ядро отримало параметри. */
+  private fun folder(name: String, how: TdApi.ChatFolder.() -> Unit) = TdApi.ChatFolder(TdApi.ChatFolderName(TdApi.FormattedText(name, emptyArray()), false), null, -1, false,
+    LongArray(0), LongArray(0), LongArray(0), false, false, false, false, false, false, false, false).apply(how)
+  private fun chatsIn(id: Int) = (request(TdApi.GetChats(TdApi.ChatListFolder(id), 100)) as TdApi.Chats).chatIds.toList()
+  /** Склад папки, який інтерфейс збирає з оновлень. */
+  private fun shownIn(id: Int): Set<Long> {
+    val result = HashMap<Long, Long>()
+    fun put(chatId: Long, list: Array<TdApi.ChatPosition>) = list.forEach { p -> if ((p.list as? TdApi.ChatListFolder)?.chatFolderId == id) result[chatId] = p.order }
+    for (u in updates) when (u) {
+      is TdApi.UpdateNewChat -> put(u.chat.id, u.chat.positions)
+      is TdApi.UpdateChatPosition -> put(u.chatId, arrayOf(u.position))
+      is TdApi.UpdateChatLastMessage -> put(u.chatId, u.positions)
+      is TdApi.UpdateChatDraftMessage -> put(u.chatId, u.positions)
+    }
+    return result.filterValues { it != 0L }.keys
+  }
+
+  @Test fun bookkeepingIsNotRefused() {
+    signIn(); receive(BOB, "1", "а"); val b = chat(BOB).id
+    assertTrue(request(TdApi.OpenMessageContent(b, rows(b).first().id)) is TdApi.Ok)
+  }
+
+  @Test fun foldersKeepTheirChats() {
+    signIn(); roster(BOB); receive(BOB, "1", "а"); receive("carol@example.org", "2", "б"); receive("dave@example.org", "3", "в"); val room = chat(ROOM).id
+    val b = chat(BOB).id; val c = chat("carol@example.org").id; val d = chat("dave@example.org").id
+    val people = (request(TdApi.CreateChatFolder(folder("Люди") { includeContacts = true; includedChatIds = longArrayOf(c, 12345) })) as TdApi.ChatFolderInfo).id
+    val groups = (request(TdApi.CreateChatFolder(folder("Групи") { includeGroups = true })) as TdApi.ChatFolderInfo).id
+    val unread = (request(TdApi.CreateChatFolder(folder("Нові") { includeContacts = true; includeNonContacts = true; excludeRead = true; excludedChatIds = longArrayOf(d) })) as TdApi.ChatFolderInfo).id
+    assertTrue(request(TdApi.CreateChatFolder(folder(" ") { includeGroups = true })) is TdApi.Error)
+    fun check(id: Int, vararg expected: Long) { assertEquals(expected.toList(), chatsIn(id)); assertEquals(expected.toSet(), shownIn(id)) }
+    check(people, c, b); check(groups, room); check(unread, c, b)
+    fun counter(id: Int) = seen<TdApi.UpdateUnreadChatCount>().last { (it.chatList as? TdApi.ChatListFolder)?.chatFolderId == id }
+    assertEquals(2, counter(unread).unreadCount); assertEquals(2, counter(people).totalCount)
+    // Прочитане зникає, непрочитане повертається; порядок задає останнє повідомлення
+    request(TdApi.ViewMessages(b, longArrayOf(rows(b).first().id), null, true)); check(unread, c); assertEquals(1, counter(unread).unreadCount)
+    receive(BOB, "4", "ще"); check(unread, b, c); check(people, b, c)
+    // Закріплення в папці не зачіпає головного списку й лишає чат у папці
+    request(TdApi.ToggleChatIsPinned(TdApi.ChatListFolder(people), c, true)); check(people, c, b)
+    assertFalse((request(TdApi.GetChat(c)) as TdApi.Chat).positions.first { it.list is TdApi.ChatListMain }.isPinned)
+    request(TdApi.ToggleChatIsPinned(TdApi.ChatListFolder(people), c, false)); check(people, b, c)
+    // Незнайомець став контактом, контакт перестав ним бути
+    roster("dave@example.org"); check(people, d, c)
+    request(TdApi.AddChatToList(room, TdApi.ChatListFolder(people))); assertEquals(setOf(room, c, d), shownIn(people))
+    request(TdApi.ReadChatList(TdApi.ChatListFolder(people))); check(unread, b)
+    // Усе переживає перезапуск, а вилучена папка порожніє
+    request(TdApi.ReorderChatFolders(intArrayOf(unread, people, groups), 1)); request(TdApi.Close()); open()
+    val list = seen<TdApi.UpdateChatFolders>().last(); assertEquals(listOf("Нові", "Люди", "Групи"), list.chatFolders.map { it.name.text.text }); assertEquals(1, list.mainChatListPosition)
+    assertEquals(setOf(room, c, d), shownIn(people)); assertEquals("Groups", list.chatFolders.last().icon.name)
+    request(TdApi.DeleteChatFolder(people, null)); assertEquals(emptySet<Long>(), shownIn(people)); assertEquals(2, seen<TdApi.UpdateChatFolders>().last().chatFolders.size)
+    assertTrue(request(TdApi.GetChatFolder(people)) is TdApi.Error)
+    assertEquals(listOf("Unread", "Personal"), (request(TdApi.GetRecommendedChatFolders()) as TdApi.RecommendedChatFolders).chatFolders.map { it.folder.name.text.text })
+  }
+
   @Test fun connectsWhenOnlineComesFirst() {
     signIn(); request(TdApi.Close())
     val count = transports.size

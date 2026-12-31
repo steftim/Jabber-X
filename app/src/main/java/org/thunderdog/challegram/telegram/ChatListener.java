@@ -60,6 +60,7 @@ public interface ChatListener extends ForumTopicInfoListener {
   default void onChatDefaultDisableNotifications (long chatId, boolean defaultDisableNotifications) { }
   default void onChatDefaultMessageSenderIdChanged (long chatId, TdApi.MessageSender senderId) { }
   default void onNewEncryptionKeys (long chatId, jabberx.core.EncryptionKey[] keys, boolean isSending) { }
+  default void onChatCannotBeEncrypted (long chatId, String reason) { }
   default void onChatEncryptionChanged (long chatId, boolean isEncrypted) { }
   default void onChatClientDataChanged (long chatId, @Nullable String clientData)                             { }
   default void onChatAvailableReactionsUpdated (long chatId, TdApi.ChatAvailableReactions availableReactions) { }

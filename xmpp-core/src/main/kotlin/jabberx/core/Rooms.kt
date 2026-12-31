@@ -257,17 +257,20 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
 
   fun deleteNode(node: String) = ask(null, IQ.Type.set, "pubsub", "$PUBSUB#owner", "<delete node='$node'/>") { _, _ -> }
 
-  /** Відмову відрізняє від мовчання: лише перша означає, що пристроїв немає. */
-  fun fetchDevices(scheme: Scheme, jid: String, done: (List<Int>?) -> Unit) {
+  /** Відмову і мовчання відрізняє від справжньої відсутності пристроїв. */
+  fun fetchDevices(scheme: Scheme, jid: String, done: (DeviceList?) -> Unit) {
     val iq = RawIq("pubsub", PUBSUB, "<items node='${if (scheme == Scheme.PQ) PqXml.DEVICES else OmemoXml.DEVICES}'/>")
     iq.type = IQ.Type.get
     iq.to = JidCreate.from(jid)
     connection.sendIqRequestAsync(iq).onSuccess { reply ->
-      done(items(reply as IQ).lastOrNull()?.let { devices(scheme, it) }.orEmpty())
+      done(DeviceList(items(reply as IQ).lastOrNull()?.let { devices(scheme, it) }.orEmpty()))
     }.onError { e ->
       when ((e as? XMPPException.XMPPErrorException)?.stanzaError?.condition) {
         null, StanzaError.Condition.remote_server_timeout, StanzaError.Condition.resource_constraint, StanzaError.Condition.internal_server_error -> done(null)
-        else -> done(emptyList())
+        // Немає вузла, самої людини або підтримки PEP
+        StanzaError.Condition.item_not_found, StanzaError.Condition.service_unavailable, StanzaError.Condition.feature_not_implemented,
+        StanzaError.Condition.remote_server_not_found -> done(DeviceList(emptyList()))
+        else -> done(DeviceList(emptyList(), true))
       }
     }
   }

@@ -1574,7 +1574,7 @@
   <string name="XmppAvatarOpen">Avatar visible to everyone</string>
   <string name="XmppAvatarOpenInfo">Otherwise only your contacts can see it, and other members of groups see a letter instead.</string>
   <string name="XmppEncryptByDefault">Encrypt new chats (OMEMO)</string>
-  <string name="XmppEncryptByDefaultInfo">Messages are encrypted if every participant has a device with OMEMO. A chat that has been encrypted once stays encrypted until you turn it off there. Reactions and deletions are not encrypted.</string>
+  <string name="XmppEncryptByDefaultInfo">New chats are encrypted from the first message. If somebody has no encryption keys, the message is not sent, and you are asked what to do. Open groups can\'t be encrypted. Reactions and deletions are not encrypted.</string>
   <string name="XmppEncryptChatInfo">Only you and the devices below can read the messages. Reactions and deletions are not encrypted.</string>
   <string name="XmppEncryptChatInfoPq">Protects against future quantum computers and also hides reactions, replies, deletions and read marks. Works only with JabberX and monocles chat, and the format may still change.</string>
   <string name="XmppEncryptChatInfoOff">The servers can read the messages in this chat.</string>
@@ -1587,7 +1587,7 @@
   <string name="XmppKeyDistrusted">Not trusted</string>
   <string name="XmppKeyUndecided">New key: needs your confirmation</string>
   <string name="XmppKeyUnused">Not used yet</string>
-  <string name="XmppKeyUnknown">The key will be loaded with the first message.</string>
+  <string name="XmppKeyUnknown">The key has not been loaded yet.</string>
   <string name="XmppKeyHint">Mark as verified only if this fingerprint matches the one shown on that device.</string>
   <string name="XmppKeyVerify">Fingerprint matches</string>
   <string name="XmppKeyTrust">Trust without verification</string>
@@ -1603,6 +1603,9 @@
   <string name="XmppNotSupported">JabberX doesn\'t support this yet</string>
   <string name="XmppNewKeys">This chat has a new encryption key. Your messages will be encrypted for it only if you trust it. Compare the fingerprint if you can.</string>
   <string name="XmppNewKeysSending">The message is waiting: there is a new encryption key. Do you trust it? Compare the fingerprint if you can.</string>
+  <string name="XmppCannotEncrypt">The message was not sent.\n\n%1$s\n\nWithout encryption the servers will be able to read this chat.</string>
+  <string name="XmppCannotEncryptSend">Turn encryption off and send</string>
+  <string name="XmppCannotEncryptSettings">Encryption settings</string>
   <string name="XmppNewKeysTrust">Trust</string>
   <string name="XmppNewKeysTrustAll">Trust all</string>
   <string name="XmppNewKeysReview">Review keys</string>
@@ -5765,12 +5768,12 @@
   <string name="FolderRemoveExclusionConfirmType">Are you sure you want to remove "%1$s" from the always excluded list?</string>
   <string name="IncludeChats">Include Chats</string>
   <string name="IncludeChatsHint">Include chats…</string>
-  <string name="IncludeChatsInfo_one">You can select only one cloud and only one secret chat.</string>
-  <string name="IncludeChatsInfo_other">You can select up to %1$s cloud chats and the same number of secret chats.</string>
+  <string name="IncludeChatsInfo_one">You can select only one chat.</string>
+  <string name="IncludeChatsInfo_other">You can select up to %1$s chats.</string>
   <string name="ExcludeChats">Exclude Chats</string>
   <string name="ExcludeChatsHint">Exclude chats…</string>
-  <string name="ExcludeChatsInfo_one">You can select only one cloud chat and only one secret chat</string>
-  <string name="ExcludeChatsInfo_other">You can select up to %1$s cloud chats and the same number of secret chats.</string>
+  <string name="ExcludeChatsInfo_one">You can select only one chat.</string>
+  <string name="ExcludeChatsInfo_other">You can select up to %1$s chats.</string>
   <string name="FolderIncludedChats">Included Chats</string>
   <string name="FolderIncludedChatsInfo">Choose chats or types of chats that will appear in this folder.</string>
   <string name="FolderExcludedChats">Excluded Chats</string>

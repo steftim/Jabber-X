@@ -58,6 +58,7 @@ class Account(
 
   private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate), this)
   internal val groups = Groups(this)
+  private val folders = Folders(this)
   internal val omemo = Omemo(this, Scheme.OMEMO)
   internal val pq = Omemo(this, Scheme.PQ)
   private fun stack(isPq: Boolean) = if (isPq) pq else omemo
@@ -91,7 +92,9 @@ class Account(
     for (scope in SCOPES) emit(TdApi.UpdateScopeNotificationSettings(scope, scopeSettings(scope)))
     emit(TdApi.UpdateActiveEmojiReactions(Emojis.active.toTypedArray()))
     emit(TdApi.UpdateDefaultReactionType(TdApi.ReactionTypeEmoji(Emojis.DEFAULT)))
-    emit(TdApi.UpdateChatFolders(emptyArray(), 0, false))
+    emit(TdApi.UpdateOption("chat_folder_count_max", TdApi.OptionValueInteger(Folders.COUNT_MAX.toLong())))
+    emit(TdApi.UpdateOption("chat_folder_chosen_chat_count_max", TdApi.OptionValueInteger(Folders.CHATS_MAX.toLong())))
+    folders.announce()
     store.peers().filterNot { it.isRoom }.forEach(::announceUser)
     store.chats().forEach { announceChat(it.id) }
     updateCounters()
@@ -308,6 +311,7 @@ class Account(
         onPeerChanged(peer)
       }
     }
+    if (folders.ids.isNotEmpty()) updateCounters()
   }
 
   private fun onPeerChanged(old: PeerRow) {
@@ -344,6 +348,7 @@ class Account(
   private fun addContact(peer: PeerRow, name: String) {
     store.setRoster(peer.id, name, true, peer.subscribed)
     onPeerChanged(peer)
+    if (folders.ids.isNotEmpty()) updateCounters()
     transport?.addContact(peer.jid, name)
     if (peer.asksSubscription) approve(peer)
   }
@@ -356,10 +361,17 @@ class Account(
     val order = when {
       !c.listed -> 0L
       c.pinned > 0 -> PINNED_ORDER + c.pinned
-      else -> maxOf(last?.id ?: 0L, c.draftDate * 1000L shl 20, 1L)
+      else -> orderOf(c, last)
     }
     return TdApi.ChatPosition(TdApi.ChatListMain(), order, c.pinned > 0, null)
   }
+
+  /** Місце чату серед незакріплених. */
+  internal fun orderOf(c: ChatRow, last: MessageRow? = store.lastMessage(c.id)) = maxOf(last?.id ?: 0L, c.draftDate * 1000L shl 20, 1L)
+
+  /** Місця чату в усіх списках. */
+  private fun positions(c: ChatRow, last: MessageRow? = store.lastMessage(c.id)) =
+    (listOf(position(c, last)) + folders.positions(c, store.peer(c.id)!!, orderOf(c, last))).toTypedArray()
 
   private fun chat(c: ChatRow): TdApi.Chat {
     val peer = store.peer(c.id)!!
@@ -373,8 +385,8 @@ class Account(
       profileAccentColorId = -1
       permissions = groups.permissions(c.id)
       lastMessage = last?.let(::message)
-      positions = arrayOf(position(c, last))
-      chatLists = if (c.listed) arrayOf(TdApi.ChatListMain()) else emptyArray()
+      positions = positions(c, last)
+      chatLists = positions.filter { it.order != 0L }.map { it.list }.toTypedArray()
       isMarkedAsUnread = c.markedUnread
       canBeDeletedOnlyForSelf = true
       unreadCount = c.unread
@@ -404,7 +416,7 @@ class Account(
     if (!knownChats.add(id)) return
     val c = store.chat(id)!!
     emit(TdApi.UpdateNewChat(chat(c)))
-    if (c.encryption > Omemo.OFF) emit(UpdateChatEncryption(id, c.encryption))
+    showEncryption(id)
   }
 
   internal fun ensureChat(id: Long) {
@@ -414,11 +426,11 @@ class Account(
     announceChat(id)
   }
 
-  private fun emitPosition(id: Long) = emit(TdApi.UpdateChatPosition(id, position(store.chat(id)!!)))
+  private fun emitPosition(id: Long) = positions(store.chat(id)!!).forEach { emit(TdApi.UpdateChatPosition(id, it)) }
 
   internal fun emitLastMessage(id: Long) {
     val last = store.lastMessage(id)
-    emit(TdApi.UpdateChatLastMessage(id, last?.let(::message), arrayOf(position(store.chat(id)!!, last))))
+    emit(TdApi.UpdateChatLastMessage(id, last?.let(::message), positions(store.chat(id)!!, last)))
   }
 
   private fun draft(c: ChatRow) = if (c.draft.isEmpty()) null else
@@ -428,16 +440,20 @@ class Account(
     if (store.chat(id)!!.draft == text) return
     store.setDraft(id, text, if (text.isEmpty()) 0 else (System.currentTimeMillis() / 1000).toInt())
     val c = store.chat(id)!!
-    emit(TdApi.UpdateChatDraftMessage(id, draft(c), arrayOf(position(c))))
+    emit(TdApi.UpdateChatDraftMessage(id, draft(c), positions(c)))
   }
 
-  private fun updateCounters() {
+  internal fun updateCounters() {
     val listed = store.chats().filter { it.listed }
+    emitCounters(TdApi.ChatListMain(), listed)
+    folders.refresh(listed)
+  }
+
+  internal fun emitCounters(list: TdApi.ChatList, listed: List<ChatRow>) {
     val unread = listed.filter { it.unread > 0 }
     val marked = listed.filter { it.unread == 0 && it.markedUnread }
-    val main = TdApi.ChatListMain()
-    emit(TdApi.UpdateUnreadMessageCount(main, unread.sumOf { it.unread }, unread.filterNot(::isMuted).sumOf { it.unread }))
-    emit(TdApi.UpdateUnreadChatCount(main, listed.size, unread.size + marked.size, (unread + marked).count { !isMuted(it) }, marked.size, marked.count { !isMuted(it) }))
+    emit(TdApi.UpdateUnreadMessageCount(list, unread.sumOf { it.unread }, unread.filterNot(::isMuted).sumOf { it.unread }))
+    emit(TdApi.UpdateUnreadChatCount(list, listed.size, unread.size + marked.size, (unread + marked).count { !isMuted(it) }, marked.size, marked.count { !isMuted(it) }))
   }
 
   // Повідомлення
@@ -686,6 +702,7 @@ class Account(
     if (!isConnected || !isSynced) return
     val plans = HashMap<Pair<Long, Boolean>, Omemo.Plan>()
     val undecided = HashMap<Long, List<EncryptionKey>>()
+    val failed = HashMap<Long, Omemo.Plan.Fail>()
     fun planOf(peer: PeerRow) = store.chat(peer.id)!!.encryption.let { mode ->
       plans.getOrPut(peer.id to (mode == Omemo.PQ)) {
         if (mode == Omemo.OFF || mode == Omemo.AUTO && !encryptsByDefault) Omemo.Plan.Plain else stack(mode == Omemo.PQ).plan(peer, mode != Omemo.AUTO)
@@ -701,7 +718,13 @@ class Account(
       if (peer.isRoom && !groups.isJoined(peer.id)) continue
       val plan = planOf(peer)
       if (plan is Omemo.Plan.Wait) { m.media?.let { files.expectUpload(it.file) }; continue }
-      if (plan is Omemo.Plan.Fail) { m.media?.let { files.cancelUpload(it.file) }; refuse(m.stanzaId, plan.reason); continue }
+      if (plan is Omemo.Plan.Fail) {
+        m.media?.let { files.cancelUpload(it.file) }
+        refuse(m.stanzaId, plan.reason)
+        failed[m.chatId] = plan
+        if (plan.isUnreadable) unencrypted.getOrPut(m.chatId) { LinkedHashSet() } += m.stanzaId
+        continue
+      }
       if (plan is Omemo.Plan.Ask) { m.media?.let { files.expectUpload(it.file) }; undecided[m.chatId] = plan.keys; continue }
       val isSealed = plan is Omemo.Plan.Encrypt
       val file = m.media?.let { store.file(it.file) }
@@ -753,6 +776,12 @@ class Account(
       val question = waitingChanges(chatId) to keys.map { it.jid to it.fingerprint }
       if (waitingForTrust.put(chatId, question) != question) askTrust(chatId, keys, true)
     }
+    for ((chatId, plan) in failed) CoreThread.post {
+      if (isClosed) return@post
+      stack(store.chat(chatId)?.encryption == Omemo.PQ).retry(store.peer(chatId) ?: return@post)
+      if (plan.isUnreadable) emit(UpdateCannotEncrypt(chatId, plan.reason))
+    }
+    checkOpenKeys()
     unsentReads.toList().forEach { id -> store.chat(id)?.let(::sendRead) }
   }
 
@@ -769,10 +798,54 @@ class Account(
     emit(UpdateNewKeys(chatId, keys.toTypedArray(), isSending))
   }
 
+  /** Повідомлення, які не вийшло зашифрувати, бо в співрозмовника немає ключів. */
+  private val unencrypted = HashMap<Long, LinkedHashSet<String>>()
+
+  private fun sendUnencrypted(chatId: Long): List<TdApi.Message?> {
+    setEncryption(chatId, Omemo.OFF)
+    val rows = unencrypted.remove(chatId).orEmpty().mapNotNull(store::outgoing).filter { it.chatId == chatId && it.state == Store.FAILED }
+    return resend(chatId, rows).also { flushPending() }
+  }
+
+  private fun resend(chatId: Long, rows: List<MessageRow>): List<TdApi.Message?> {
+    // Нові спершу: інакше видалення старого прибрало б і файл
+    val sent = rows.map { send(chatId, it.text, it.media, changes.replyOf(it)) }
+    if (rows.isNotEmpty()) deleteMessages(chatId, rows.map { it.id }.toLongArray())
+    return sent
+  }
+
+  /** Відкриті чати, ключі яких ще завантажуються. true: чат щойно відкрито. */
+  private val loadingKeys = HashMap<Long, Boolean>()
+
+  /** Людину питають про нові ключі одразу, як вона відкрила чат, а не після першого повідомлення. */
+  private fun loadKeys(chatId: Long) {
+    val peer = store.peer(chatId) ?: return
+    val c = store.chat(chatId) ?: return
+    if (chatId !in openChats || effectiveMode(c) == Omemo.OFF) return
+    stack(c.encryption == Omemo.PQ).retry(peer)
+    loadingKeys[chatId] = true
+    checkOpenKeys()
+    // Без зв'язку можна спитати лише про вже відомі
+    if (chatId in loadingKeys) askAboutKeys(chatId, true)
+  }
+
+  private fun checkOpenKeys() {
+    if (!isConnected || !isSynced) return
+    for ((id, isOpening) in loadingKeys.toList()) {
+      val c = store.chat(id)
+      if (c == null || id !in openChats || effectiveMode(c) == Omemo.OFF) { loadingKeys -= id; continue }
+      val peer = store.peer(id)!!
+      if (peer.isRoom && !groups.isJoined(id)) continue
+      if (stack(c.encryption == Omemo.PQ).plan(peer, false) is Omemo.Plan.Wait) continue
+      loadingKeys -= id
+      askAboutKeys(id, isOpening)
+    }
+  }
+
   /** Питає про ключі відкритого чату, навіть якщо людина ще нічого не пише. */
   private fun askAboutKeys(chatId: Long, isOpening: Boolean) {
     if (chatId !in openChats) return
-    val mode = store.chat(chatId)?.encryption ?: return
+    val mode = effectiveMode(store.chat(chatId) ?: return)
     if (mode == Omemo.OFF) return
     val keys = stack(mode == Omemo.PQ).undecided(store.peer(chatId) ?: return)
     if (keys.isEmpty()) return
@@ -801,10 +874,31 @@ class Account(
   internal fun setEncryption(chatId: Long, mode: Int) {
     if (store.chat(chatId)?.encryption == mode) return
     store.setEncryption(chatId, mode)
-    emit(UpdateChatEncryption(chatId, mode))
+    showEncryption(chatId)
   }
 
-  override fun onDevices(scheme: Scheme, jid: String, devices: List<Int>) = stack(scheme == Scheme.PQ).onDevices(jid, devices)
+  /** Чим шифруватимуться нові повідомлення, коли людина для цього чату нічого не вибирала. */
+  internal fun effectiveMode(c: ChatRow) = when {
+    c.encryption != Omemo.AUTO -> c.encryption
+    !encryptsByDefault || omemo.isPossible(store.peer(c.id)!!) == false -> Omemo.OFF
+    else -> Omemo.ON
+  }
+
+  private val shownEncryption = HashMap<Long, Int>()
+  /** Замок у заголовку чату. */
+  internal fun showEncryption(chatId: Long) {
+    if (chatId !in knownChats) return
+    val c = store.chat(chatId) ?: return
+    // Поки про кімнату нічого не відомо, замок був би обіцянкою
+    if (c.encryption == Omemo.AUTO && encryptsByDefault && omemo.isPossible(store.peer(chatId)!!) == null) return
+    val mode = effectiveMode(c)
+    if ((shownEncryption.put(chatId, mode) ?: Omemo.OFF) != mode) emit(UpdateChatEncryption(chatId, mode))
+  }
+
+  override fun onDevices(scheme: Scheme, jid: String, devices: List<Int>) {
+    for (id in openChats) loadingKeys.putIfAbsent(id, false)
+    stack(scheme == Scheme.PQ).onDevices(jid, devices)
+  }
 
   override fun onMessage(message: ChatMessage) {
     if (message.isRoom) return groups.onMessage(message)
@@ -1208,7 +1302,9 @@ class Account(
     store.outbox(stanzaId)?.let { return changes.onRejected(it) }
     val m = store.outgoing(stanzaId) ?: return
     val failed = store.markFailed(m, error)
-    emit(TdApi.UpdateMessageSendFailed(message(failed), m.id, TdApi.Error(400, error)))
+    // 406 інтерфейс показувати не мусить: у відкритому чаті про це ж питає [UpdateCannotEncrypt]
+    val isAsked = m.chatId in openChats && unencrypted[m.chatId]?.contains(m.stanzaId) == true
+    emit(TdApi.UpdateMessageSendFailed(message(failed), m.id, TdApi.Error(if (isAsked) 406 else 400, error)))
     if (store.lastMessage(m.chatId)?.id == m.id) emitLastMessage(m.chatId)
   }
 
@@ -1291,7 +1387,7 @@ class Account(
 
   private fun scopeOf(chatId: Long) = if (chatId < 0) GROUP_SCOPE else PRIVATE_SCOPE
 
-  private fun isMuted(c: ChatRow) =
+  internal fun isMuted(c: ChatRow) =
     if (c.useDefaultMute) scopeSettings(scopeOf(c.id)).muteFor > 0 else muteFor(c.muteUntil) > 0
 
   private fun groupId(chatId: Long) = (Math.abs(chatId) and 0xfffff).toInt()
@@ -1512,7 +1608,18 @@ class Account(
     is TdApi.SetChatDescription -> { if (store.room(q.chatId) != null) groups.setDescription(q.chatId, q.description.orEmpty()); TdApi.Ok() }
 
     is TdApi.LoadChats -> notFound // усі чати вже надіслано оновленнями
-    is TdApi.GetChats -> if (q.chatList is TdApi.ChatListMain) chats(orderedChats(), q.limit) else TdApi.Chats(0, LongArray(0))
+    is TdApi.GetChats -> chats(chatsOf(q.chatList), q.limit)
+    is TdApi.CreateChatFolder -> folders.create(q.folder)
+    is TdApi.EditChatFolder -> folders.edit(q.chatFolderId, q.folder)
+    is TdApi.DeleteChatFolder -> folders.delete(q.chatFolderId)
+    is TdApi.ReorderChatFolders -> folders.reorder(q.chatFolderIds, q.mainChatListPosition)
+    is TdApi.GetChatFolder -> folders.get(q.chatFolderId)
+    is TdApi.GetRecommendedChatFolders -> folders.recommended()
+    is TdApi.GetChatListsToAddChat -> folders.listsToAdd(q.chatId)
+    is TdApi.AddChatToList -> if (store.chat(q.chatId) == null) notFound else (q.chatList as? TdApi.ChatListFolder)?.let { folders.add(it.chatFolderId, q.chatId) } ?: invalid("Not supported")
+    // Папками ні з ким не діляться
+    is TdApi.GetChatFolderInviteLinks -> TdApi.ChatFolderInviteLinks(emptyArray())
+    is TdApi.GetChatFolderChatsToLeave, is TdApi.GetChatFolderNewChats -> TdApi.Chats(0, LongArray(0))
     is TdApi.GetChat -> store.chat(q.chatId)?.let(::chat) ?: notFound
     is TdApi.CreatePrivateChat -> if (store.peer(q.userId) == null) notFound else {
       ensureChat(q.userId)
@@ -1520,14 +1627,18 @@ class Account(
     }
     is TdApi.SearchChats -> chats(searchChats(q.query.orEmpty()), q.limit)
     is TdApi.SearchChatsOnServer, is TdApi.SearchPublicChats -> TdApi.Chats(0, LongArray(0))
-    is TdApi.OpenChat -> { openChats.add(q.chatId); CoreThread.post { if (!isClosed) askAboutKeys(q.chatId, true) }; TdApi.Ok() }
+    // Облік Telegram, за яким тут нічого не стоїть: відмова показала б людині хибне «не підтримується»
+    is TdApi.OpenMessageContent, is TdApi.AddRecentlyFoundChat, is TdApi.RemoveRecentlyFoundChat, is TdApi.ClearRecentlyFoundChats, is TdApi.RemoveTopChat,
+    is TdApi.ReadAllChatMentions, is TdApi.ReadAllChatReactions, is TdApi.HideSuggestedAction, is TdApi.AddNetworkStatistics, is TdApi.RemoveChatActionBar -> TdApi.Ok()
+    is TdApi.OpenChat -> { openChats.add(q.chatId); CoreThread.post { if (!isClosed) loadKeys(q.chatId) }; TdApi.Ok() }
+    is SendUnencrypted -> if (store.chat(q.chatId) == null) notFound else sendUnencrypted(q.chatId).let { TdApi.Messages(it.size, it.toTypedArray()) }
     is SkipNewKeys -> { skipNewKeys(q.chatId); TdApi.Ok() }
     is TdApi.CloseChat -> { openChats.remove(q.chatId); TdApi.Ok() }
-    is TdApi.ToggleChatIsPinned -> withChat(q.chatId) {
+    is TdApi.ToggleChatIsPinned -> if (q.chatList is TdApi.ChatListFolder) folders.setPinned((q.chatList as TdApi.ChatListFolder).chatFolderId, q.chatId, q.isPinned) else withChat(q.chatId) {
       store.setPinned(it.id, if (q.isPinned) store.chats().maxOf { c -> c.pinned } + 1 else 0)
       emitPosition(it.id)
     }
-    is TdApi.SetPinnedChats -> {
+    is TdApi.SetPinnedChats -> if (q.chatList is TdApi.ChatListFolder) folders.setPinned((q.chatList as TdApi.ChatListFolder).chatFolderId, q.chatIds) else {
       for (c in store.chats()) {
         val place = q.chatIds.indexOf(c.id).let { if (it == -1) 0 else q.chatIds.size - it }
         if (place != c.pinned) { store.setPinned(c.id, place); emitPosition(c.id) }
@@ -1540,7 +1651,7 @@ class Account(
       updateCounters()
     }
     is TdApi.ReadChatList -> {
-      store.chats().forEach { c -> store.lastMessage(c.id)?.let { readInbox(c.id, it.id) } }
+      chatsOf(q.chatList).forEach { id -> store.lastMessage(id)?.let { readInbox(id, it.id) } }
       TdApi.Ok()
     }
     is TdApi.SetChatDraftMessage -> withChat(q.chatId) {
@@ -1582,9 +1693,7 @@ class Account(
     }
     is TdApi.ResendMessages -> {
       val failed = q.messageIds.toList().mapNotNull { store.message(q.chatId, it) }.filter { it.state == Store.FAILED }
-      // Нові спершу: інакше видалення старого прибрало б і файл
-      val sent = failed.map { send(q.chatId, it.text, it.media, changes.replyOf(it)) }
-      if (failed.isNotEmpty()) deleteMessages(q.chatId, failed.map { it.id }.toLongArray())
+      val sent = resend(q.chatId, failed)
       TdApi.Messages(sent.size, sent.toTypedArray())
     }
     is TdApi.DeleteMessages -> withChat(q.chatId) {
@@ -1603,7 +1712,7 @@ class Account(
     }
     is SetKeyTrust -> if (stack(q.isPostQuantum).setTrust(q.jid, q.device, q.trust)) TdApi.Ok() else notFound
     is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true")
-    is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; TdApi.Ok() }
+    is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; knownChats.toList().forEach(::showEncryption); flushPending(); TdApi.Ok() }
     is TdApi.GetScopeNotificationSettings -> scopeSettings(q.scope)
     is TdApi.SetScopeNotificationSettings -> {
       val key = q.scope.javaClass.simpleName
@@ -1679,6 +1788,12 @@ class Account(
   private fun users(list: List<PeerRow>, limit: Int = Int.MAX_VALUE) =
     TdApi.Users(list.size, list.take(limit).map { it.id }.toLongArray())
 
+  private fun chatsOf(list: TdApi.ChatList?) = when (list) {
+    is TdApi.ChatListFolder -> folders.chatIds(list.chatFolderId)
+    is TdApi.ChatListArchive -> emptyList()
+    else -> orderedChats()
+  }
+
   private fun orderedChats() = store.chats().filter { it.listed }.sortedByDescending { position(it).order }.map { it.id }
 
   private fun searchChats(query: String) = orderedChats().filter { matches(store.peer(it)!!, query) }
@@ -1736,7 +1851,7 @@ class Account(
     private const val BACKFILL_BEFORE = "backfill_before"
     private const val BACKFILL_PAGES = "backfill_pages"
     private const val ONLINE_SECONDS = 7 * 24 * 3600
-    private const val PINNED_ORDER = 1L shl 62
+    internal const val PINNED_ORDER = 1L shl 62
     /** У TDLib -1 означає звук застосунку, а 0 вимикає звук. */
     private const val DEFAULT_SOUND = -1L
     private val PRIVATE_SCOPE = TdApi.NotificationSettingsScopePrivateChats()

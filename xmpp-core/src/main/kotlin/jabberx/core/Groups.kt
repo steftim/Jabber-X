@@ -119,6 +119,7 @@ internal class Groups(private val a: Account) {
 
   private fun membersChanged(id: Long) {
     announce(id)
+    a.showEncryption(id)
     a.emit(TdApi.UpdateBasicGroupFullInfo(-id, fullInfo(id)))
     a.emit(TdApi.UpdateChatOnlineMemberCount(id, live[id]?.occupants?.size ?: 0))
   }
@@ -278,6 +279,7 @@ internal class Groups(private val a: Account) {
       if (!l.isAsked) transport?.roomInfo(room, a.later { info ->
         if (info != null) applyInfo(id, info)
         l.isAsked = true
+        a.showEncryption(id)
         a.flushPending()
       })
     }
