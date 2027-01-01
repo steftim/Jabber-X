@@ -11623,6 +11623,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canManageInviteLinks (TdApi.Chat chat) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     if (chat == null || chat.id == 0) {
       return false;
     }
@@ -11733,6 +11734,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canEditSlowMode (long chatId) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     if (canRestrictMembers(chatId)) {
       TdApi.Supergroup supergroup = chatToSupergroup(chatId);
       if (supergroup != null) {
@@ -11797,6 +11799,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canToggleSignMessages (TdApi.Chat chat) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     return isChannelChat(chat) && canChangeInfo(chat, false);
   }
 
@@ -11806,6 +11809,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canToggleJoinByRequest (TdApi.Chat chat) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     if (isMultiChat(chat)) {
       String username = chatUsername(chat);
       if (StringUtils.isEmpty(username)) {
@@ -11821,18 +11825,22 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canToggleContentProtection (long chatId) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     return haveCreatorRights(chatId);
   }
 
   public boolean canToggleAllHistory (TdApi.Chat chat) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     return ((isSupergroupChat(chat) && canChangeInfo(chat, false)) || canUpgradeChat(chat.id)) && StringUtils.isEmpty(chatUsername(chat.id));
   }
 
   public boolean canUpgradeChat (long chatId) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     return ChatId.isBasicGroup(chatId) && TD.isCreator(chatStatus(chatId));
   }
 
   public boolean canChangeMessageAutoDeleteTime (long chatId) {
+    if (!FeatureAvailability.Released.CHAT_MANAGEMENT) return false;
     // Changes the message auto-delete or self-destruct (for secret chats) time in a chat.
     // Requires changeInfo administrator right in basic groups, supergroups and channels
     // Message auto-delete time can't be changed in a chat with the current user (Saved Messages) and the chat 777000 (Telegram).

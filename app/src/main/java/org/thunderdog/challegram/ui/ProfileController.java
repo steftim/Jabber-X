@@ -3964,7 +3964,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       }
       itemCount++;
     }
-    if (canChangeInfo() && supergroupFull != null && (mode == Mode.EDIT_CHANNEL || (mode == Mode.EDIT_SUPERGROUP && supergroupFull.linkedChatId != 0))) {
+    if (FeatureAvailability.Released.CHAT_MANAGEMENT && canChangeInfo() && supergroupFull != null && (mode == Mode.EDIT_CHANNEL || (mode == Mode.EDIT_SUPERGROUP && supergroupFull.linkedChatId != 0))) {
       items.add(new ListItem(itemCount > 0 ? ListItem.TYPE_SEPARATOR_FULL : ListItem.TYPE_SHADOW_TOP));
       items.add(newLinkedChatItem());
       itemCount++;
@@ -4001,7 +4001,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       }
       added = true;
     }
-    if (tdlib.canToggleContentProtection(chat.id) || (myStatus != null && TD.isAdmin(myStatus))) {
+    if (tdlib.canToggleContentProtection(chat.id) || (FeatureAvailability.Released.CHAT_MANAGEMENT && myStatus != null && TD.isAdmin(myStatus))) {
       items.add(new ListItem(added ? ListItem.TYPE_SEPARATOR_FULL : ListItem.TYPE_SHADOW_TOP));
       items.add(toggleHasProtectionItem = new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_toggleProtection, 0, R.string.RestrictSaving, chat.hasProtectedContent));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
@@ -4013,7 +4013,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_prehistoryMode, 0, R.string.ChatHistory));
       added = true;
     }
-    if (!isChannel() && mode != Mode.EDIT_BOT_USER) {
+    if (FeatureAvailability.Released.CHAT_MANAGEMENT && !isChannel() && mode != Mode.EDIT_BOT_USER) {
       items.add(new ListItem(added ? ListItem.TYPE_SEPARATOR_FULL : ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_chatPermissions, 0, R.string.ChatPermissions));
       added = true;
@@ -4042,7 +4042,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       added = true;
     }
 
-    if (tdlib.canChangeInfo(chat)) {
+    if (FeatureAvailability.Released.CHAT_MANAGEMENT && tdlib.canChangeInfo(chat)) {
       items.add(new ListItem(added ? ListItem.TYPE_SEPARATOR_FULL : ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_enabledReactions, 0, R.string.EnabledReactions));
       added = true;
@@ -4055,7 +4055,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     }
     boolean hasActions = false;
 
-    if (supergroup != null && TD.isAdmin(myStatus) && !supergroup.isDirectMessagesGroup) { // TODO server: recent actions for basic groups?
+    if (FeatureAvailability.Released.CHAT_MANAGEMENT && supergroup != null && TD.isAdmin(myStatus) && !supergroup.isDirectMessagesGroup) { // TODO server: recent actions for basic groups?
       items.add(new ListItem(added ? ListItem.TYPE_SEPARATOR_FULL : ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_recentActions, 0, R.string.EventLog));
       added = true;
@@ -4117,7 +4117,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       items.add(slowModeDescItem = new ListItem(ListItem.TYPE_DESCRIPTION, R.id.btn_slowModeDescription, 0, getSlowModeDescription(slowModeValue), false));
     }
 
-    if (tdlib.canDeleteMessages(chat.id) && !ChatId.isSecret(chat.id)) {
+    if (FeatureAvailability.Released.CHAT_MANAGEMENT && tdlib.canDeleteMessages(chat.id) && !ChatId.isSecret(chat.id)) {
       final int ttlValue = chat != null ? chat.messageAutoDeleteTime : 0;
       final boolean isChannel = isChannel();
       items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, isChannel ? R.string.ChannelTtl : R.string.ChatTtl));
@@ -4977,10 +4977,10 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   }
 
   private boolean canSetUsername () {
-    return
+    return FeatureAvailability.Released.CHAT_MANAGEMENT && (
       (supergroup != null && TD.isCreator(supergroup.status)) ||
       (group != null && TD.isCreator(group.status)) ||
-      (mode == Mode.EDIT_BOT_USER && TD.canEditBot(user));
+      (mode == Mode.EDIT_BOT_USER && TD.canEditBot(user)));
   }
 
   private TranslationControllerV2.Wrapper translationPopup;
@@ -6535,7 +6535,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
             if (mode == Mode.EDIT_CHANNEL || mode == Mode.EDIT_SUPERGROUP) {
               int i = baseAdapter.indexOfViewById(R.id.btn_linkedChat);
               boolean hasLinkedChat = i != -1;
-              boolean needLinkedChat = canChangeInfo() && (mode == Mode.EDIT_CHANNEL || supergroupFull.linkedChatId != 0);
+              boolean needLinkedChat = FeatureAvailability.Released.CHAT_MANAGEMENT && canChangeInfo() && (mode == Mode.EDIT_CHANNEL || supergroupFull.linkedChatId != 0);
               if (hasLinkedChat != needLinkedChat) {
                 boolean changed = false;
                 if (needLinkedChat) {
