@@ -1438,7 +1438,7 @@ class Account(
       }
       val restored = RestoredFiles()
       try {
-        backup.messages({ path, number, bytes -> flush(); restored.add(path, number, bytes) }) { row ->
+        backup.messages { row ->
           Backup.message(row, contents.chats)?.let { m ->
             batch += m
             row["relativeFilePath"]?.let { if (m.attachment != null) restored.urls[it] = m.attachment.url }
@@ -1446,6 +1446,7 @@ class Account(
           if (batch.size >= 500) flush()
         }
         flush()
+        if (restored.urls.isNotEmpty()) backup.attachments(restored::add)
         restored.finish()
       } finally {
         restored.drop()

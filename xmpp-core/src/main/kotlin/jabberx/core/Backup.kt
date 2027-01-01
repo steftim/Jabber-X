@@ -101,15 +101,15 @@ internal object Backup {
 
   /** Відкрита копія: [contents] уже перевірено до останнього байта. */
   class Opened(private val file: File, private val key: ByteArray, val contents: Contents) {
+    /** Повідомлення в тому порядку, в якому вони записані. */
+    fun messages(each: (Map<String, String?>) -> Unit) = rows(file, key) { table, row -> if (table == "messages") each(row) }
+
     /**
-     * Повідомлення в тому порядку, в якому вони записані. Після них у копіях monocles ідуть вкладення частинами:
-     * [attachment] отримує шлях, яким файл названо в повідомленні, номер частини та її вміст; null: решти файлу немає.
+     * Вкладення частинами: шлях, яким файл названо в повідомленні, номер частини та її вміст; null: решти файлу немає.
+     * monocles пише їх перед повідомленнями, тому читати їх треба окремо, коли повідомлення вже відомі.
      */
-    fun messages(attachment: (String, Int, ByteArray?) -> Unit = { _, _, _ -> }, each: (Map<String, String?>) -> Unit) {
-      rows(file, key) { table, row ->
-        if (table == "messages") each(row)
-        else if (table == "files") row["path"]?.let { attachment(it, row["sequence"]?.toIntOrNull() ?: 0, row["content"]?.let { text -> Base64.decode(text, Base64.DEFAULT) }) }
-      }
+    fun attachments(each: (String, Int, ByteArray?) -> Unit) = rows(file, key) { table, row ->
+      if (table == "files") row["path"]?.let { each(it, row["sequence"]?.toIntOrNull() ?: 0, row["content"]?.let { text -> Base64.decode(text, Base64.DEFAULT) }) }
     }
   }
 

@@ -2393,17 +2393,17 @@ class AccountTest {
     (request(ImportBackup(file.path, "пароль")) as BackupResult).let { assertEquals(listOf(0, 0), listOf(it.messages, it.files)) }
   }
 
-  /** Надіслане самим monocles: тіло порожнє, посилання з ключем лише у fileParams. */
+  /** Надіслане самим monocles: тіло порожнє, посилання з ключем лише у fileParams, а вміст файлу йде перед повідомленням. */
   @Test fun backupBringsSentAttachments() {
     val file = File(directory, "sent.ceb"); val path = "\${FILES}/media/a.jpg"
     val url = "aesgcm://files.example.org/a.jpg#" + "ab".repeat(44)
     Backup.save(file, ME, "пароль", false) { write ->
+      write("files", mapOf("path" to path, "sequence" to 0, "content" to Backup.encode(ByteArray(900))))
       write("conversations", mapOf("uuid" to "c", "contactJid" to BOB, "mode" to 0))
       write("messages", mapOf("conversationUuid" to "c", "uuid" to "u", "type" to 1, "status" to 7, "encryption" to 5, "timeSent" to clock(), "oob" to 0,
         "fileParams" to "$url|900|120|80", "relativeFilePath" to path))
       // Ще не вивантажене: посилання немає
       write("messages", mapOf("conversationUuid" to "c", "uuid" to "v", "type" to 1, "status" to 7, "encryption" to 5, "timeSent" to clock(), "fileParams" to "900|120|80", "relativeFilePath" to "b"))
-      write("files", mapOf("path" to path, "sequence" to 0, "content" to Backup.encode(ByteArray(900))))
     }
     signIn(); roster(BOB)
     assertEquals(listOf(1, 1), (request(ImportBackup(file.path, "пароль")) as BackupResult).let { listOf(it.messages, it.files) })
