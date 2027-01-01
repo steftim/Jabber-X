@@ -66,6 +66,7 @@ jobs:
             /opt/build/gradle/caches/modules-2
             /opt/build/gradle/wrapper
             /opt/build/cargo/registry
+            /root/.m2/repository/org/robolectric
           key: dependencies-${{ matrix.task }}-${{ hashFiles('gradle/**', 'app/build.gradle.kts', 'xmpp-core/build.gradle.kts', 'xmpp-core/pq/Cargo.lock') }}
           restore-keys: dependencies-${{ matrix.task }}-
       - name: Fetch submodules and the toolchain
