@@ -733,6 +733,7 @@ class Store(private val file: File) {
     PgpKeyRow(it.getString(0), it.getInt(1), it.getString(2), it.getBlob(3), KeyTrust.entries[it.getInt(4)])
   }
   fun setPgpKey(k: PgpKeyRow) = run("INSERT OR REPLACE INTO pgp_keys VALUES(?,?,?,?,?)", k.jid, k.device, k.fingerprint, k.data, k.trust.ordinal)
+  fun deletePgpKey(jid: String, device: Int) = run("DELETE FROM pgp_keys WHERE jid=? AND device=?", jid, device)
 
   // PQ-OMEMO2
 

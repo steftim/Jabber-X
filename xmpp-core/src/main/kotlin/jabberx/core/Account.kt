@@ -783,7 +783,7 @@ class Account(
   override val isOnline get() = isConnected
 
   override fun pgpOpener(): ((File, File) -> Unit)? = pgp.own?.let { key ->
-    { from, to -> from.inputStream().buffered().use { input -> to.outputStream().buffered().use { PgpCrypto.open(input, it, key, emptyList()) } } }
+    { from, to -> from.inputStream().buffered().use { input -> to.outputStream().buffered().use { PgpCrypto.open(input, it, key, emptyList(), MAX_PGP_FILE) } } }
   }
 
   override fun onUploaded(file: FileRow) {
@@ -2504,6 +2504,7 @@ class Account(
     private const val CLOCK_ERROR = 300_000L
     private const val ENCRYPT = "omemo"
     private const val MAX_KEY_FILE = 1024L * 1024
+    private const val MAX_PGP_FILE = 256L * 1024 * 1024
     private val KEY_FILES = setOf("asc", "gpg", "pgp", "key")
     private const val READ_AGAIN = "read_again"
     private const val SHOW_CONTACTS = "show_contacts"

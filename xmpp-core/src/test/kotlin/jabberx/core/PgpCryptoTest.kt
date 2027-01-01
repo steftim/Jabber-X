@@ -33,6 +33,40 @@ class PgpCryptoTest {
     assertEquals(PgpCrypto.Signature.GOOD, PgpCrypto.openText(PgpCrypto.armor(forBob), own, listOf(alice.toCertificate())).signature)
   }
 
+  /** Повторний PGPOnePassSignatureList після підпису та підпис із далекою датою відхиляються (SEC-05, SEC-10, SEC-13). */
+  @Test fun rejectsTrailingOpsAndStaleSignatures() {
+    val sealed = PgpCrypto.seal("секрет".toByteArray(), listOf(bob.toCertificate()), alice)
+    // Перевірка відхилення далекого часу (SEC-10)
+    val stale = PgpCrypto.openText(PgpCrypto.armor(sealed), bob, listOf(alice.toCertificate()), referenceMillis = System.currentTimeMillis() - 30L * 24 * 3600 * 1000)
+    assertEquals(PgpCrypto.Signature.BAD, stale.signature)
+    // Ліміт розпакування (SEC-13)
+    assertThrows(java.io.IOException::class.java) {
+      PgpCrypto.open(sealed.inputStream(), java.io.ByteArrayOutputStream(), bob, listOf(alice.toCertificate()), limit = 2)
+    }
+    // Пакет із другим PGPOnePassSignatureList після PGPLiteralData не може затерти BAD_SIGNATURE (SEC-05)
+    val crafted = java.io.ByteArrayOutputStream().also { out ->
+      val enc = org.bouncycastle.openpgp.PGPEncryptedDataGenerator(
+        org.bouncycastle.openpgp.operator.bc.BcPGPDataEncryptorBuilder(org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags.AES_256)
+          .setWithIntegrityPacket(true).setSecureRandom(java.security.SecureRandom())
+      )
+      for (k in bob.encryptionKeys) enc.addMethod(org.bouncycastle.openpgp.operator.bc.BcPublicKeyKeyEncryptionMethodGenerator(k.pgpPublicKey))
+      val signer = alice.pgpSecretKeyRing.secretKeys.asSequence().first { !it.isPrivateKeyEmpty }
+      val sig1 = org.bouncycastle.openpgp.PGPSignatureGenerator(org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder(signer.publicKey.algorithm, org.bouncycastle.bcpg.HashAlgorithmTags.SHA512), signer.publicKey)
+      sig1.init(org.bouncycastle.openpgp.PGPSignature.BINARY_DOCUMENT, signer.extractPrivateKey(null))
+      val eveKey = eve.pgpSecretKeyRing.secretKeys.asSequence().first { !it.isPrivateKeyEmpty }
+      val sig2 = org.bouncycastle.openpgp.PGPSignatureGenerator(org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder(eveKey.publicKey.algorithm, org.bouncycastle.bcpg.HashAlgorithmTags.SHA512), eveKey.publicKey)
+      sig2.init(org.bouncycastle.openpgp.PGPSignature.BINARY_DOCUMENT, eveKey.extractPrivateKey(null))
+      enc.open(out, ByteArray(4096)).use { s ->
+        sig1.generateOnePassVersion(false).encode(s)
+        org.bouncycastle.openpgp.PGPLiteralDataGenerator().open(s, org.bouncycastle.openpgp.PGPLiteralData.BINARY, "", 4L, java.util.Date(0)).use { it.write("test".toByteArray()) }
+        sig1.update("wrong".toByteArray()) // зіпсований підпис
+        sig1.generate().encode(s)
+        sig2.generateOnePassVersion(false).encode(s) // другий OPS після підпису
+      }
+    }.toByteArray()
+    assertThrows(java.io.IOException::class.java) { PgpCrypto.openText(PgpCrypto.armor(crafted), bob, listOf(alice.toCertificate())) }
+  }
+
   @Test fun keysAreExportedAndImported() {
     val text = PgpCrypto.exportKey(alice, "пароль")
     assertTrue(text.startsWith("-----BEGIN PGP PRIVATE KEY BLOCK-----"))

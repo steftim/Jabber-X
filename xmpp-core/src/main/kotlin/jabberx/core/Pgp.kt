@@ -96,7 +96,11 @@ internal class Pgp(a: Account) : Encryption(a) {
       val known = keysOf(jid)
       val old = known.firstOrNull { it.row.device == device }
       if (old != null && old.row.fingerprint != fingerprint) continue
-      if (old == null && (known.size >= MAX_KEYS || !PgpCrypto.isUsable(key))) continue
+      if (old == null && !PgpCrypto.isUsable(key)) continue
+      if (old == null && known.size >= MAX_KEYS) {
+        val victim = known.firstOrNull { it.row.trust == KeyTrust.UNDECIDED } ?: continue
+        store.deletePgpKey(jid, victim.row.device)
+      }
       // Новий строк дії чи відкликання того самого ключа окремої згоди не потребує
       val merged = try { if (old == null) key else PgpCrypto.join(old.key, key) } catch (_: Exception) { continue }
       store.setPgpKey(PgpKeyRow(jid, device, fingerprint, merged.encoded, old?.row?.trust ?: KeyTrust.UNDECIDED))
@@ -187,13 +191,18 @@ internal class Pgp(a: Account) : Encryption(a) {
     val key = own ?: return problem(NO_KEY)
     val known = if (outgoing) listOf(key.toCertificate()) else if (jid == null) emptyList() else keysOf(jid).map { it.key }
     val opened = try {
-      PgpCrypto.openText(String(m.sealed!!.payload!!), key, known)
+      PgpCrypto.openText(String(m.sealed!!.payload!!), key, known, if (isHistory) 0L else m.millis)
     } catch (e: Exception) {
       Log.w(TAG, "OpenPGP: не розшифровано від $jid: ${e.javaClass.simpleName}: ${e.message}")
       return problem(Omemo.UNREADABLE)
     }
     if (opened.signature == PgpCrypto.Signature.BAD) return problem(BAD_SIGNATURE)
-    if (opened.signature == PgpCrypto.Signature.GOOD && !outgoing && keysOf(jid!!).any { it.row.fingerprint == opened.signer && it.row.trust == KeyTrust.DISTRUSTED }) return problem(DISTRUSTED)
+    if (!outgoing && jid != null) {
+      val peerKeys = keysOf(jid)
+      if (opened.signature == PgpCrypto.Signature.GOOD && peerKeys.any { it.row.fingerprint == opened.signer && it.row.trust == KeyTrust.DISTRUSTED }) return problem(DISTRUSTED)
+      // Якщо всі ключі співрозмовника відхилено, непідписаним повідомленням цей захист не обійти (SEC-05)
+      if (opened.signature != PgpCrypto.Signature.GOOD && peerKeys.isNotEmpty() && peerKeys.all { it.row.trust == KeyTrust.DISTRUSTED }) return problem(DISTRUSTED)
+    }
     // monocles повідомлень не підписує: зашифровано справді нам, але хто це зробив, невідомо
     return opened(m, String(opened.data), if (opened.signature == PgpCrypto.Signature.GOOD) opened.signer else "")
   }

@@ -34,6 +34,7 @@ internal object PgpCrypto {
   enum class Signature { NONE, UNKNOWN_KEY, GOOD, BAD }
 
   private const val MAX_TEXT = 4 * 1024 * 1024
+  private const val SKEW_MILLIS = 7L * 24 * 3600 * 1000
   private val implementation = BcOpenPGPImplementation()
   private val reader get() = OpenPGPKeyReader(implementation)
   private val random = SecureRandom()
@@ -161,13 +162,13 @@ internal object PgpCrypto {
   fun sealText(text: String, to: List<OpenPGPCertificate>, own: OpenPGPKey) = strip(armor(seal(text.toByteArray(), to, own)))
 
   /** [known]: ключі, якими могли підписати. Виняток, якщо розшифрувати не вийшло. */
-  fun openText(text: String, own: OpenPGPKey, known: List<OpenPGPCertificate>): Opened {
+  fun openText(text: String, own: OpenPGPKey, known: List<OpenPGPCertificate>, referenceMillis: Long = 0L): Opened {
     val out = ByteArrayOutputStream()
-    val (signature, signer) = open(unstrip(text, "MESSAGE"), out, own, known, MAX_TEXT.toLong())
+    val (signature, signer) = open(unstrip(text, "MESSAGE"), out, own, known, MAX_TEXT.toLong(), referenceMillis)
     return Opened(out.toByteArray(), signature, signer)
   }
 
-  fun open(input: InputStream, out: OutputStream, own: OpenPGPKey, known: List<OpenPGPCertificate>, limit: Long = Long.MAX_VALUE): Pair<Signature, String> {
+  fun open(input: InputStream, out: OutputStream, own: OpenPGPKey, known: List<OpenPGPCertificate>, limit: Long = Long.MAX_VALUE, referenceMillis: Long = 0L): Pair<Signature, String> {
     val list = objects(PGPUtil.getDecoderStream(input)).let { f -> generateSequence { f.nextObject() }.take(4).firstOrNull { it is PGPEncryptedDataList } as? PGPEncryptedDataList } ?: throw IOException("not encrypted")
     val methods = list.encryptedDataObjects.asSequence().filterIsInstance<PGPPublicKeyEncryptedData>().toList()
     val (method, secret) = methods.firstNotNullOfOrNull { m ->
@@ -192,6 +193,8 @@ internal object PgpCrypto {
       when (val o = iterator.next()) {
         is PGPCompressedData -> factory = objects(o.dataStream)
         is PGPOnePassSignatureList -> {
+          // Заголовок підпису дозволено лише один раз і до даних: інакше другий пакет перетер би BAD_SIGNATURE/DISTRUSTED (SEC-05)
+          if (isRead || starts != null) throw IOException("unexpected signature header")
           starts = o
           result = Signature.UNKNOWN_KEY to ""
           checks = o.mapNotNull { s ->
@@ -214,10 +217,14 @@ internal object PgpCrypto {
             out.write(buffer, 0, n)
           }
         }
-        is PGPSignatureList -> if (isRead && starts != null) {
+        is PGPSignatureList -> {
+          if (!isRead || starts == null) throw IOException("unexpected signature")
           for ((s, c) in checks) {
             val end = o.firstOrNull { it.keyID == s.keyID }
-            val isGood = end != null && s.verify(end) && isFor(end, own) && c.getSigningKeys(end.creationTime).any { it.keyIdentifier.matchesExplicit(s.keyIdentifier) }
+            val created = end?.creationTime?.time ?: Long.MIN_VALUE
+            val isTimely = end != null && created <= System.currentTimeMillis() + SKEW_MILLIS &&
+              (referenceMillis <= 0L || kotlin.math.abs(created - referenceMillis) <= SKEW_MILLIS)
+            val isGood = isTimely && s.verify(end) && isFor(end, own) && c.getSigningKeys(end.creationTime).any { it.keyIdentifier.matchesExplicit(s.keyIdentifier) }
             result = (if (isGood) Signature.GOOD else Signature.BAD) to fingerprint(c)
             if (isGood) break
           }
