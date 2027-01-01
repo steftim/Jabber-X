@@ -4,9 +4,7 @@ JabberX works with any XMPP server and doesn't need Google services: a connectio
 
 **Download:** [Releases](https://github.com/steftim/Jabber-X/releases). `arm64-v8a` is for Android 13 and newer; `lollipop-armeabi-v7a` is for Android 5 and newer, on 32-bit and most 64-bit devices.
 
-**Works now:** sign-in with JID and password, contacts (optionally listed as chats), private chats and groups (MUC), files, photos, voice messages, avatars, history of the server (MAM), several devices (Carbons), delivery and read marks, replies, edits, reactions, deletion for everyone, text formatting, UnifiedPush, chat folders. Encryption: OMEMO (on by default, with import of messages and keys from monocles chat and Conversations backups), experimental post-quantum OMEMO 2, and OpenPGP (XEP-0027).
-
-**Planned:** calls.
+**Works now:** sign-in with JID and password, contacts (optionally listed as chats), private chats and groups (MUC), files, photos, voice messages, avatars, history of the server (MAM), several devices (Carbons), delivery and read marks, replies, edits, reactions, deletion for everyone, text formatting, UnifiedPush, chat folders. Encryption: OMEMO (on by default, with import of messages and keys from monocles chat and Conversations backups), experimental post-quantum OMEMO 2, and OpenPGP (XEP-0027). Audio and video calls with Dino, Conversations and monocles chat (Jingle); between different networks they need a server with STUN and TURN (XEP-0215).
 
 The interface comes from the open source code of [TGX-Android/Telegram-X](https://github.com/TGX-Android/Telegram-X), modified since December 2026: TDLib and services of Google are replaced by the XMPP core in [`xmpp-core`](/xmpp-core), based on [Smack](https://github.com/igniterealtime/Smack). JabberX isn't affiliated with Telegram or the authors of the original app.
 
