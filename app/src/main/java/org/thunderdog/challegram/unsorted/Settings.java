@@ -48,6 +48,7 @@ import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.emoji.Emoji;
 import org.thunderdog.challegram.emoji.RecentEmoji;
 import org.thunderdog.challegram.emoji.RecentInfo;
+import org.thunderdog.challegram.filegen.PhotoGenerationInfo;
 import org.thunderdog.challegram.loader.ImageFile;
 import org.thunderdog.challegram.navigation.PlaybackSpeedLayout;
 import org.thunderdog.challegram.player.TGPlayerController;
@@ -222,6 +223,7 @@ public class Settings {
   private static final String KEY_INCOGNITO = "settings_incognito";
   private static final String KEY_NIGHT_MODE = "settings_night_mode";
   private static final String KEY_VIDEO_LIMIT = "settings_video_limit";
+  private static final String KEY_PHOTO_LIMIT = "settings_photo_limit";
   private static final String KEY_EARPIECE_MODE = "settings_earpiece_mode";
   private static final String KEY_EMOJI_PACK = "settings_emoji_pack";
   private static final String KEY_EMOJI_INSTALLED_PREFIX = "settings_emoji_installed_";
@@ -3410,6 +3412,19 @@ public class Settings {
       preferredVideoLimit = new VideoLimit(pmc.getIntArray(KEY_VIDEO_LIMIT));
     }
     return preferredVideoLimit;
+  }
+
+  /** @return the longest side of sent photos */
+  public int getPhotoSizeLimit () {
+    return pmc.getInt(KEY_PHOTO_LIMIT, PhotoGenerationInfo.SIZE_LIMIT);
+  }
+
+  public void setPhotoSizeLimit (int size) {
+    if (size == PhotoGenerationInfo.SIZE_LIMIT) {
+      pmc.remove(KEY_PHOTO_LIMIT);
+    } else {
+      pmc.putInt(KEY_PHOTO_LIMIT, size);
+    }
   }
 
   public void setPreferredVideoLimit (@Nullable VideoLimit videoLimit) {

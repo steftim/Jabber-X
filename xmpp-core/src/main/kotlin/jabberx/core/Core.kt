@@ -109,6 +109,7 @@ class EventRelay : TransportListener {
   override fun onOffline(failure: ConnectFailure?) = CoreThread.post {
     if (onConnectResult?.invoke(failure, false) != true) target?.onOffline(failure)
   }
+  override fun onUploadLimit(bytes: Long) = relay { it.onUploadLimit(bytes) }
   override fun onGuard(guard: Guard, method: String) = relay { it.onGuard(guard, method) }
   override fun onRoster(items: List<RosterItem>) = relay { it.onRoster(items) }
   override fun onPresence(jid: String, online: Boolean) = relay { it.onPresence(jid, online) }

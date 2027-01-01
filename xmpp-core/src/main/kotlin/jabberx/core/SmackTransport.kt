@@ -297,7 +297,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
         if (!resumed) connection.sendIqRequestAsync(Carbon.Enable())
         // Присутність надсилається останньою: після неї сервер віддає накопичені повідомлення
         if (!resumed) connection.sendStanza(presence().build())
-        if (!resumed) { rooms.loadBookmarks(); feeds.loadBookmarks(); publishBlocked() }
+        if (!resumed) { rooms.loadBookmarks(); feeds.loadBookmarks(); publishBlocked(); publishUploadLimit() }
         listener.onOnline(resumed)
       }
       override fun connectionClosed() { if (!closed && !connecting) listener.onOffline(null) }
@@ -617,6 +617,11 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun approveSubscription(jid: String) = run("approve") {
     connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().to(bare(jid)).ofType(Presence.Type.subscribed).build())
   }
+
+  private fun publishUploadLimit() = ask({
+    val manager = HttpFileUploadManager.getInstanceFor(connection)
+    if (manager.isUploadServiceDiscovered || manager.discoverUploadService()) listener.onUploadLimit(manager.defaultUploadService.takeIf { it.hasMaxFileSizeLimit() }?.maxFileSize ?: 0L)
+  }) {}
 
   override fun requestSlot(name: String, size: Long, mime: String, done: (Slot?, String) -> Unit) = ask({
     val manager = HttpFileUploadManager.getInstanceFor(connection)

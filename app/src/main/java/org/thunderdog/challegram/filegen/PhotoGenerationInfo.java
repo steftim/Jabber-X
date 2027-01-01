@@ -95,6 +95,10 @@ public class PhotoGenerationInfo extends GenerationInfo {
     return resolutionLimit;
   }
 
+  public int sizeLimit () {
+    return resolutionLimit != 0 ? resolutionLimit : SIZE_LIMIT;
+  }
+
   public boolean getAllowTransparency () {
     return allowTransparency;
   }
@@ -185,7 +189,7 @@ public class PhotoGenerationInfo extends GenerationInfo {
           regionRect.bottom = (int) Math.floor(bottom * (double) originalHeight);
 
           BitmapFactory.Options regionOptions = new BitmapFactory.Options();
-          regionOptions.inSampleSize = ImageReader.calculateInSampleSize(regionRect.width(), regionRect.height(), PhotoGenerationInfo.SIZE_LIMIT, PhotoGenerationInfo.SIZE_LIMIT);
+          regionOptions.inSampleSize = ImageReader.calculateInSampleSize(regionRect.width(), regionRect.height(), sizeLimit(), sizeLimit());
 
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             decoder = BitmapRegionDecoder.newInstance(is);

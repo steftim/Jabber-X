@@ -56,6 +56,7 @@ import org.thunderdog.challegram.theme.ThemeSet;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.unsorted.AppContext;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.xmlpull.v1.XmlSerializer;
 
@@ -1194,12 +1195,33 @@ public final class TdlibFileGenerationManager {
 
   // Compress bitmap
 
+  private boolean fitsServer (GenerationInfo info) {
+    final long limit = tdlib.uploadSizeMax();
+    return limit <= 0 || new File(info.getDestinationPath()).length() <= limit;
+  }
+
   private void compress (GenerationInfo info, Bitmap bitmap, int quality, boolean transparent) {
     boolean failed = true;
     try (FileOutputStream out = new FileOutputStream(info.getDestinationPath())) {
       failed = !bitmap.compress(U.compressFormat(transparent), quality, out);
     } catch (Throwable t) {
       Log.e("Cannot compress image", t);
+    }
+    if (!failed && !fitsServer(info)) {
+      // At first it gets worse, and then smaller
+      final int minQuality = 75;
+      try {
+        if (quality > minQuality) {
+          compress(info, bitmap, Math.max(minQuality, quality - 8), transparent);
+          return;
+        }
+        if (Math.max(bitmap.getWidth(), bitmap.getHeight()) > 320) {
+          compress(info, Bitmap.createScaledBitmap(bitmap, Math.max(1, bitmap.getWidth() * 3 / 4), Math.max(1, bitmap.getHeight() * 3 / 4), true), quality, transparent);
+          return;
+        }
+      } catch (OutOfMemoryError e) {
+        Log.e("Cannot make the image smaller", e);
+      }
     }
     if (failed) {
       failGeneration(info, ERROR_APP_FAILURE, "Image has failed to compress");
@@ -1211,12 +1233,27 @@ public final class TdlibFileGenerationManager {
   // Photo
 
   private void generatePhoto (PhotoGenerationInfo info) throws Throwable {
+    int maxSize = info.sizeLimit();
+    while (true) {
+      try {
+        generatePhoto(info, maxSize);
+        return;
+      } catch (OutOfMemoryError e) {
+        if (maxSize <= PhotoGenerationInfo.SIZE_LIMIT) {
+          throw e;
+        }
+        Log.e("Not enough memory for a photo of %d", e, maxSize);
+        maxSize = Math.max(PhotoGenerationInfo.SIZE_LIMIT, Math.min(maxSize, 8192) / 2);
+      }
+    }
+  }
+
+  private void generatePhoto (PhotoGenerationInfo info, final int maxSize) throws Throwable {
     final String originalPath = info.getOriginalPath();
     Uri uri = originalPath.startsWith("content://") ? Uri.parse(originalPath) : null;
     final boolean applyLessCompression = U.isScreenshotFolder(originalPath);
     boolean isTransparent = info.getAllowTransparency() || (!applyLessCompression && isTransparent(originalPath, uri));
 
-    final int maxSize = info.getResolutionLimit() != 0 ? info.getResolutionLimit() : PhotoGenerationInfo.SIZE_LIMIT;
     final boolean saveToGallery = Settings.instance().needSaveEditedMediaToGallery() && info.isEdited();
 
     Bitmap bitmap = null;
@@ -1326,7 +1363,7 @@ public final class TdlibFileGenerationManager {
       } catch (Throwable ignored) { }
     }
 
-    compress(info, bitmap, info.isFiltered() ? 100 : applyLessCompression ? COMPRESSION_LEVEL_LESS : COMPRESSION_LEVEL, isTransparent && info.getAllowTransparency());
+    compress(info, bitmap, info.isFiltered() ? 100 : applyLessCompression || maxSize == MediaQuality.ORIGINAL ? COMPRESSION_LEVEL_LESS : COMPRESSION_LEVEL, isTransparent && info.getAllowTransparency());
 
     if (saveToGallery) {
       Background.instance().post(() -> U.savePhotoToGallery(UI.getUiContext(), originalBitmap, isTransparent), 750);

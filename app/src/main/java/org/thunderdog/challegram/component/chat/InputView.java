@@ -120,6 +120,7 @@ import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.ui.MessagesController;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.CharacterStyleFilter;
 import org.thunderdog.challegram.util.ExternalEmojiFilter;
@@ -1816,8 +1817,8 @@ public class InputView extends NoClipEditText implements InlineSearchContext.Cal
               ), isSecretChat);
             }
             if (!isSticker) {
-              TdApi.InputFileGenerated generated = PhotoGenerationInfo.newFile(path, 0, timestamp,
-                false, 0);
+              TdApi.InputFileGenerated generated = MediaQuality.forMessage(PhotoGenerationInfo.newFile(path, 0, timestamp,
+                false, 0));
               photo = tdlib.filegen().createThumbnail(new TdApi.InputMessagePhoto(
                 new TdApi.InputPhoto(generated, null, null, null, imageWidth, imageHeight), null,
                 false, null, false

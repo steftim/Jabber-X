@@ -2697,6 +2697,13 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return profilePhotoHandler;
   }
 
+  private volatile long uploadSizeMax;
+
+  /** @return how many bytes the server accepts in one file, 0 if it isn't known */
+  public long uploadSizeMax () {
+    return uploadSizeMax;
+  }
+
   public Client.ResultHandler silentHandler () {
     return silentHandler;
   }
@@ -10111,6 +10118,9 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
       case "my_id":
         onUpdateMyUserId(Td.longValue(update.value));
+        break;
+      case "upload_size_max":
+        uploadSizeMax = Td.longValue(update.value);
         break;
       case "my_address":
         account().setAddress(Td.stringValue(update.value));

@@ -414,6 +414,14 @@ class AccountTest {
     for (m in all.filter { it.isOutgoing }) assertEquals(text(m).replace("відповідь ", "").toInt() - 1, text(byId[(m.replyTo as TdApi.MessageReplyToMessage).messageId]!!).replace("питання ", "").toInt())
   }
 
+  @Test fun uploadLimitIsKept() {
+    signIn(); transport.listener.onUploadLimit(1000); settle()
+    fun last() = (updates.filterIsInstance<TdApi.UpdateOption>().last { it.name == "upload_size_max" }.value as TdApi.OptionValueInteger).value
+    assertEquals(1000L - SealedFile.TAG, last())
+    request(TdApi.Close()); updates.clear(); open(); assertEquals(1000L - SealedFile.TAG, last())
+    transport.listener.onUploadLimit(0); settle(); assertEquals(0L, last())
+  }
+
   @Test fun blockedListLivesOnServer() {
     signIn(); roster(BOB); val c = chat(BOB); val sender = TdApi.MessageSenderUser(c.id)
     fun isBlocked(id: Long = c.id) = (request(TdApi.GetChat(id)) as TdApi.Chat).blockList is TdApi.BlockListMain

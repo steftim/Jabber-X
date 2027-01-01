@@ -2400,4 +2400,12 @@
   <string name="XmppNewPasswordHint">Щонайменше 8 символів</string>
   <string name="XmppPasswordChanged">Пароль змінено</string>
   <string name="XmppPassword">Пароль</string>
+  <string name="SentMediaQuality">Якість надісланого</string>
+  <string name="PhotoQuality">Фото</string>
+  <string name="VideoQuality">Відео</string>
+  <string name="QualityOriginal">Початковий розмір</string>
+  <string name="QualityPixels">До %1$s пікселів</string>
+  <string name="PhotoQualityHint">Більші фото зменшуються перед надсиланням.</string>
+  <string name="VideoQualityHint">Більші відео зменшуються перед надсиланням.</string>
+  <string name="QualityServerLimit">Стискається до обмеження сервера: %1$s</string>
 </resources>

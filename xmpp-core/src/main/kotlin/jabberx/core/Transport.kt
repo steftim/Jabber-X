@@ -175,6 +175,8 @@ interface TransportListener {
   fun onOffline(failure: ConnectFailure?)
   /** Вхід відбувся. [guard]: чого вимагати надалі; [method]: яким способом увійшли. */
   fun onGuard(guard: Guard, method: String)
+  /** Найбільший файл, який приймає сервер; 0: без обмеження. */
+  fun onUploadLimit(bytes: Long)
   fun onRoster(items: List<RosterItem>)
   fun onPresence(jid: String, online: Boolean)
   /** Присутність людини з підписом OpenPGP (XEP-0027). [status]: підписаний текст. */

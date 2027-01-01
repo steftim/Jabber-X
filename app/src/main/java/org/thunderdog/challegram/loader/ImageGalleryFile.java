@@ -20,6 +20,7 @@ import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.filegen.PhotoGenerationInfo;
 import org.thunderdog.challegram.filegen.VideoGenerationInfo;
 import org.thunderdog.challegram.mediaview.crop.CropState;
+import org.thunderdog.challegram.unsorted.Settings;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -358,7 +359,8 @@ public class ImageGalleryFile extends ImageFile implements Comparable<ImageGalle
       }
     }
 
-    float scale = Math.min((float) PhotoGenerationInfo.SIZE_LIMIT / outWidth, (float) PhotoGenerationInfo.SIZE_LIMIT / outHeight);
+    final float limit = isVideo() ? PhotoGenerationInfo.SIZE_LIMIT : Settings.instance().getPhotoSizeLimit();
+    float scale = Math.min(limit / outWidth, limit / outHeight);
     if (scale < 1.0f) {
       outWidth *= scale;
       outHeight *= scale;

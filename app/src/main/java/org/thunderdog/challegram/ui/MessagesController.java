@@ -211,6 +211,7 @@ import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.ui.camera.CameraAccessImageView;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Passcode;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.unsorted.Test;
@@ -10717,7 +10718,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
       readFiles(() -> {
         BitmapFactory.Options opts = ImageReader.getImageSize(path);
         int orientation = U.getExifOrientation(path);
-        int inSampleSize = ImageReader.calculateInSampleSize(opts, 1280, 1280);
+        int inSampleSize = ImageReader.calculateInSampleSize(opts, Settings.instance().getPhotoSizeLimit(), Settings.instance().getPhotoSizeLimit());
         int sampledWidth = opts.outWidth / inSampleSize;
         int sampledHeight = opts.outHeight / inSampleSize;
         int width, height;
@@ -10728,7 +10729,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
           width = sampledWidth;
           height = sampledHeight;
         }
-        TdApi.InputFileGenerated inputFile = PhotoGenerationInfo.newFile(path, U.getRotationForExifOrientation(orientation));
+        TdApi.InputFileGenerated inputFile = MediaQuality.forMessage(PhotoGenerationInfo.newFile(path, U.getRotationForExifOrientation(orientation)));
         TdApi.InputMessagePhoto photo = tdlib.filegen().createThumbnail(new TdApi.InputMessagePhoto(new TdApi.InputPhoto(inputFile, null, null, null, width, height), null, false, selfDestructType, false), isSecret);
         UI.post(() -> tdlib.sendMessage(chatId, topicId, replyTo, sendOptions, photo));
       });
@@ -10811,7 +10812,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
           if (asFiles && PhotoGenerationInfo.isEmpty(file)) {
             inputFile = TD.createInputFile(file.getFilePath());
           } else {
-            inputFile = PhotoGenerationInfo.newFile(file);
+            inputFile = MediaQuality.forMessage(PhotoGenerationInfo.newFile(file));
           }
 
           TdApi.FormattedText caption = file.getCaption(true, !disableMarkdown);

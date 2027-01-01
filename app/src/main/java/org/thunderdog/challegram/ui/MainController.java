@@ -118,6 +118,7 @@ import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.TGMimeType;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Passcode;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.unsorted.Test;
@@ -2293,11 +2294,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         BitmapFactory.Options opts = ImageReader.getImageSize(filePath);
 
         int rotation = U.getRotation(filePath);
-        int inSampleSize = ImageReader.calculateInSampleSize(opts, 1280, 1280);
+        int inSampleSize = ImageReader.calculateInSampleSize(opts, Settings.instance().getPhotoSizeLimit(), Settings.instance().getPhotoSizeLimit());
         int width = rotation == 90 || rotation == 270 ? opts.outHeight / inSampleSize : opts.outWidth / inSampleSize;
         int height = rotation == 90 || rotation == 270 ? opts.outWidth / inSampleSize : opts.outHeight / inSampleSize;
 
-        TdApi.InputFileGenerated inputFile = PhotoGenerationInfo.newFile(filePath, rotation);
+        TdApi.InputFileGenerated inputFile = MediaQuality.forMessage(PhotoGenerationInfo.newFile(filePath, rotation));
         out.add(new TdApi.InputMessagePhoto(new TdApi.InputPhoto(inputFile, null, null, null, width, height), messageCaption, false, null, false));
         return messageCaption != null;
       }

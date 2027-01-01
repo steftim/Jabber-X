@@ -1505,4 +1505,15 @@
   <item type="id" name="btn_playback_speed_1_5" />
   <item type="id" name="btn_playback_speed_2_0" />
   <item type="id" name="btn_signInProtection" />
+  <item type="id" name="btn_photoQuality" />
+  <item type="id" name="btn_videoQuality" />
+  <item type="id" name="btn_quality1" />
+  <item type="id" name="btn_quality2" />
+  <item type="id" name="btn_quality3" />
+  <item type="id" name="btn_quality4" />
+  <item type="id" name="btn_quality5" />
+  <item type="id" name="btn_quality6" />
+  <item type="id" name="btn_quality7" />
+  <item type="id" name="btn_quality8" />
+  <item type="id" name="btn_quality9" />
 </resources>

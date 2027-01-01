@@ -60,6 +60,7 @@ import org.thunderdog.challegram.mediaview.crop.CropEffectFactory;
 import org.thunderdog.challegram.mediaview.crop.CropState;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.unsorted.AppContext;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Settings;
 
 import java.io.File;
@@ -118,6 +119,8 @@ public class VideoGen {
     private long reportedBytesCount, reportedExpectedBytesCount;
 
     private int inputVideoRotation;
+    private double fittingScale = 1.0;
+    private int fittingAttempts;
 
     private final VideoGen context;
     private final long generationId;
@@ -388,6 +391,7 @@ public class VideoGen {
     }
     entry.inputVideoRotation = inputVideoRotation;
     long inputVideoBitrate = StringUtils.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE));
+    long inputDurationMs = StringUtils.parseLong(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
     U.closeRetriever(retriever);
 
     Settings.VideoLimit videoLimit = info.getVideoLimit();
@@ -415,6 +419,22 @@ public class VideoGen {
       (int) Math.round(outputVideoSquare * outputVideoFrameRate * Settings.VideoLimit.BITRATE_SCALE)),
       inputVideoBitrate
     );
+
+    long startMs = info.needTrim() ? TimeUnit.MICROSECONDS.toMillis(info.getStartTimeUs()) : 0;
+    long endMs = info.needTrim() && info.getEndTimeUs() != -1 ? TimeUnit.MICROSECONDS.toMillis(info.getEndTimeUs()) : inputDurationMs;
+    long fittingBitrate = MediaQuality.fittingBitrate(tdlib.uploadSizeMax(), endMs - startMs, !info.needMute(),
+      outputVideoBitrate > 0 ? outputVideoBitrate : Math.round((double) outputVideoSquare * outputVideoFrameRate * Settings.VideoLimit.BITRATE_SCALE)
+    );
+    if (fittingBitrate > 0) {
+      fittingBitrate = Math.max(100_000, Math.round(fittingBitrate * entry.fittingScale));
+      outputVideoBitrate = fittingBitrate;
+      outputVideoFrameRate = Math.min(outputVideoFrameRate, 30);
+      Settings.VideoSize fitting = MediaQuality.fittingSize(fittingBitrate, outputVideoFrameRate);
+      if (fitting.majorSize * fitting.minorSize < outputVideoSquare) {
+        boolean isTall = U.isRotated(inputVideoRotation) ? inputVideoWidth > inputVideoHeight : inputVideoHeight > inputVideoWidth;
+        outputHeightLimit = isTall ? fitting.majorSize : fitting.minorSize;
+      }
+    }
 
     MediaItem.Builder mediaItemBuilder = new MediaItem.Builder()
       .setUri(sourcePath);
@@ -466,6 +486,20 @@ public class VideoGen {
       .addListener(new Transformer.Listener() {
         @Override
         public void onCompleted (@NonNull Composition composition, @NonNull ExportResult exportResult) {
+          final long limit = tdlib.uploadSizeMax(), size = new File(destinationPath).length();
+          if (limit > 0 && size > limit && entry.fittingAttempts < 2 && !entry.canceled.get()) {
+            // The encoder didn't keep the bitrate
+            transformFinished.set(true);
+            entry.fittingAttempts++;
+            entry.fittingScale *= (double) limit / size * 0.9;
+            try {
+              convertVideoComplexV2(sourcePath, destinationPath, info, entry, onProgress, onComplete, onCancel, onFailure, after);
+            } catch (Throwable t) {
+              onFailure.runWithData(t);
+              U.run(after);
+            }
+            return;
+          }
           synchronized (transformFinished) {
             transformFinished.set(true);
             onComplete.run();
@@ -486,7 +520,7 @@ public class VideoGen {
     if (!editedMediaItem.removeAudio) {
       transformerBuilder.setAudioMimeType(MimeTypes.AUDIO_AAC);
     }
-    if (inputVideoBitrate > outputVideoBitrate) {
+    if (fittingBitrate > 0 || inputVideoBitrate > outputVideoBitrate) {
       VideoEncoderSettings videoEncoderSettings = new VideoEncoderSettings.Builder()
         .setBitrate((int) outputVideoBitrate)
         .build();

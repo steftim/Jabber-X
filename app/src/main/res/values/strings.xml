@@ -6263,4 +6263,12 @@
   <string name="XmppNewPasswordHint">At least 8 characters</string>
   <string name="XmppPasswordChanged">The password is changed</string>
   <string name="XmppPassword">Password</string>
+  <string name="SentMediaQuality">Quality of sent media</string>
+  <string name="PhotoQuality">Photos</string>
+  <string name="VideoQuality">Videos</string>
+  <string name="QualityOriginal">Original size</string>
+  <string name="QualityPixels">Up to %1$s pixels</string>
+  <string name="PhotoQualityHint">Larger photos are made smaller before sending.</string>
+  <string name="VideoQualityHint">Larger videos are made smaller before sending.</string>
+  <string name="QualityServerLimit">Compressed to fit the server’s limit: %1$s</string>
 </resources>

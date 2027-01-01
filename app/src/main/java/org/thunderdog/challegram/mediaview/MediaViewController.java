@@ -145,6 +145,7 @@ import org.thunderdog.challegram.ui.MessagesController;
 import org.thunderdog.challegram.ui.SetSenderController;
 import org.thunderdog.challegram.ui.ShareController;
 import org.thunderdog.challegram.ui.TextController;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.unsorted.Size;
 import org.thunderdog.challegram.util.HapticMenuHelper;
@@ -1501,6 +1502,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
     setVideoVisible(item.isVideo(), Config.VIDEO_CLOUD_PLAYBACK_AVAILABLE || item.isLoaded(), item.getVideoDuration(true, TimeUnit.MILLISECONDS), TimeUnit.MILLISECONDS, animated);
     if (mode == MODE_GALLERY) {
       boolean isVideo = item.isVideo();
+      photoQualityButton.setVisibility(item.getType() == MediaItem.TYPE_GALLERY_PHOTO ? View.VISIBLE : View.GONE);
       if (isVideo) {
         adjustOrTextButton.setIcon(R.drawable.baseline_settings_24, animated, false);
         if (!Config.MODERN_VIDEO_TRANSCODING_ENABLED) {
@@ -3253,6 +3255,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
   private EditButton paintOrMuteButton;
   private EditButton mirrorButton;
   private EditButton adjustOrTextButton;
+  private EditButton photoQualityButton;
   private StopwatchHeaderButton stopwatchButton;
 
   private FrameLayoutFix bottomWrap;
@@ -8003,13 +8006,14 @@ public class MediaViewController extends ViewController<MediaViewController.Args
     }
 
     StringBuilder b = new StringBuilder();
-    b.append(Strings.buildSize(outputFileSize, true));
+    final long uploadLimit = tdlib.uploadSizeMax();
+    b.append(Strings.buildSize(uploadLimit > 0 ? Math.min(outputFileSize, uploadLimit) : outputFileSize, true));
     b.append(" • ");
     b.append(width > height ? scaled.majorSize + "x" + scaled.minorSize : scaled.minorSize + "x" + scaled.majorSize);
     b.append(" • ");
     b.append(outputFrameRate).append(" FPS");
     b.append(" • ").append((outputBitrate + (file.shouldMuteVideo() ? 0 : 6200)) / 1000).append(" kbps");
-    qualityInfo.setText(b.toString());
+    qualityInfo.setText(uploadLimit > 0 && outputFileSize > uploadLimit ? Lang.getString(R.string.QualityServerLimit, Strings.buildSize(uploadLimit)) : b.toString());
   }
 
   private void updateQualitySlider () {
@@ -8346,6 +8350,8 @@ public class MediaViewController extends ViewController<MediaViewController.Args
           return true;
         }, getForcedTheme());
       }
+    } else if (viewId == R.id.btn_photoQuality) {
+      MediaQuality.choosePhoto(this, getForcedTheme(), () -> { });
     } else if (viewId == R.id.btn_adjust) {
       if (!Config.MASKS_TEXTS_AVAILABLE || currentSection != SECTION_PAINT) {
         MediaItem item = stack.getCurrent();
@@ -9346,15 +9352,14 @@ public class MediaViewController extends ViewController<MediaViewController.Args
     adjustOrTextButton.setLayoutParams(new LinearLayout.LayoutParams(Screen.dp(56f), ViewGroup.LayoutParams.MATCH_PARENT));
     editButtons.addView(adjustOrTextButton);
 
-    if (chat != null && chat.type.getConstructor() == TdApi.ChatTypePrivate.CONSTRUCTOR && !tdlib.isBotChat(chat) && !hasFlag(Args.FLAG_DISALLOW_SET_DESTRUCTION_TIMER)) {
-      stopwatchButton = new StopwatchHeaderButton(context);
-      stopwatchButton.setBackgroundResource(R.drawable.bg_btn_header_light);
-      stopwatchButton.forceValue(null, true);
-      stopwatchButton.setId(R.id.menu_btn_stopwatch);
-      stopwatchButton.setOnClickListener(this);
-      stopwatchButton.setLayoutParams(new LinearLayout.LayoutParams(Screen.dp(56f), ViewGroup.LayoutParams.MATCH_PARENT));
-      editButtons.addView(stopwatchButton);
-    }
+    photoQualityButton = new EditButton(context);
+    photoQualityButton.setId(R.id.btn_photoQuality);
+    photoQualityButton.setOnClickListener(this);
+    photoQualityButton.setIcon(R.drawable.baseline_compress_24, false, false);
+    photoQualityButton.setContentDescription(Lang.getString(R.string.PhotoQuality));
+    photoQualityButton.setLayoutParams(new LinearLayout.LayoutParams(Screen.dp(56f), ViewGroup.LayoutParams.MATCH_PARENT));
+    photoQualityButton.setVisibility(stack.getCurrent().getType() == MediaItem.TYPE_GALLERY_PHOTO ? View.VISIBLE : View.GONE);
+    editButtons.addView(photoQualityButton);
 
     /*if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
       editWrap.setOutlineProvider(new android.view.ViewOutlineProvider() {

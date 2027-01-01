@@ -94,6 +94,7 @@ import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.ui.HashtagController;
 import org.thunderdog.challegram.ui.ShareController;
 import org.thunderdog.challegram.unsorted.AppContext;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.util.CustomTypefaceSpan;
 import org.thunderdog.challegram.util.Permissions;
 import org.thunderdog.challegram.util.text.Letters;
@@ -7078,7 +7079,7 @@ public class TD {
     } else {
       return (asFiles && PhotoGenerationInfo.isEmpty(file)) ?
         TD.createInputFile(file.getFilePath()) :
-        PhotoGenerationInfo.newFile(file);
+        MediaQuality.forMessage(PhotoGenerationInfo.newFile(file));
     }
   }
 
@@ -7137,7 +7138,7 @@ public class TD {
       if (asFiles && PhotoGenerationInfo.isEmpty(file)) {
         inputFile = TD.createInputFile(file.getFilePath());
       } else {
-        inputFile = PhotoGenerationInfo.newFile(file);
+        inputFile = MediaQuality.forMessage(PhotoGenerationInfo.newFile(file));
       }
 
       TdApi.FormattedText caption = file.getCaption(true, !disableMarkdown);

@@ -93,6 +93,7 @@ class Account(
   fun announceSelf() {
     emit(TdApi.UpdateOption("my_id", TdApi.OptionValueInteger(me.id)))
     emit(TdApi.UpdateOption("my_address", TdApi.OptionValueString(me.jid)))
+    store.option(UPLOAD_LIMIT)?.toLongOrNull()?.let { emit(TdApi.UpdateOption("upload_size_max", TdApi.OptionValueInteger(it))) }
     announceUser(me)
   }
 
@@ -271,6 +272,13 @@ class Account(
       nextPassword = null
       reply(if (error == null) TdApi.Ok() else invalid(error))
     })
+  }
+
+  override fun onUploadLimit(bytes: Long) {
+    // Зашифрований файл трохи більший за початковий
+    val limit = if (bytes > 0) maxOf(1L, bytes - SealedFile.TAG) else 0L
+    store.setOption(UPLOAD_LIMIT, limit.toString())
+    emit(TdApi.UpdateOption("upload_size_max", TdApi.OptionValueInteger(limit)))
   }
 
   override fun onGuard(guard: Guard, method: String) {
@@ -2410,6 +2418,7 @@ class Account(
     private const val SHOW_CONTACTS = "show_contacts"
     private const val AVATAR_OPEN = "avatar_open"
     private const val GUARD = "guard"
+    private const val UPLOAD_LIMIT = "upload_limit"
     private const val NEXT_PASSWORD = "next_password"
     private const val SIGN_IN_METHOD = "sign_in_method"
     private const val ARCHIVE_LAST = "archive_last"

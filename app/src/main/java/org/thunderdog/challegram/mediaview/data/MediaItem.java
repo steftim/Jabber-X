@@ -54,6 +54,7 @@ import org.thunderdog.challegram.telegram.TdlibFilesManager;
 import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.TGMimeType;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.DrawableProvider;
 import org.thunderdog.challegram.util.MessageSourceProvider;
@@ -1820,7 +1821,7 @@ public class MediaItem implements MessageSourceProvider, InvalidateContentProvid
     if (type == TYPE_CHAT_PROFILE || type == TYPE_USER_PROFILE || (sourceChatId != 0 && ChatId.isSecret(sourceChatId))) {
       file = TD.createFileCopy(targetFile);
     } else if (type == TYPE_GALLERY_PHOTO) {
-      file = PhotoGenerationInfo.newFile(sourceGalleryFile);
+      file = MediaQuality.forMessage(PhotoGenerationInfo.newFile(sourceGalleryFile));
     } else {
       file = new TdApi.InputFileId(targetFile.id);
     }

@@ -40,6 +40,7 @@ import org.thunderdog.challegram.telegram.TdlibFilesManager;
 import org.thunderdog.challegram.telegram.TdlibManager;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.tool.UI;
+import org.thunderdog.challegram.unsorted.MediaQuality;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.v.CustomRecyclerView;
 import org.thunderdog.challegram.voip.annotation.DataSavingOption;
@@ -201,6 +202,10 @@ public class SettingsDataController extends RecyclerViewController<SettingsDataC
               break;
           }
           // Storage usage
+        } else if (itemId == R.id.btn_photoQuality) {
+          view.setData(MediaQuality.photoName());
+        } else if (itemId == R.id.btn_videoQuality) {
+          view.setData(MediaQuality.videoName());
         } else if (itemId == R.id.btn_storageUsage) {
           view.setData(storageStats != null ? storageStats.isEmpty() ? Lang.getString(R.string.StorageUsageHint) : storageStats.getTotalSizeEntry() : Lang.getString(R.string.Calculating));
           // Data usage
@@ -243,6 +248,13 @@ public class SettingsDataController extends RecyclerViewController<SettingsDataC
     } else {
       rawItems = new ListItem[] {
         new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_storageUsage, R.drawable.baseline_data_usage_24, R.string.StorageUsage),
+        new ListItem(ListItem.TYPE_SHADOW_BOTTOM),
+
+        new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.SentMediaQuality),
+        new ListItem(ListItem.TYPE_SHADOW_TOP),
+        new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_photoQuality, 0, R.string.PhotoQuality),
+        new ListItem(ListItem.TYPE_SEPARATOR_FULL),
+        new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_videoQuality, 0, R.string.VideoQuality),
         new ListItem(ListItem.TYPE_SHADOW_BOTTOM),
 
         new ListItem(ListItem.TYPE_SHADOW_TOP),
@@ -457,6 +469,10 @@ public class SettingsDataController extends RecyclerViewController<SettingsDataC
         }
         return true;
       });
+    } else if (id == R.id.btn_photoQuality) {
+      MediaQuality.choosePhoto(this, null, () -> adapter.updateValuedSettingById(R.id.btn_photoQuality));
+    } else if (id == R.id.btn_videoQuality) {
+      MediaQuality.chooseVideo(this, () -> adapter.updateValuedSettingById(R.id.btn_videoQuality));
     } else if (id == R.id.btn_storageUsage) {
       SettingsCacheController cacheController = new SettingsCacheController(context, tdlib);
       cacheController.setArguments(this);
