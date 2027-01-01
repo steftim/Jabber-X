@@ -634,6 +634,11 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       strings.append(R.string.PasscodeTitle);
     }
 
+    if (!isBot) {
+      ids.append(R.id.btn_profileNote);
+      strings.append(R.string.ProfileNote);
+    }
+
     if (TD.isContact(user)) {
       ids.append(R.id.more_btn_edit);
       strings.append(R.string.RenameContact);
@@ -757,6 +762,8 @@ public class ProfileController extends ViewController<ProfileController.Args> im
                 }
               });
             }
+          } else if (id == R.id.btn_profileNote) {
+            editNote();
           } else if (id == R.id.more_btn_delete) {
             tdlib.ui().deleteContact(this, user.id);
           }
@@ -1798,6 +1805,9 @@ public class ProfileController extends ViewController<ProfileController.Args> im
           } else {
             view.setName(TD.isBot(user) ? R.string.BotInfo : isUserMode() ? R.string.UserBio : R.string.Description);
           }
+        } else if (itemId == R.id.btn_profileNote) {
+          view.setText(noteWrapper);
+          view.setName(R.string.ProfileNote);
         } else if (itemId == R.id.btn_manageInviteLinks) {
           if (inviteLinksCount == -1) {
             view.setData(Lang.getString(R.string.LoadingInformation));
@@ -2348,8 +2358,69 @@ public class ProfileController extends ViewController<ProfileController.Args> im
 
   // User cells
 
-  private TextWrapper aboutWrapper;
+  private TextWrapper aboutWrapper, noteWrapper;
   private TdApi.FormattedText currentAbout;
+  private String currentNote = "";
+
+  // Нотатка про людину; з Homin (Blackflexxy, GPL-3.0)
+
+  private String noteText () {
+    return userFull != null && userFull.note != null ? userFull.note.text : "";
+  }
+
+  private boolean setNote () {
+    final String note = noteText();
+    if (note.equals(currentNote)) {
+      return false;
+    }
+    currentNote = note;
+    if (note.isEmpty()) {
+      noteWrapper = null;
+    } else {
+      noteWrapper = new TextWrapper(tdlib, new TdApi.FormattedText(note, new TdApi.TextEntity[0]), Paints.robotoStyleProvider(15f), TextColorSets.Regular.NORMAL, new TdlibUi.UrlOpenParameters().sourceChat(getChatId()), null);
+      noteWrapper.addTextFlags(Text.FLAG_CUSTOM_LONG_PRESS | (Lang.rtl() ? Text.FLAG_ALIGN_RIGHT : 0));
+      noteWrapper.prepare(getTextWidth(Screen.currentWidth()));
+    }
+    return true;
+  }
+
+  private ListItem newNoteItem () {
+    return new ListItem(ListItem.TYPE_INFO_MULTILINE, R.id.btn_profileNote, R.drawable.baseline_edit_24, R.string.ProfileNote);
+  }
+
+  private void checkNote () {
+    if (isEditing()) {
+      return;
+    }
+    final int foundIndex = baseAdapter.indexOfViewById(R.id.btn_profileNote);
+    final boolean isChanged = setNote();
+    if ((foundIndex != -1) == (noteWrapper != null)) {
+      if (isChanged) {
+        updateValuedItem(R.id.btn_profileNote);
+      }
+    } else if (foundIndex != -1) {
+      removeTopItem(foundIndex);
+    } else {
+      int index = 0;
+      for (int id : new int[] {R.id.btn_peer_id, R.id.btn_username, R.id.btn_birthdate, R.id.btn_description}) {
+        if (baseAdapter.indexOfViewById(id) != -1) {
+          index++;
+        }
+      }
+      addTopItem(newNoteItem(), index);
+    }
+  }
+
+  private void editNote () {
+    openInputAlert(Lang.getString(R.string.ProfileNote), Lang.getString(R.string.ProfileNoteHint), R.string.Done, R.string.Cancel, noteText(), (inputView, result) -> {
+      saveNote(result.trim());
+      return true;
+    }, true);
+  }
+
+  private void saveNote (String note) {
+    tdlib.client().send(new TdApi.SetUserNote(user.id, new TdApi.FormattedText(note, new TdApi.TextEntity[0])), tdlib.okHandler());
+  }
 
   private static int getTextWidth (int width) {
     return Math.max(0, width - Screen.dp(73f) - Screen.dp(17f));
@@ -2476,6 +2547,14 @@ public class ProfileController extends ViewController<ProfileController.Args> im
         items.add(newDescriptionItem());
         addedCount++;
       }
+      setNote();
+      if (noteWrapper != null) {
+        if (addedCount > 0) {
+          items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+        }
+        items.add(newNoteItem());
+        addedCount++;
+      }
     }
 
     if (!TD.isBot(user)) {
@@ -2527,6 +2606,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   private void addFullCells (TdApi.UserFullInfo userFull) {
     checkBirthdate();
     checkDescription();
+    checkNote();
     checkGroupsInCommon();
 
     /*if (userFull.commonChatCount > 0) {
@@ -2625,7 +2705,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     } else {
       baseAdapter.updateValuedSettingById(id);
     }
-    if (id == R.id.btn_description) {
+    if (id == R.id.btn_description || id == R.id.btn_profileNote) {
       onItemsHeightProbablyChanged(); // height probably changed
     }
   }
@@ -4861,6 +4941,19 @@ public class ProfileController extends ViewController<ProfileController.Args> im
           null
         );
       }
+    } else if (viewId == R.id.btn_profileNote) {
+      showOptions(null, new int[] {R.id.btn_profileNote, R.id.btn_messageCopy, R.id.btn_delete},
+        new String[] {Lang.getString(R.string.edit), Lang.getString(R.string.Copy), Lang.getString(R.string.Delete)}, new int[] {OptionColor.NORMAL, OptionColor.NORMAL, OptionColor.RED},
+        new int[] {R.drawable.baseline_edit_24, R.drawable.baseline_content_copy_24, R.drawable.baseline_delete_24}, (itemView, id) -> {
+          if (id == R.id.btn_profileNote) {
+            editNote();
+          } else if (id == R.id.btn_messageCopy) {
+            UI.copyText(noteText(), R.string.CopiedText);
+          } else if (id == R.id.btn_delete) {
+            saveNote("");
+          }
+          return true;
+        });
     } else if (viewId == R.id.btn_description) {
       if (canEditDescription() && !hasDescription()) {
         editDescription(false);
@@ -5464,6 +5557,12 @@ public class ProfileController extends ViewController<ProfileController.Args> im
             return Math.max(aboutWrapper.getHeight() + Screen.dp(21f + 13f) - Screen.dp(13f) + Screen.dp(12f) + Screen.dp(25), Screen.dp(76f));
           }
           return Screen.dp(76f);
+        } else if (itemId == R.id.btn_profileNote) {
+          if (noteWrapper != null) {
+            noteWrapper.get(getTextWidth(width));
+            return Math.max(noteWrapper.getHeight() + Screen.dp(21f + 13f) - Screen.dp(13f) + Screen.dp(12f) + Screen.dp(25), Screen.dp(76f));
+          }
+          return Screen.dp(76f);
         }
         throw new UnsupportedOperationException();
       }
@@ -5587,7 +5686,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   }
 
   private void onGlobalHeightChanged () {
-    if (baseAdapter.indexOfViewById(R.id.btn_description) != -1 || baseAdapter.indexOfViewById(R.id.description) != -1) {
+    if (baseAdapter.indexOfViewById(R.id.btn_description) != -1 || baseAdapter.indexOfViewById(R.id.btn_profileNote) != -1 || baseAdapter.indexOfViewById(R.id.description) != -1) {
       onItemsHeightProbablyChanged();
     }
     baseRecyclerView.invalidateItemDecorations();
@@ -6274,6 +6373,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
         checkUserButtons();
         checkGroupsInCommon();
         checkDescription();
+        checkNote();
         if (mode == Mode.EDIT_BOT_USER) {
           updateValuedItem(R.id.btn_botDescription);
         }
@@ -6793,6 +6893,9 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   @Override
   protected void handleLanguageDirectionChange () {
     super.handleLanguageDirectionChange();
+    if (noteWrapper != null) {
+      noteWrapper.setTextFlagEnabled(Text.FLAG_ALIGN_RIGHT, Lang.rtl());
+    }
     if (aboutWrapper != null) {
       aboutWrapper.setTextFlagEnabled(Text.FLAG_ALIGN_RIGHT, Lang.rtl());
       if (baseAdapter != null)

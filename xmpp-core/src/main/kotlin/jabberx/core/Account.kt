@@ -2298,6 +2298,11 @@ class Account(
       if (!q.isEnabled) dropFiles(store.forgetKept(0, 0))
       showKeeping(); TdApi.Ok()
     }
+    // Сервер місця для нотаток не має, тож вони лише на цьому пристрої
+    is TdApi.SetUserNote -> store.peer(q.userId)?.let { p ->
+      store.setOption(NOTE + p.id, q.note?.text.orEmpty().trim())
+      emit(TdApi.UpdateUserFullInfo(p.id, fullInfo(p))); TdApi.Ok()
+    } ?: notFound
     is GetKeptMessages -> kept(q)
     is ForgetKeptMessages -> { if (q.id != 0) dropFiles(store.forgetKept(0, q.id)); TdApi.Ok() }
     is GetBackupSchedule -> backupSchedule()
@@ -2382,6 +2387,7 @@ class Account(
 
   private fun fullInfo(p: PeerRow) = TdApi.UserFullInfo().apply {
     bio = plain(p.jid)
+    store.option(NOTE + p.id)?.ifEmpty { null }?.let { note = plain(it) }
     blockList = blockList(p)
     canBeCalled = p.inRoster && p.kind == Store.PERSON && p.id != me.id
     photo = chatPhoto(p)
@@ -2486,6 +2492,7 @@ class Account(
     private const val AVATAR_OPEN = "avatar_open"
     private const val GUARD = "guard"
     private const val UPLOAD_LIMIT = "upload_limit"
+    private const val NOTE = "note:"
     private const val KEEP_MESSAGES = "keep_messages"
     private const val BACKUP_SCHEDULE = "backup_schedule"
     private const val BACKUP_PASSWORD = "backup_password"

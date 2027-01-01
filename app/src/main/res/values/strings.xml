@@ -6287,4 +6287,6 @@
   <string name="KeptNone">Nothing has been kept yet.</string>
   <string name="KeptDeleted">deleted %1$s</string>
   <string name="KeptEdited">edited %1$s</string>
+  <string name="ProfileNote">Note</string>
+  <string name="ProfileNoteHint">Only you will see it, on this device</string>
 </resources>

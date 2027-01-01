@@ -414,6 +414,13 @@ class AccountTest {
     for (m in all.filter { it.isOutgoing }) assertEquals(text(m).replace("відповідь ", "").toInt() - 1, text(byId[(m.replyTo as TdApi.MessageReplyToMessage).messageId]!!).replace("питання ", "").toInt())
   }
 
+  @Test fun noteStaysWithPerson() {
+    signIn(); roster(BOB); val c = chat(BOB); fun note() = (request(TdApi.GetUserFullInfo(c.id)) as TdApi.UserFullInfo).note?.text
+    request(TdApi.SetUserNote(c.id, TdApi.FormattedText(" сусід ", emptyArray()))); assertEquals("сусід", note()); assertEquals("сусід", seen<TdApi.UpdateUserFullInfo>().last().userFullInfo.note!!.text)
+    request(TdApi.Close()); open(); assertEquals("сусід", note())
+    request(TdApi.SetUserNote(c.id, TdApi.FormattedText("", emptyArray()))); assertNull(note())
+  }
+
   @Test fun deletedAndEditedCanBeKept() {
     signIn(); roster(BOB); val c = chat(BOB); fun kept(message: Long = 0) = (request(GetKeptMessages(c.id, message)) as KeptMessages).messages.map { it.text to it.isDeleted }
     receive(BOB, "1", "до ввімкнення"); act(action(retracts = "1", id = "r1")); assertEquals(0, kept().size)

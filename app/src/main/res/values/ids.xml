@@ -1527,4 +1527,5 @@
   <item type="id" name="btn_keptMessages" />
   <item type="id" name="btn_keepMessages" />
   <item type="id" name="btn_messageVersions" />
+  <item type="id" name="btn_profileNote" />
 </resources>

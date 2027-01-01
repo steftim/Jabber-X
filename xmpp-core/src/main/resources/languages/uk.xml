@@ -2424,4 +2424,6 @@
   <string name="KeptNone">Ще нічого не збережено.</string>
   <string name="KeptDeleted">видалено %1$s</string>
   <string name="KeptEdited">виправлено %1$s</string>
+  <string name="ProfileNote">Нотатка</string>
+  <string name="ProfileNoteHint">Її бачитимете лише ви, на цьому пристрої</string>
 </resources>
