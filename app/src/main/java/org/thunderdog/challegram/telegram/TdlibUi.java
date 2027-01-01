@@ -138,6 +138,7 @@ import org.thunderdog.challegram.ui.camera.CameraController;
 import org.thunderdog.challegram.unsorted.Passcode;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.CustomTypefaceSpan;
+import org.thunderdog.challegram.util.FeatureAvailability;
 import org.thunderdog.challegram.util.HapticMenuHelper;
 import org.thunderdog.challegram.util.LocalNetwork;
 import org.thunderdog.challegram.util.OptionDelegate;
@@ -7531,7 +7532,7 @@ public class TdlibUi extends Handler {
 
   public List<HapticMenuHelper.MenuItem> fillDefaultHapticMenu (long chatId, boolean isEdit, boolean canToggleMarkdown, boolean canSendWithoutSound, boolean isForward) {
     List<HapticMenuHelper.MenuItem> items = new ArrayList<>();
-    if (!isEdit && !ChatId.isSecret(chatId)) {
+    if (FeatureAvailability.Released.SCHEDULED_MESSAGES && !isEdit && !ChatId.isSecret(chatId)) {
       if (tdlib.isSelfChat(chatId)) {
         items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendScheduled, Lang.getString(R.string.SendReminder), R.drawable.baseline_date_range_24).bindTutorialFlag(Settings.TUTORIAL_SET_REMINDER));
       } else {

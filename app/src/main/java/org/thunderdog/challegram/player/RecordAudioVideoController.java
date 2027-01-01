@@ -1611,7 +1611,7 @@ public class RecordAudioVideoController implements
   }
 
   private boolean canSendSelfDestructMessages () {
-    return tdlib.selfChatId() != targetChatId && ChatId.isUserChat(targetChatId);
+    return false; // Nothing in XMPP makes the other side forget the recording
   }
 
 

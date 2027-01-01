@@ -98,6 +98,7 @@ import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.unsorted.AppContext;
 import org.thunderdog.challegram.unsorted.Settings;
+import org.thunderdog.challegram.util.FeatureAvailability;
 import org.thunderdog.challegram.util.HapticMenuHelper;
 import org.thunderdog.challegram.util.StringList;
 import org.thunderdog.challegram.util.text.Text;
@@ -1189,7 +1190,8 @@ public class ShareController extends TelegramViewController<ShareController.Args
         }
         if (!hasSecretChats) {
           items = new ArrayList<>(2);
-          items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendScheduled, Lang.getString(R.string.SendSchedule), R.drawable.baseline_date_range_24));
+          if (FeatureAvailability.Released.SCHEDULED_MESSAGES)
+            items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendScheduled, Lang.getString(R.string.SendSchedule), R.drawable.baseline_date_range_24));
           if (!forceSendWithoutSound) {
             items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendNoSound, Lang.getString(R.string.SendNoSound), R.drawable.baseline_notifications_off_24));
           }
