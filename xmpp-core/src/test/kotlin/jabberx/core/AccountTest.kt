@@ -1318,6 +1318,11 @@ class AccountTest {
     assertEquals(0, savedGifs().size)
   }
 
+  @Test fun gifSentAsFilePlays() {
+    signIn(); val c = chat(BOB)
+    assertTrue(sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("a.gif").path))).content is TdApi.MessageAnimation)
+  }
+
   @Test fun generatedPhotoWaitsForInterface() {
     signIn(); val c = chat("bob@example.org")
     val m = sendFile(c.id, TdApi.InputMessagePhoto().apply { photo = TdApi.InputPhoto().apply { photo = TdApi.InputFileGenerated("/x/a.png", "photo0,,,1", 0); width = 40; height = 30 } })

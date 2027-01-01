@@ -114,7 +114,8 @@ public class GifGenerationInfo extends GenerationInfo {
   }
 
   public static boolean canEncode () {
-    return GifConverter.canEncodeSticker() || Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP;
+    // Nobody in XMPP converts an MP4 back: other apps would show a GIF as a plain video
+    return false;
   }
 
   @Nullable

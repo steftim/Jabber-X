@@ -1795,7 +1795,7 @@ public class InputView extends NoClipEditText implements InlineSearchContext.Cal
           }
           final TdApi.InputMessageContent content, fallback;
           if (isAnimation) {
-            TdApi.InputFileGenerated generated = TD.newGeneratedFile(null, path, 0, timestamp);
+            TdApi.InputFileGenerated generated = TD.newGeneratedFile("animation.gif", path, 0, timestamp);
             TdApi.InputMessageContent animation = tdlib.filegen().createThumbnail(
               new TdApi.InputMessageAnimation(new TdApi.InputAnimation(generated, null, null, 0,
                 imageWidth, imageHeight), null, false, false),

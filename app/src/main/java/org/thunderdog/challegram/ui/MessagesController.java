@@ -10813,8 +10813,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
           final int width = size[0];
           final int height = size[1];
 
+          final boolean isGif = PhotoGenerationInfo.isEmpty(file) && U.isAnimatedGIF(file.getFilePath());
           final TdApi.InputFile inputFile;
-          if (asFiles && PhotoGenerationInfo.isEmpty(file)) {
+          if (isGif || (asFiles && PhotoGenerationInfo.isEmpty(file))) {
             inputFile = TD.createInputFile(file.getFilePath());
           } else {
             inputFile = MediaQuality.forMessage(PhotoGenerationInfo.newFile(file));
@@ -10822,7 +10823,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
           TdApi.FormattedText caption = file.getCaption(true, !disableMarkdown);
 
-          if (asFiles) {
+          if (isGif) {
+            content = new TdApi.InputMessageAnimation(new TdApi.InputAnimation(inputFile, null, null, 0, width, height), caption, showCaptionAboveMedia, hasSpoiler);
+          } else if (asFiles) {
             content = tdlib.filegen().createThumbnail(new TdApi.InputMessageDocument(new TdApi.InputDocument(inputFile, null, false), caption), isSecretChat);
           } else {
             content = tdlib.filegen().createThumbnail(new TdApi.InputMessagePhoto(new TdApi.InputPhoto(inputFile, null, null, null, width, height), caption, showCaptionAboveMedia, file.getSelfDestructType(), hasSpoiler), isSecretChat);

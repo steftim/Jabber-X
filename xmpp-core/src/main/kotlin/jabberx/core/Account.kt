@@ -752,7 +752,8 @@ class Account(
       }
       is TdApi.InputMessageDocument -> {
         val f = files.input(content.document.document) ?: return null
-        media = Media(Media.Kind.FILE, f.id)
+        // Вибраний як файл GIF усе одно грає: інакше в нас він виглядав би не так, як у співрозмовника
+        media = Media(if (f.mime == Gifs.GIF && !content.document.disableContentTypeDetection) Media.Kind.ANIMATION else Media.Kind.FILE, f.id)
         caption = content.caption
       }
       else -> return null

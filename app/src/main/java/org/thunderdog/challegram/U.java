@@ -141,6 +141,7 @@ import org.thunderdog.challegram.util.text.TextReplacementSpan;
 import org.thunderdog.challegram.util.text.bidi.BiDiUtils;
 import org.thunderdog.challegram.widget.NoScrollTextView;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -2930,6 +2931,17 @@ public class U {
       throw new EOFException();
     }
     return value;
+  }
+
+  public static boolean isAnimatedGIF (String path) {
+    if (StringUtils.isEmpty(path)) {
+      return false;
+    }
+    try (InputStream in = path.startsWith("content://") ? UI.getContext().getContentResolver().openInputStream(Uri.parse(path)) : new FileInputStream(path)) {
+      return in != null && isAnimatedGIF(new BufferedInputStream(in));
+    } catch (Throwable ignored) { // Not a GIF
+      return false;
+    }
   }
 
   public static boolean isAnimatedGIF (InputStream in) throws IOException {
