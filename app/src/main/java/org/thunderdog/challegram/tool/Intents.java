@@ -842,14 +842,18 @@ public class Intents {
     return false;
   }
 
+  /**
+   * Always updates the extras of the previous intent: otherwise buttons of the second notification from a chat
+   * would get message identifiers of the first one and do nothing. Other apps still can't change an immutable intent.
+   */
   public static int mutabilityFlags (boolean isMutable) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      return isMutable ? PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT : PendingIntent.FLAG_IMMUTABLE;
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      return isMutable ? PendingIntent.FLAG_UPDATE_CURRENT : PendingIntent.FLAG_IMMUTABLE;
-    } else {
-      return isMutable ? PendingIntent.FLAG_UPDATE_CURRENT : 0;
+    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+    if (!isMutable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      flags |= PendingIntent.FLAG_IMMUTABLE;
+    } else if (isMutable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      flags |= PendingIntent.FLAG_MUTABLE;
     }
+    return flags;
   }
 
   /**
