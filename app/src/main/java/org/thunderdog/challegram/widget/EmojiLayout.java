@@ -84,8 +84,6 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
 
     default void onDeleteEmoji () {}
 
-    default void onSearchRequested (EmojiLayout layout, boolean areStickers) {}
-
     default long getOutputChatId () { return 0; }
 
     default void onSectionSwitched (EmojiLayout layout, @EmojiMediaType int section, @EmojiMediaType int prevSection) { }
@@ -684,12 +682,6 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
           }
           break;
         }
-        case 1: {
-          if (listener != null) {
-            listener.onSearchRequested(this, false);
-          }
-          break;
-        }
       }
     } else if (viewId == R.id.btn_section) {
       EmojiSection section = ((EmojiSectionView) v).getSection();
@@ -729,10 +721,7 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
           case 1: {
             ViewController<?> c = adapter.getCachedItem(1);
             if (c != null) {
-              boolean shownGifs = ((EmojiMediaListController) c).showGIFs();
-              if (!shownGifs && listener != null) {
-                listener.onSearchRequested(this, false);
-              }
+              ((EmojiMediaListController) c).showGIFs();
             }
             break;
           }
@@ -1058,11 +1047,8 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
     return listener != null && !listener.isEmojiInputEmpty();
   }
 
-  private boolean noInlineSearch;
-
-  public void setNoInlineSearch () {
-    noInlineSearch = true;
-  }
+  // There are no inline bots in XMPP to look for GIFs with
+  private final boolean noInlineSearch = true;
 
   private boolean hasRightButton () {
     ViewController<?> c = adapter.getCachedItem(1);

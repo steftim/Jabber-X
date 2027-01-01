@@ -2433,4 +2433,5 @@
   <string name="ClearDownloads">Очистити список</string>
   <string name="ClearDownloadsHint">Самі файли залишаться на пристрої.</string>
   <string name="UnlockToAct">Нічого не зроблено: спершу розблокуйте застосунок</string>
+  <string name="SavedGifsHint">Збережених GIF ще немає.\nВідкрийте GIF у чаті й виберіть у меню «Зберегти GIF»: він лишиться тут, на цьому пристрої.</string>
 </resources>

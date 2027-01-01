@@ -6296,4 +6296,5 @@
   <string name="ClearDownloads">Clear the list</string>
   <string name="ClearDownloadsHint">The files themselves will stay on the device.</string>
   <string name="UnlockToAct">Nothing was done: unlock the app first</string>
+  <string name="SavedGifsHint">No saved GIFs yet.\nOpen a GIF in a chat and choose “Save GIF” in the menu: it will stay here, on this device.</string>
 </resources>

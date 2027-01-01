@@ -16,6 +16,8 @@ package org.thunderdog.challegram.ui;
 
 import android.content.Context;
 import android.graphics.Rect;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -50,6 +52,8 @@ import org.thunderdog.challegram.telegram.AnimationsListener;
 import org.thunderdog.challegram.telegram.EmojiMediaType;
 import org.thunderdog.challegram.telegram.StickersListener;
 import org.thunderdog.challegram.telegram.Tdlib;
+import org.thunderdog.challegram.theme.Theme;
+import org.thunderdog.challegram.tool.Fonts;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
@@ -59,6 +63,7 @@ import org.thunderdog.challegram.util.StringList;
 import org.thunderdog.challegram.v.NewFlowLayoutManager;
 import org.thunderdog.challegram.widget.EmojiLayout;
 import org.thunderdog.challegram.widget.ForceTouchView;
+import org.thunderdog.challegram.widget.NoScrollTextView;
 import org.thunderdog.challegram.widget.emoji.EmojiLayoutRecyclerController;
 import org.thunderdog.challegram.widget.emoji.EmojiLayoutSectionPager;
 import org.thunderdog.challegram.widget.emoji.EmojiLayoutTrendingController;
@@ -160,6 +165,8 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
   private MediaStickersAdapter trendingAdapter;
   private MediaGifsAdapter gifsAdapter;
   private RecyclerView gifsView;
+  private FrameLayoutFix gifsWrap;
+  private TextView gifsHint;
 
   @Override
   protected View onCreateView (Context context) {
@@ -215,7 +222,7 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
           return trendingSetsController.recyclerView;
         } else if (section == SECTION_GIFS) {
           initGIFs();
-          return gifsView;
+          return gifsWrap;
         }
         return null;
       }
@@ -439,6 +446,28 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
         }
       });
       gifsView.setLayoutManager(manager);
+
+      gifsHint = new NoScrollTextView(context());
+      gifsHint.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+      gifsHint.setTypeface(Fonts.getRobotoRegular());
+      gifsHint.setGravity(Gravity.CENTER);
+      gifsHint.setText(Lang.getString(R.string.SavedGifsHint));
+      gifsHint.setTextColor(Theme.textDecentColor());
+      addThemeTextDecentColorListener(gifsHint);
+      gifsHint.setPadding(Screen.dp(32f), EmojiLayout.getHeaderSize(), Screen.dp(32f), 0);
+      gifsHint.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+      gifsWrap = new FrameLayoutFix(context());
+      gifsWrap.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+      gifsWrap.addView(gifsView);
+      gifsWrap.addView(gifsHint);
+      updateGIFsHint();
+    }
+  }
+
+  private void updateGIFsHint () {
+    if (gifsHint != null) {
+      gifsHint.setVisibility(gifs != null && gifs.isEmpty() ? View.VISIBLE : View.GONE);
     }
   }
 
@@ -462,9 +491,6 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
       c.showOptions(Lang.getString(R.string.RemoveGifConfirm), new int[]{R.id.btn_deleteGif, R.id.btn_cancel}, new String[]{Lang.getString(R.string.Delete), Lang.getString(R.string.Cancel)}, new int[]{OptionColor.RED, OptionColor.NORMAL}, new int[] {R.drawable.baseline_delete_24, R.drawable.baseline_cancel_24}, (itemView, id) -> {
         if (id == R.id.btn_deleteGif) {
           gifsAdapter.removeSavedGif(animation.animation.id);
-          if (gifsAdapter.getItemCount() == 0) {
-            showStickers();
-          }
           tdlib.send(new TdApi.RemoveSavedAnimation(new TdApi.InputFileId(animation.animation.id)), tdlib.typedOkHandler());
         }
         return true;
@@ -1447,9 +1473,7 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
   @Override
   public void onSavedAnimationsUpdated (int[] animationIds) {
     runOnUiThreadOptional(() -> {
-      if (gifsView != null) {
-        loadGIFs();
-      }
+      loadGIFs();
     });
   }
 
@@ -1485,9 +1509,7 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
     this.loadingGIFs = false;
     this.gifs = gifs;
     gifsAdapter.setGIFs(gifs);
-    if (gifs.isEmpty() && contentView.getCurrentSection() == SECTION_GIFS) {
-      showStickers();
-    }
+    updateGIFsHint();
     tdlib.listeners().subscribeForAnimationsUpdates(this);
   }
 
@@ -1505,7 +1527,7 @@ public class EmojiMediaListController extends ViewController<EmojiLayout> implem
   }
 
   public boolean showGIFs () {
-    if (contentView.canChangeSection() && gifs != null && !gifs.isEmpty()) {
+    if (contentView.canChangeSection()) {
       initGIFs();
       return contentView.changeSection(SECTION_GIFS, true, -1);
     }

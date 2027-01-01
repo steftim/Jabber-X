@@ -3135,11 +3135,6 @@ public class ShareController extends TelegramViewController<ShareController.Args
     return inputView.getText().length() == 0;
   }
 
-  @Override
-  public void onSearchRequested (EmojiLayout layout, boolean areStickers) {
-
-  }
-
   // Settings
 
   private String getExportMimeType (TdApi.Message message) {

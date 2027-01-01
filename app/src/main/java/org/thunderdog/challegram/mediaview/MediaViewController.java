@@ -697,9 +697,6 @@ public class MediaViewController extends ViewController<MediaViewController.Args
     }
   }
 
-  @Override
-  public void onSearchRequested (EmojiLayout layout, boolean areStickers) { }
-
 
   private float getKeyboardOffset () {
     return keyboardFrameLayout != null ? keyboardFrameLayout.getLayoutTranslationOffset() : 0f;
