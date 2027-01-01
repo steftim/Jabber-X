@@ -2394,4 +2394,10 @@
   <string name="XmppSignInInfo">Захищений вхід означає, що сервер перевіряє пароль, не бачачи його. Якщо назва закінчується на «PLUS», вхід ще й прив'язано саме до цього з'єднання, тож ним не скористається ніхто посередині. Якщо захист один раз спрацював, без нього застосунок уже не ввійде.</string>
   <string name="XmppSignInLostInfo">Сервер більше не пропонує захисту, який був раніше. Можливо, хтось перехоплює з'єднання, тому застосунок не з'єднується. Продовжуйте, лише якщо знаєте, що налаштування сервера змінили.</string>
   <string name="XmppSignInAllow">Дозволити</string>
+  <string name="XmppChangePassword">Змінити пароль</string>
+  <string name="XmppCurrentPassword">Чинний пароль</string>
+  <string name="XmppNewPassword">Новий пароль</string>
+  <string name="XmppNewPasswordHint">Щонайменше 8 символів</string>
+  <string name="XmppPasswordChanged">Пароль змінено</string>
+  <string name="XmppPassword">Пароль</string>
 </resources>

@@ -186,6 +186,9 @@ class Account(
     isConnecting = false
     attempt = 0
     reportedProblem = null
+    // Вхід відбувся, тож збережений пароль правильний, а другий більше не потрібен
+    if (nextPassword != null) nextPassword = null
+    triedNext = false
     publishConnection()
     transport?.setActive(isAppOnline)
     if (!resumed) refusedAvatars.clear()
@@ -210,7 +213,14 @@ class Account(
     afterSync.toList().also { afterSync.clear() }.forEach { it() }
     publishConnection()
     when (failure) {
+      is ConnectFailure.BadCredentials if (nextPassword != null && !triedNext) -> {
+        // Відповідь на зміну пароля загубилася: діє один із двох
+        triedNext = true
+        swapPasswords()
+        CoreThread.post { connect() }
+      }
       is ConnectFailure.BadCredentials -> {
+        if (triedNext) { swapPasswords(); triedNext = false }
         report("password", "The server rejected the password for ${row.jid}. Log out and log in again with the new password.")
         reconnectLater(300.0)
       }
@@ -224,6 +234,43 @@ class Account(
       }
       else -> reconnectLater()
     }
+  }
+
+  /** Новий пароль, про який сервер ще не відповів. */
+  private var nextPassword: String?
+    get() = store.option(NEXT_PASSWORD)?.ifEmpty { null }?.let { Core.vault.decrypt(Base64.decode(it, Base64.NO_WRAP)) }
+    set(value) = store.setOption(NEXT_PASSWORD, value?.let { Base64.encodeToString(Core.vault.encrypt(it), Base64.NO_WRAP) }.orEmpty())
+  private var triedNext = false
+
+  private fun savePassword(password: String) {
+    val a = store.account()!!
+    store.saveAccount(AccountRow(a.jid, Core.vault.encrypt(password), a.host, a.port, a.certificate, a.resource))
+    transport?.usePassword(password)
+  }
+
+  private fun swapPasswords() {
+    val next = nextPassword ?: return
+    nextPassword = Core.vault.decrypt(store.account()!!.password)
+    savePassword(next)
+  }
+
+  private fun changePassword(q: ChangePassword, reply: (TdApi.Object) -> Unit) {
+    when {
+      q.current != Core.vault.decrypt(store.account()!!.password) -> return reply(invalid("Wrong current password"))
+      q.new.isEmpty() || q.new == q.current -> return reply(invalid("The new password must differ from the current one"))
+      !isConnected -> return reply(invalid("No connection"))
+    }
+    // Обидва зберігаються, доки невідомо, який діє: так обліковий запис не загубиться за жодного збігу
+    nextPassword = q.new
+    transport!!.changePassword(q.new, later2 { error, isUnknown ->
+      if (isUnknown) {
+        transport?.drop()
+        return@later2 reply(invalid("The server didn’t answer. The app will find out which password is right when it connects again."))
+      }
+      if (error == null) savePassword(q.new)
+      nextPassword = null
+      reply(if (error == null) TdApi.Ok() else invalid(error))
+    })
   }
 
   override fun onGuard(guard: Guard, method: String) {
@@ -1876,6 +1923,7 @@ class Account(
     }
     when (q) {
       is TdApi.GetChatHistory -> history(q, reply)
+      is ChangePassword -> changePassword(q, reply)
       is TdApi.SetMessageSenderBlockList -> setBlocked(q, reply)
       is OpenJid -> openJid(q, reply)
       is TdApi.SearchPublicChats -> groups.search(q.query.orEmpty()) { ids -> reply(TdApi.Chats(ids.size, ids.toLongArray())) }
@@ -2361,6 +2409,7 @@ class Account(
     private const val SHOW_CONTACTS = "show_contacts"
     private const val AVATAR_OPEN = "avatar_open"
     private const val GUARD = "guard"
+    private const val NEXT_PASSWORD = "next_password"
     private const val SIGN_IN_METHOD = "sign_in_method"
     private const val ARCHIVE_LAST = "archive_last"
     private const val ARCHIVE_TIME = "archive_time"

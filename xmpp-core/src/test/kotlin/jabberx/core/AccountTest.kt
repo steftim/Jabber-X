@@ -51,10 +51,18 @@ class AccountTest {
     val approved = CopyOnWriteArrayList<String>()
     val added = CopyOnWriteArrayList<String>()
     override fun resetGuard() { isProtected = true }
+    private var password = credentials.password
+    override fun usePassword(password: String) { this.password = password }
+    override fun changePassword(password: String, done: (String?, Boolean) -> Unit) = when (password) {
+      "refused!" -> done("policy-violation", false)
+      "lost-new" -> { serverPassword = password; done(null, true) }
+      "lost-old" -> done(null, true)
+      else -> { serverPassword = password; this.password = password; done(null, false) }
+    }
     override fun connect() = when {
       !isProtected -> listener.onOffline(ConnectFailure.Unprotected)
       credentials.password == "bound" && credentials.guard.rule == Guard.Rule.NEW -> listener.onOffline(ConnectFailure.BindingRefused)
-      credentials.password != "secret" -> listener.onOffline(ConnectFailure.BadCredentials)
+      password != serverPassword -> listener.onOffline(ConnectFailure.BadCredentials)
       credentials.certificate != "good" -> listener.onOffline(ConnectFailure.UntrustedCertificate("good"))
       else -> listener.onOnline(false)
     }
@@ -270,6 +278,7 @@ class AccountTest {
   private inline fun <reified T> seen() = updates.filterIsInstance<T>()
   /** Без шифрування: більшість перевірок стосується не його, а ключів у співрозмовників там немає. */
   @Volatile private var isProtected = true
+  @Volatile private var serverPassword = "secret"
   private fun signIn(password: String = "secret", certificate: String = "good") =
     signInEncrypted(password, certificate).also { request(SetEncryptByDefault(false)) }
   private fun signInEncrypted(password: String = "secret", certificate: String = "good") =
@@ -363,6 +372,19 @@ class AccountTest {
     assertEquals(Guard(true, Guard.Rule.REQUIRED), transport.credentials.guard)
     assertTrue((request(GetXmppSettings()) as XmppSettings).isProtectionLost); assertTrue(seen<TdApi.UpdateServiceNotification>().isNotEmpty())
     request(AllowUnprotectedSignIn()); assertFalse((request(GetXmppSettings()) as XmppSettings).isProtectionLost)
+  }
+
+  @Test fun passwordSurvivesLostAnswer() {
+    fun change(from: String, to: String) = request(ChangePassword(from, to))
+    fun isOnline() = seen<TdApi.UpdateConnectionState>().last().state is TdApi.ConnectionStateReady
+    fun restart(): Boolean { request(TdApi.Close()); open(); settle(); return isOnline() }
+    signIn(); assertTrue(change("wrong", "new-password") is TdApi.Error); assertTrue(change("secret", "refused!") is TdApi.Error); assertTrue(restart())
+    assertTrue(change("secret", "new-password") is TdApi.Ok); assertTrue(restart()); assertTrue(change("secret", "other") is TdApi.Error)
+    // Відповідь загубилася: пароль на сервері або новий, або старий
+    assertTrue(change("new-password", "lost-new") is TdApi.Error); assertTrue(restart()); assertTrue(change("lost-new", "lost-old") is TdApi.Error); assertTrue(restart())
+    assertTrue(change("lost-new", "secret") is TdApi.Ok)
+    // Змінили з іншого пристрою: жоден не підходить
+    serverPassword = "elsewhere"; assertFalse(restart()); assertTrue(seen<TdApi.UpdateServiceNotification>().isNotEmpty())
   }
 
   @Test fun blockedListLivesOnServer() {

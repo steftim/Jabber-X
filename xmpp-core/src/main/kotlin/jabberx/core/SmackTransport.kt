@@ -35,6 +35,7 @@ import org.jivesoftware.smackx.disco.ServiceDiscoveryManager
 import org.jivesoftware.smackx.disco.packet.DiscoverInfo
 import org.jivesoftware.smackx.hints.element.StoreHint
 import org.jivesoftware.smackx.httpfileupload.HttpFileUploadManager
+import org.jivesoftware.smackx.iqregister.AccountManager
 import org.jivesoftware.smackx.mam.element.MamElements
 import org.jivesoftware.smackx.mam.element.MamFinIQ
 import org.jivesoftware.smackx.mam.element.MamQueryIQ
@@ -54,6 +55,7 @@ import org.jivesoftware.smackx.xdata.packet.DataForm
 import org.jxmpp.jid.BareJid
 import org.jxmpp.jid.Jid
 import org.jxmpp.jid.impl.JidCreate
+import org.jxmpp.jid.parts.Resourcepart
 import org.jxmpp.util.XmppDateTime
 import org.jivesoftware.smack.iqrequest.AbstractIqRequestHandler
 import org.jivesoftware.smack.iqrequest.IQRequestHandler
@@ -168,7 +170,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val binding = connection.binding
     if (rule == Guard.Rule.REQUIRED && !binding.isUsed || guard.isScram && connection.mechanisms.none { it in Scram.NAMES || it in Scram.PLUS_NAMES }) throw Unprotected()
     try {
-      connection.login()
+      connection.login(ownJid.localpart.asUnescapedString(), password, Resourcepart.from(credentials.resource))
     } catch (e: SASLErrorException) {
       if (!binding.isTold || e.saslFailure.saslError in UNRELATED) throw e
       if (rule == Guard.Rule.NEW) throw BindingRefused()
@@ -183,6 +185,24 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     guard = Guard(guard.isScram || method.startsWith("SCRAM"), if (binding.isUsed) Guard.Rule.REQUIRED else if (rule == Guard.Rule.NEW) Guard.Rule.TRY else rule)
     listener.onGuard(guard, listOfNotNull(method, tls.socket?.session?.protocol?.let { if (tls.isDirect) "direct $it" else it }).joinToString(", "))
   }
+
+  @Volatile private var password = credentials.password
+
+  override fun usePassword(password: String) { this.password = password }
+
+  override fun changePassword(password: String, done: (error: String?, isUnknown: Boolean) -> Unit) = ask({
+    try {
+      AccountManager.getInstance(connection).changePassword(password)
+      this.password = password
+      done(null, false)
+    } catch (e: XMPPException.XMPPErrorException) {
+      done(e.stanzaError?.descriptiveText?.ifEmpty { null } ?: e.stanzaError?.condition?.toString() ?: "The server refused to change the password", false)
+    } catch (e: SmackException.NotConnectedException) {
+      done(null, true)
+    } catch (e: SmackException.NoResponseException) {
+      done(null, true)
+    }
+  }, { done(it, false) })
 
   override fun resetGuard() = run("resetGuard") { guard = Guard(rule = Guard.Rule.TRY) }
 

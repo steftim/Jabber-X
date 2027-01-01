@@ -201,6 +201,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     if (chatId() == 0) {
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_signInProtection, R.drawable.baseline_lock_24, R.string.XmppSignIn));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_changePassword, R.drawable.baseline_vpn_key_24, R.string.XmppChangePassword));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, settings != null && settings.isProtectionLost ? R.string.XmppSignInLostInfo : R.string.XmppSignInInfo));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
@@ -479,6 +481,31 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     }));
   }
 
+  // Пароль облікового запису
+
+  private void askNewPassword () {
+    askPassphrase(R.string.XmppCurrentPassword, R.string.XmppPassword, (inputView, current) -> {
+      if (current.isEmpty()) {
+        return false;
+      }
+      UI.post(() -> askPassphrase(R.string.XmppNewPassword, R.string.XmppNewPasswordHint, (newView, password) -> {
+        if (password.length() < MIN_PASSWORD) {
+          UI.showToast(R.string.XmppPgpBackupShort, android.widget.Toast.LENGTH_SHORT);
+          return false;
+        }
+        tdlib.send(new jabberx.core.ChangePassword(current, password), (result, error) -> UI.post(() -> {
+          if (error != null) {
+            UI.showError(error);
+          } else {
+            UI.showToast(R.string.XmppPasswordChanged, android.widget.Toast.LENGTH_LONG);
+          }
+        }));
+        return true;
+      }), 300);
+      return true;
+    });
+  }
+
   // OpenPGP
 
   private interface KeyReader {
@@ -662,6 +689,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       pickBackup();
     } else if (id == R.id.btn_backupExport) {
       askBackupExport();
+    } else if (id == R.id.btn_changePassword) {
+      askNewPassword();
     } else if (id == R.id.btn_signInProtection) {
       if (settings != null && settings.isProtectionLost) {
         openAlert(R.string.XmppSignIn, Lang.getString(R.string.XmppSignInLostInfo), Lang.getString(R.string.XmppSignInAllow), (dialog, which) -> {

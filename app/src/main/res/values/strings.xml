@@ -6257,4 +6257,10 @@
   <string name="XmppSignInInfo">When protected, the server checks the password without seeing it. If its name ends with “PLUS”, the sign-in is also tied to this very connection, so nobody in between can use it. Once it has worked, the app will not sign in without it.</string>
   <string name="XmppSignInLostInfo">The server no longer offers the protection it had before. Somebody may be intercepting the connection, so the app stays offline. Continue only if you know that the settings of the server were changed.</string>
   <string name="XmppSignInAllow">Allow</string>
+  <string name="XmppChangePassword">Change password</string>
+  <string name="XmppCurrentPassword">Current password</string>
+  <string name="XmppNewPassword">New password</string>
+  <string name="XmppNewPasswordHint">At least 8 characters</string>
+  <string name="XmppPasswordChanged">The password is changed</string>
+  <string name="XmppPassword">Password</string>
 </resources>

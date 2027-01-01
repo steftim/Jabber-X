@@ -213,6 +213,10 @@ interface Transport {
   fun connect()
   /** Людина погодилась увійти, навіть якщо колишнього захисту немає. */
   fun resetGuard()
+  /** Змінює пароль на сервері. [done]: текст відмови або null; null разом із isUnknown: відповіді не було, і невідомо, який пароль тепер діє. */
+  fun changePassword(password: String, done: (error: String?, isUnknown: Boolean) -> Unit)
+  /** З яким паролем входити надалі. */
+  fun usePassword(password: String)
   fun sendMessage(message: Outgoing)
   fun sendDelivered(to: String, stanzaId: String)
   fun sendDisplayed(to: String, stanzaId: String, isRoom: Boolean = false)

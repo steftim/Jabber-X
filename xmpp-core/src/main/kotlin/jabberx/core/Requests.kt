@@ -157,6 +157,12 @@ class XmppSettings(@JvmField val encryptByDefault: Boolean, /** Аватар в�
   override fun toString() = "XmppSettings { encryptByDefault = $encryptByDefault, isAvatarOpen = $isAvatarOpen }"
 }
 
+/** Змінює пароль облікового запису на сервері (XEP-0077). */
+class ChangePassword(@JvmField val current: String, @JvmField val new: String) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a78001f
+  override fun toString() = "ChangePassword { }"
+}
+
 /** Увійти, навіть якщо захисту, який був раніше, більше немає. */
 class AllowUnprotectedSignIn : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a78001e

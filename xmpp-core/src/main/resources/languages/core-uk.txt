@@ -96,3 +96,9 @@ The owner has not approved the subscription yet|Власник ще не схв�
 The post no longer exists|Цього допису вже немає
 News feeds have no photo|Стрічки новин не мають фото
 The server of %s no longer protects the sign-in the way it did before. Somebody may be intercepting the connection, so the app stays offline. If the settings of the server were changed on purpose, allow it in “Privacy and Security”.|Сервер облікового запису %s більше не захищає вхід так, як раніше. Можливо, хтось перехоплює з'єднання, тому застосунок не з'єднується. Якщо налаштування сервера змінили навмисно, дозвольте це в розділі «Приватність і безпека».
+Wrong current password|Неправильний чинний пароль
+The new password must differ from the current one|Новий пароль має відрізнятися від чинного
+The server didn’t answer. The app will find out which password is right when it connects again.|Сервер не відповів. Котрий пароль діє, застосунок з'ясує під час наступного з'єднання.
+The server refused to change the password|Сервер відмовився змінити пароль
+The server doesn’t support blocking|Сервер не вміє блокувати
+Everyone from %s is blocked|Заблоковано всіх із %s
