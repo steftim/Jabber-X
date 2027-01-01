@@ -176,7 +176,10 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     val invite = MUCUser.from(m)?.invite
     if (invite != null && m.from != null) {
       if (m.type != Message.Type.groupchat) {
-        listener.onInvitation(m.from.asBareJid().toString(), invite.from?.asBareJid()?.toString().orEmpty(), invite.reason.orEmpty(), MUCUser.from(m)?.password.orEmpty(), isDirect = false)
+        val room = m.from.asBareJid()
+        // Сервер може назвати запрошувача і його ніком у кімнаті
+        val from = invite.from?.let { if (it.asBareJid().equals(room)) it else it.asBareJid() }
+        listener.onInvitation(room.toString(), from?.toString().orEmpty(), invite.reason.orEmpty(), MUCUser.from(m)?.password.orEmpty(), isDirect = false)
       }
       return true
     }

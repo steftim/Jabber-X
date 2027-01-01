@@ -1761,6 +1761,27 @@ class AccountTest {
     assertTrue((chat("mallory@example.org").lastMessage!!.content as TdApi.MessageText).text.text.contains("spam@rooms"))
   }
 
+  @Test fun invitationThroughRoomIsShownButDoesNotJoin() {
+    signIn(); roster(BOB); val room = "new@rooms.example.org"
+    fun invite(from: String = BOB) { transport.listener.onInvitation(room, from, "заходь", "пароль", isDirect = false); settle() }
+    invite(); invite()
+    val c = request(TdApi.GetChat(seen<TdApi.UpdateNewChat>().last().chat.id)) as TdApi.Chat
+    assertEquals("new", c.title)
+    assertEquals(0, transport.joins.size)
+    assertTrue(c.positions.single().order > 0)
+    assertEquals("The server of this chat says that $BOB invites you here: заходь", (c.lastMessage!!.content as TdApi.MessageCustomServiceAction).text)
+    assertEquals("Повтор", 1, (request(TdApi.GetChatHistory(c.id, 0, 0, 50, false)) as TdApi.Messages).messages.size)
+    assertTrue(seen<TdApi.UpdateNotificationGroup>().isNotEmpty())
+    invite("$room/боб")
+    val last = (request(TdApi.GetChat(c.id)) as TdApi.Chat).lastMessage!!.content as TdApi.MessageCustomServiceAction
+    assertEquals("The server of this chat says that боб invites you here: заходь", last.text)
+    request(TdApi.JoinChat(c.id)); settle()
+    assertEquals(1, transport.joins.size)
+    invite("mallory@example.org")
+    assertEquals(1, transport.joins.size)
+    assertNull("Підроблене ім'я не створює чату", updates.filterIsInstance<TdApi.UpdateNewChat>().find { it.chat.title == "mallory" })
+  }
+
   @Test fun authorOfOldMessageIsNotWhoeverHasTheNickNow() {
     signIn(); val room = chat(ROOM).id
     fun author(id: String, time: Long?) = ChatMessage(ROOM, false, id, id, id, time ?: System.currentTimeMillis(), time != null, isRoom = true, nick = "bob", author = "carol@example.org").let { m ->

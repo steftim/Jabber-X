@@ -523,12 +523,11 @@ internal class Groups(private val a: Account) {
   }
 
   fun onInvitation(room: String, from: String, reason: String, password: String, isDirect: Boolean = true) {
-    // У опосередкованому запрошенні XEP-0045 поле invite.from не засвідчене відправником і може бути підроблене (SEC-01)
-    if (!isDirect) return
     val target = Address.normalize(room) ?: return
     if (target == a.me.jid) return
     // Запрошення не повинне затирати наявний особистий чат чи власний запис (SEC-12)
     if (store.peer(target)?.let { !it.isRoom && (it.inRoster || store.lastMessage(it.id) != null || it.id == a.me.id) } == true) return
+    if (!isDirect) return offer(target, from, reason, password)
     val inviter = a.peerFor(from.ifEmpty { return })
     if (inviter.isRoom || a.isBlocked(inviter) || idOf(target)?.let { store.room(it)!!.wanted } == true) return
     if (!inviter.inRoster) {
@@ -539,6 +538,21 @@ internal class Groups(private val a: Account) {
     val id = register(target, "", password)
     a.addService(id, "${a.displayName(inviter)} " + say(id, "added you to the group", "added you to the channel"), notify = true)
     join(id)
+  }
+
+  /**
+   * Опосередковане запрошення XEP-0045: справжній у ньому лише сервер кімнати, а ім'я того, хто запросив, може бути підроблене (SEC-01).
+   * Тому воно з'являється в чаті самої кімнати, а приєднується людина сама.
+   */
+  private fun offer(room: String, from: String, reason: String, password: String) {
+    val who = if (from == room) "" else from.removePrefix("$room/")
+    if (a.isBlocked(room) || from.isNotEmpty() && a.isBlocked(from) || idOf(room)?.let { store.room(it)!!.wanted } == true) return
+    val id = place(PublicRoom(room, ""))
+    val text = (if (who.isEmpty()) "You are invited here" else "The server of this chat says that $who invites you here") + (if (reason.isEmpty()) "" else ": $reason")
+    // Повторювати те саме можна без кінця
+    if (store.lastMessage(id)?.text == text) return
+    if (password.isNotEmpty()) store.setRoomPassword(id, password)
+    a.addService(id, text, notify = true)
   }
 
   /** Створює запис кімнати й чат, але ще не приєднується. */

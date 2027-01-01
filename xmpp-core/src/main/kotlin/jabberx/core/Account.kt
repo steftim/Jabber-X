@@ -462,7 +462,8 @@ class Account(
   /** Заблоковані адреси; домен блокує всіх на ньому. */
   private var blocked: Set<String> = store.blocked().toSet()
 
-  internal fun isBlocked(p: PeerRow) = !p.isRoom && (p.jid in blocked || p.jid.substringBefore('/').substringAfter('@') in blocked)
+  internal fun isBlocked(p: PeerRow) = !p.isRoom && isBlocked(p.jid)
+  internal fun isBlocked(jid: String) = jid in blocked || jid.substringBefore('/').substringAfter('@') in blocked
 
   private fun blockList(p: PeerRow) = if (isBlocked(p)) TdApi.BlockListMain() else null
 

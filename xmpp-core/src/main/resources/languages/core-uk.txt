@@ -103,3 +103,7 @@ The server refused to change the password|Сервер відмовився зм
 The server doesn’t support blocking|Сервер не вміє блокувати
 Everyone from %s is blocked|Заблоковано всіх із %s
 The scheduled copy of messages and keys wasn’t saved. Check the chosen folder in the settings.|Копію повідомлень і ключів за розкладом не збережено. Перевірте вибрану теку в налаштуваннях.
+You are invited here|Вас запрошують сюди
+You are invited here: %s|Вас запрошують сюди: %s
+The server of this chat says that %s invites you here|Сервер цього чату повідомляє, що вас запрошує %s
+The server of this chat says that %s invites you here: %s|Сервер цього чату повідомляє, що вас запрошує %s: %s
