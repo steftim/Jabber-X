@@ -37,7 +37,6 @@ object Config {
     "avutil"
   )
 
-  const val OPUS_DNN_WEIGHTS_ASSET = "opus_dnn_weights.bin"
 }
 
 data class PullRequest (
