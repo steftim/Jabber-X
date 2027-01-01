@@ -1035,7 +1035,7 @@
   <string name="XmppBackupExport">Зберегти копію</string>
   <string name="XmppBackupInfo">Щоб прочитати повідомлення, отримані до входу тут, створіть резервну копію в monocles chat або Conversations та імпортуйте її файл .ceb. Ключ OMEMO діє лише раз, тому вже прочитане іншим застосунком береться із самої копії, а її ключі відкривають те, що надійшло пізніше. Інший застосунок працюватиме, як і раніше.</string>
   <string name="XmppBackupPassword">Пароль копії</string>
-  <string name="XmppBackupPasswordHint">Зазвичай це пароль акаунта</string>
+  <string name="XmppBackupPasswordHint">Пароль або ключ відновлення</string>
   <string name="XmppBackupNewPassword">Пароль для захисту копії</string>
   <string name="XmppBackupReading">Триває імпорт. Це може забрати кілька хвилин…</string>
   <string name="XmppBackupSaving">Збереження…</string>

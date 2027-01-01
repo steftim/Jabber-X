@@ -4,13 +4,16 @@ import android.util.Base64
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
+import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.engines.AESEngine
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.generators.HKDFBytesGenerator
 import org.bouncycastle.crypto.io.CipherInputStream
 import org.bouncycastle.crypto.io.CipherOutputStream
 import org.bouncycastle.crypto.modes.GCMBlockCipher
 import org.bouncycastle.crypto.params.AEADParameters
 import org.bouncycastle.crypto.params.Argon2Parameters
+import org.bouncycastle.crypto.params.HKDFParameters
 import org.bouncycastle.crypto.params.KeyParameter
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -43,6 +46,8 @@ internal object Backup {
   /** Усе, крім самих повідомлень. */
   class Contents(val header: Header, val keys: Keys?, /** Адреси чатів та чи є вони групами. */ val chats: Map<String, Pair<String, Boolean>>)
 
+  private const val RECOVERY_KEY = 1
+
   private const val LEGACY = 2
   private const val ARGON = 4
   private const val RECOVERY = 5
@@ -56,11 +61,21 @@ internal object Backup {
     input.readUTF()
     val jid = input.readUTF()
     return Header(version, jid, input.readLong(), ByteArray(12).also(input::readFully), ByteArray(16).also(input::readFully)).also {
-      if (version == RECOVERY) throw IOException("Backups protected by a recovery key are not supported. Make one protected by the password of the account")
+      if (version == RECOVERY && input.readUnsignedByte() != RECOVERY_KEY) throw IOException("This backup is protected in an unknown way")
     }
   }
 
-  private fun key(version: Int, passphrase: String, salt: ByteArray): ByteArray {
+  /** Ключ відновлення monocles: 64 шістнадцяткові цифри; пропуски, дефіси й регістр не важать. */
+  private fun recoveryKey(text: String): ByteArray {
+    val digits = text.filterNot { it.isWhitespace() || it == '-' }.map { Character.digit(it, 16) }
+    if (digits.size != 64 || digits.any { it < 0 }) throw WrongPassphrase()
+    return ByteArray(32) { (digits[2 * it] shl 4 or digits[2 * it + 1]).toByte() }
+  }
+
+  private fun key(version: Int, passphrase: String, salt: ByteArray, jid: String): ByteArray {
+    if (version == RECOVERY) return ByteArray(32).also {
+      HKDFBytesGenerator(SHA256Digest()).apply { init(HKDFParameters(recoveryKey(passphrase), salt, "monocles-backup-v5\u0000$jid".toByteArray())) }.generateBytes(it, 0, it.size)
+    }
     // До версії 4 ключ виводили інакше
     if (version < ARGON) return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(PBEKeySpec(passphrase.toCharArray(), salt, 1024, 128)).encoded
     val generator = Argon2BytesGenerator()
@@ -81,7 +96,7 @@ internal object Backup {
   fun open(file: File, passphrase: String, own: String): Opened {
     val header = header(file)
     if (!header.jid.equals(own, true)) throw ForeignAccount(header.jid)
-    val key = key(header.version, passphrase, header.salt)
+    val key = key(header.version, passphrase, header.salt, header.jid)
     val chats = HashMap<String, Pair<String, Boolean>>()
     val preKeys = HashMap<Int, ByteArray>()
     val signed = HashMap<Int, ByteArray>()
@@ -154,7 +169,7 @@ internal object Backup {
       DataOutputStream(out).apply {
         writeInt(ARGON); writeUTF(APP); writeUTF(jid); writeLong(System.currentTimeMillis()); write(iv); write(salt); flush()
       }
-      JsonWriter(GZIPOutputStream(CipherOutputStream(out, cipher(true, key(ARGON, passphrase, salt), iv))).bufferedWriter()).use { json ->
+      JsonWriter(GZIPOutputStream(CipherOutputStream(out, cipher(true, key(ARGON, passphrase, salt, jid), iv))).bufferedWriter()).use { json ->
         json.beginArray()
         write { table, row ->
           json.beginObject().name("table").value(table).name("values").beginObject()

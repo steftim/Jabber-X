@@ -1585,7 +1585,7 @@
   <string name="XmppBackupExport">Save a copy</string>
   <string name="XmppBackupInfo">To read messages received before you signed in here, make a backup in monocles chat or Conversations and import its .ceb file. An OMEMO key works only once, so messages the other app has already read are taken from the backup itself, and its keys open what arrived later. The other app keeps working as before.</string>
   <string name="XmppBackupPassword">Password of the copy</string>
-  <string name="XmppBackupPasswordHint">Usually your account password</string>
+  <string name="XmppBackupPasswordHint">Password or recovery key</string>
   <string name="XmppBackupNewPassword">Password to protect the copy</string>
   <string name="XmppBackupReading">Importing. This may take a few minutes…</string>
   <string name="XmppBackupSaving">Saving…</string>

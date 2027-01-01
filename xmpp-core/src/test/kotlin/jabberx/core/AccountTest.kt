@@ -2153,6 +2153,20 @@ class AccountTest {
     assertEquals("щойно ще", old.keys.open(BOB, bob.keys.seal("щойно ще".toByteArray(), listOf(ME to old.keys.device))).let { (it as Opened.Text).text })
   }
 
+  @Test fun recoveryKeyOpensBackup() {
+    // Ключ і файл за тим самим правилом, що й у monocles: HKDF-SHA256 із сіллю файлу й адресою
+    val secret = ByteArray(32) { (it * 7).toByte() }; val salt = ByteArray(16) { 3 }; val iv = ByteArray(12) { 4 }
+    fun mac(k: ByteArray, d: ByteArray) = javax.crypto.Mac.getInstance("HmacSHA256").apply { init(javax.crypto.spec.SecretKeySpec(k, "HmacSHA256")) }.doFinal(d)
+    val key = mac(mac(salt, secret), "monocles-backup-v5\u0000$ME".toByteArray() + 1)
+    val zipped = java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write("[]".toByteArray()) } }.toByteArray()
+    val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply { init(1, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv)) }
+    val file = File(directory, "r.ceb")
+    java.io.DataOutputStream(file.outputStream()).use { it.writeInt(5); it.writeUTF("monocles"); it.writeUTF(ME); it.writeLong(1); it.write(iv); it.write(salt); it.writeByte(1); it.write(cipher.doFinal(zipped)) }
+    val text = PgpCrypto.hex(secret)
+    assertNull(Backup.open(file, text.chunked(4).joinToString(" ").uppercase(), ME).contents.keys)
+    for (wrong in listOf("пароль", text.drop(1), "0$text".take(64))) try { Backup.open(file, wrong, ME); fail() } catch (_: Backup.WrongPassphrase) { }
+  }
+
   @Test fun foreignOrDamagedBackupIsRefused() {
     val old = Device(ME, "old"); signIn(); old.keys.refill()
     assertEquals(400, (request(ImportBackup(oldBackup(old, BOB, "p", emptyList()).path, "p")) as TdApi.Error).code)

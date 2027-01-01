@@ -68,7 +68,7 @@ The backup can’t be saved|Не вдалося зберегти копію
 The backup is damaged|Копію пошкоджено
 This backup belongs to %s|Ця копія належить %s
 This is not a backup, or its version is not supported|Це не резервна копія, або її версія не підтримується
-Backups protected by a recovery key are not supported. Make one protected by the password of the account|Копії, захищені ключем відновлення, не підтримуються. Створіть копію, захищену паролем облікового запису
+This backup is protected in an unknown way|Цю копію захищено невідомим способом
 Too many folders|Забагато папок
 The folder needs a name|Папці потрібна назва
 Unread|Непрочитані
