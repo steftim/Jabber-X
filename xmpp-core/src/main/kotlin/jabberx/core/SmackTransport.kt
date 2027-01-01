@@ -333,7 +333,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val result = MamElements.MamResultExtension.from(message)
     if (result != null) {
       val archive = archived[result.queryId.orEmpty()] ?: return
-      if (archive.isFrom(message.from)) archive.results.add(result)
+      if (archive.isFrom(message.from) && archive.results.size < MAX_ARCHIVE_RESULTS) archive.results.add(result)
       return
     }
     val carbon = CarbonExtension.from(message)
@@ -359,8 +359,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     if (message.type != Message.Type.chat && message.type != Message.Type.normal) return null
     val outgoing = message.from == null || message.from.asBareJid().equals(ownJid)
     val other = (if (outgoing) message.to else message.from) ?: ownJid
-    // Особисте повідомлення учасникові кімнати адресують на його нік
-    val peer = if (MUCUser.from(message) != null) other else other.asBareJid()
+    // Особисте повідомлення учасникові кімнати адресують на його нік (лише для відомих кімнат або архіву, SEC-21)
+    val peer = if (MUCUser.from(message) != null && (archiveId.isNotEmpty() || forwardDelay != null || rooms.isJoined(other.asBareJid().toString()))) other else other.asBareJid()
     val extra = Annotations.read(message)
     val sealed = sealed(message)
     val attachment = if (sealed != null) null else Attachments.read(message, extra.body)
@@ -403,7 +403,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
     return ChatMessage(room, false, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
       delayed = stamp != null, displayedId = displayed, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
-      author = MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty(), attachment = attachment,
+      author = if (archiveId.isNotEmpty() || forwardDelay != null) MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty() else "", attachment = attachment,
       reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
       reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain,
       sealed = sealed, quoteRange = extra.quoteRange)
@@ -457,8 +457,11 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   }
 
   private object JingleProvider : IqProvider<IQ>() {
-    override fun parse(parser: XmlPullParser, initialDepth: Int, iqData: IqData, environment: XmlEnvironment?, context: JxmppContext?): IQ =
+    override fun parse(parser: XmlPullParser, initialDepth: Int, iqData: IqData, environment: XmlEnvironment?, context: JxmppContext?): IQ = try {
       JingleIq(StandardExtensionElementProvider.INSTANCE.parse(parser, initialDepth, environment, context))
+    } catch (_: StackOverflowError) {
+      JingleIq(null)
+    }
   }
 
   /** Запити одного сеансу важливо обробляти по черзі. */
@@ -755,6 +758,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     /** Скільки служб і стрічок оглядати під час пошуку. */
     const val SERVICES = 30
     const val FEEDS = 50
+    /** Верхня межа результатів на одну сторінку архіву (захист від OOM, SEC-18). */
+    const val MAX_ARCHIVE_RESULTS = 5000
     /** Служби, про які повідомляє сервер (XEP-0215). */
     const val EXTERNAL = "urn:xmpp:extdisco:2"
   }

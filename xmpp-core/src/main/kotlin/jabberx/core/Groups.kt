@@ -255,11 +255,11 @@ internal class Groups(private val a: Account) {
     return store.peer(p.id)!!.also(a::announceUser)
   }
 
-  /** Автор повідомлення кімнати; власні повідомлення впізнаються за адресою або ніком. */
+  /** Автор повідомлення кімнати; для живих кімнат присутність має пріоритет над полем у станзі (SEC-11). */
   fun author(room: Long, m: ChatMessage): PeerRow {
     val l = live[room]
     // Імена в стрічці може вказати хто завгодно
-    val known = m.author.ifEmpty { if (isFeed(room)) "" else l?.occupants?.get(m.nick)?.jid.orEmpty() }
+    val known = if (isFeed(room)) m.author else l?.occupants?.get(m.nick)?.jid?.ifEmpty { null } ?: m.author
     val mine = if (known.isNotEmpty() || isFeed(room)) known == a.me.jid else m.nick == (l?.nick?.ifEmpty { null } ?: store.room(room)!!.nick)
     return if (mine) a.me else personFor(room, m.nick, known)
   }

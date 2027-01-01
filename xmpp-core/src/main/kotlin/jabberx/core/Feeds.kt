@@ -157,7 +157,9 @@ internal class Feeds(private val rooms: Rooms, private val ownJid: String, priva
   private fun messages(room: String, p: Post, delayed: Boolean): List<ChatMessage> {
     val body = p.body
     val millis = if (p.published > 0) p.published else System.currentTimeMillis()
-    fun message(id: String, text: String, file: Attachment?) = ChatMessage(room, false, id, id, text, millis, delayed = delayed, isRoom = true, nick = p.name, author = p.jid,
+    // Лише серверний атрибут publisher засвідчує автора допису (SEC-11)
+    val author = if (p.isVerifiedAuthor) p.jid else ""
+    fun message(id: String, text: String, file: Attachment?) = ChatMessage(room, false, id, id, text, millis, delayed = delayed, isRoom = true, nick = p.name, author = author,
       attachment = file, reply = if (p.repliesTo.isEmpty()) null else Reply(p.repliesTo, "", ""))
     val files = p.files.mapIndexed { i, f -> message(if (body.isEmpty() && i == p.files.lastIndex) p.id else Address.part(p.id, i + 1), f.url, f) }
     return if (body.isEmpty()) files else files + message(p.id, body, null)
@@ -165,7 +167,7 @@ internal class Feeds(private val rooms: Rooms, private val ownJid: String, priva
 
   /** Текст допису, який змінили після публікації. Якщо він і так той самий, ядро нічого не зробить. */
   private fun edition(room: String, p: Post): ChatMessage? = if (p.updated <= p.published || p.body.isEmpty()) null else
-    ChatMessage(room, false, "", "", p.body, p.updated, delayed = true, isRoom = true, nick = p.name, author = p.jid, replaces = p.id)
+    ChatMessage(room, false, "", "", p.body, p.updated, delayed = true, isRoom = true, nick = p.name, author = if (p.isVerifiedAuthor) p.jid else "", replaces = p.id)
 
   /** Скільки останніх записів довелося взяти, щоб дістатися до вже показаних. */
   private val window = ConcurrentHashMap<String, Int>()

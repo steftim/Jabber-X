@@ -103,11 +103,15 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       listener.onOccupant(room, Occupant(nick, item?.jid?.asBareJid()?.toString().orEmpty(), rank(item?.affiliation), item?.role != MUCRole.visitor && item?.role != MUCRole.none, vCardHash(p)))
       val jid = item?.jid?.asBareJid()
       if (jid != null && !isSelf) PgpXml.signed(p)?.let { listener.onSigned(jid.toString(), it, p.status.orEmpty()) }
-      if (isSelf && joining.remove(room)) listener.onRoomJoined(room, nick, MUCUser.Status.ROOM_CREATED_201 in user.status)
+      if (isSelf && joining.remove(room)) {
+        joinedRooms.add(room)
+        listener.onRoomJoined(room, nick, MUCUser.Status.ROOM_CREATED_201 in user.status)
+      }
       return true
     }
     listener.onOccupantLeft(room, nick)
     if (isSelf && MUCUser.Status.NEW_NICKNAME_303 !in user.status) {
+      joinedRooms.remove(room)
       val reason = user.destroy?.reason ?: user.item?.reason.orEmpty()
       listener.onRoomLeft(room, when {
         user.destroy != null -> RoomExit.DESTROYED
@@ -121,6 +125,8 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
   }
 
   private val joining = java.util.Collections.synchronizedSet(HashSet<String>())
+  private val joinedRooms = java.util.Collections.synchronizedSet(HashSet<String>())
+  fun isJoined(room: String) = room in joinedRooms
   private fun isJoining(from: Jid) = from.asBareJid().toString() in joining
 
   private fun rank(a: MUCAffiliation?) = when (a) {
@@ -137,9 +143,12 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().to(JidCreate.fullFrom("$room/$nick")).addExtension(muc).build())
   }
 
-  fun leave(room: String, nick: String) = connection.sendStanza(
-    connection.stanzaFactory.buildPresenceStanza().to(JidCreate.fullFrom("$room/$nick")).ofType(Presence.Type.unavailable).build()
-  )
+  fun leave(room: String, nick: String) {
+    joinedRooms.remove(room)
+    connection.sendStanza(
+      connection.stanzaFactory.buildPresenceStanza().to(JidCreate.fullFrom("$room/$nick")).ofType(Presence.Type.unavailable).build()
+    )
+  }
 
   fun check(room: String, nick: String, done: (Boolean) -> Unit) {
     val iq = RawIq("ping", "urn:xmpp:ping", "")
@@ -404,6 +413,9 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       StandardExtensionElementProvider.INSTANCE.parse(PacketParserUtils.getParserFor(item.payload.toXML().toString()), null, JxmppContext.getDefaultContext())
     } catch (e: Exception) {
       Log.w(TAG, "Вміст PEP", e)
+      null
+    } catch (e: StackOverflowError) {
+      Log.w(TAG, "Вміст PEP надто глибокий")
       null
     }
 

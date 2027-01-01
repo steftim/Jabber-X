@@ -55,11 +55,16 @@ class FeedsTest {
       "<content type='html'>&lt;p&gt;Текст &amp;amp; &lt;a href=&quot;https://example.org/x&quot;&gt;ще&lt;/a&gt;&lt;/p&gt;&lt;script&gt;зло&lt;/script&gt;&lt;br/&gt;кінець</content>" +
       "<link rel='alternate' href='https://example.org/post'/><link rel='alternate' href='xmpp:pubsub.example.org?;node=news;item=1'/><author><name>Ромео</name><uri>xmpp:romeo@example.org</uri></author>")
     assertEquals("Кафе Napoli\nТекст & ще (https://example.org/x)\n\nкінець\nhttps://example.org/post", p.body)
-    assertEquals(1_210_271_402_000, p.published); assertEquals("Ромео" to "romeo@example.org", p.name to p.jid)
+    assertEquals(1_210_271_402_000, p.published); assertEquals("Ромео" to "romeo@example.org", p.name to p.jid); org.junit.Assert.assertFalse(p.isVerifiedAuthor)
     // Автора, якого вигадав допис, замінює той, кого назвав сервер
     val forged = read("<title>т</title><author><name>Ромео</name><uri>xmpp:romeo@example.org</uri></author>", "eve@example.org")
-    assertEquals("eve" to "eve@example.org", forged.name to forged.jid)
+    assertEquals("eve" to "eve@example.org", forged.name to forged.jid); org.junit.Assert.assertTrue(forged.isVerifiedAuthor)
     assertNull(Atom.read("1", "<x xmlns='urn:other'/>"))
+    // Лінійний розбір HTML без ReDoS (SEC-18)
+    val evil = "<script>".repeat(10_000) + "<a href=\"https://example.org/1\">".repeat(5_000) + "кінець"
+    val started = System.nanoTime()
+    Atom.plain(evil)
+    org.junit.Assert.assertTrue((System.nanoTime() - started) < 1_000_000_000L)
   }
 
   @Test fun unknownAffiliationIsHarmless() {

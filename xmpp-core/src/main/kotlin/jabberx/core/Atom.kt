@@ -12,6 +12,8 @@ internal data class Post(
   val name: String = "", val jid: String = "", val files: List<Attachment> = emptyList(), val links: List<String> = emptyList(),
   /** Номер самого запису Atom; у чужих дописів він будь-який. */
   val atomId: String = "", val repliesTo: String = "",
+  /** Автора засвідчив сам сервер PubSub атрибутом publisher (SEC-11). */
+  val isVerifiedAuthor: Boolean = false,
 ) {
   /** Заголовок обов'язковий і в дописі без заголовка: тоді це його перший рядок або назва файлу. */
   val body: String get() {
@@ -121,7 +123,7 @@ internal object Atom {
     val jid = publisher.ifEmpty { said }
     return Post(id, best(titles), best(contents).ifEmpty { best(summaries) }, if (published > 0) published else updated, updated,
       if (publisher.isNotEmpty() && said.isNotEmpty() && said != publisher) Address.local(publisher) else name.ifEmpty { Address.local(jid) },
-      jid, files, links.distinct(), atomId, repliesTo)
+      jid, files, links.distinct(), atomId, repliesTo, publisher.isNotEmpty())
   }
 
   private fun skip(p: XmlPullParser) { val depth = p.depth; while (!(p.next() == XmlPullParser.Event.END_ELEMENT && p.depth == depth)) Unit }
@@ -146,23 +148,61 @@ internal object Atom {
   }
 
   private val spaces = Regex("[ \\t\\r\\n]+")
-  private val blocks = Regex("(?i)<(br|/p|/div|/li|/h[1-6]|/tr|/blockquote|/pre)\\b[^>]*>")
-  private val hidden = Regex("(?is)<(script|style)\\b.*?</\\1\\s*>|<!--.*?-->")
-  private val anchors = Regex("(?is)<a\\b[^>]*?href\\s*=\\s*[\"']([^\"']*)[\"'][^>]*>(.*?)</a\\s*>")
-  private val tags = Regex("<[^>]*>")
+  private val blockTags = setOf("br", "/p", "/div", "/li", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6", "/tr", "/blockquote", "/pre")
+  private val hrefAttr = Regex("(?i)\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
   private val entities = Regex("&(#x?[0-9a-fA-F]+|[a-zA-Z]+);")
   private val names = mapOf("lt" to "<", "gt" to ">", "amp" to "&", "quot" to "\"", "apos" to "'", "nbsp" to " ", "mdash" to "—", "ndash" to "–",
     "laquo" to "«", "raquo" to "»", "hellip" to "…", "rsquo" to "’", "lsquo" to "‘", "ldquo" to "“", "rdquo" to "”", "copy" to "©")
 
+  /** Лінійний розбір HTML без регексів із квадратичним відкатом (SEC-18). */
   fun plain(html: String): String {
-    var s = html.take(MAX_TEXT).replace(hidden, "").replace(spaces, " ")
-    s = anchors.replace(s) { m ->
-      val shown = m.groupValues[2].replace(tags, "").trim()
-      val url = m.groupValues[1]
-      if (!url.startsWith("http", true) || decode(shown) == decode(url)) shown else "$shown ($url)"
+    val s = html.take(MAX_TEXT).replace(spaces, " ")
+    val out = StringBuilder(s.length)
+    var i = 0
+    var linkUrl: String? = null
+    var linkStart = 0
+    while (i < s.length) {
+      if (s.startsWith("<!--", i)) {
+        val end = s.indexOf("-->", i + 4)
+        i = if (end < 0) s.length else end + 3
+        continue
+      }
+      if (s[i] != '<') {
+        out.append(s[i++])
+        continue
+      }
+      val end = s.indexOf('>', i + 1)
+      if (end < 0) break
+      val raw = s.substring(i + 1, end).trim()
+      i = end + 1
+      val name = raw.takeWhile { !it.isWhitespace() && it != '/' || it == '/' && raw.startsWith('/') }.let {
+        if (it.startsWith('/')) "/" + raw.drop(1).takeWhile { c -> !c.isWhitespace() && c != '/' } else raw.takeWhile { c -> !c.isWhitespace() && c != '/' }
+      }.lowercase()
+      when {
+        name == "script" || name == "style" -> {
+          val close = s.indexOf("</$name", i, ignoreCase = true)
+          if (close < 0) { i = s.length; break }
+          val closeEnd = s.indexOf('>', close + name.length + 2)
+          i = if (closeEnd < 0) s.length else closeEnd + 1
+        }
+        name == "a" && linkUrl == null -> {
+          val m = hrefAttr.find(raw)
+          if (m != null) {
+            linkUrl = m.groupValues[1].ifEmpty { m.groupValues[2] }
+            linkStart = out.length
+          }
+        }
+        name == "/a" && linkUrl != null -> {
+          val shown = out.substring(linkStart).trim()
+          val url = linkUrl
+          linkUrl = null
+          out.setLength(linkStart)
+          out.append(if (!url.startsWith("http", true) || decode(shown) == decode(url)) shown else "$shown ($url)")
+        }
+        name in blockTags -> out.append('\n')
+      }
     }
-    s = decode(s.replace(blocks, "\n").replace(tags, ""))
-    return s.lines().joinToString("\n") { it.trim() }.replace(Regex("\n{3,}"), "\n\n").trim()
+    return decode(out.toString()).lines().joinToString("\n") { it.trim() }.replace(Regex("\n{3,}"), "\n\n").trim()
   }
 
   private fun decode(s: String) = entities.replace(s) { m ->

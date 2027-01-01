@@ -456,11 +456,18 @@ class Store(private val file: File) {
 
   // Зв'язки між повідомленнями
 
-  /** Повідомлення, на які посилається цей номер, нові спершу. Номери авторів можуть повторюватися. */
+  /** Повідомлення, на які посилається цей номер, нові спершу. У кімнатах номер сервера (archive_id) має пріоритет над клієнтським (SEC-07). */
   fun byRef(chatId: Long, id: String): List<MessageRow> {
     if (id.isEmpty()) return emptyList()
-    fun find(id: String) = list("SELECT $MESSAGE FROM messages WHERE id IN (SELECT id FROM messages WHERE stanza_id=? AND chat_id=? UNION SELECT id FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?) AND chat_id=? ORDER BY id DESC",
-      id, chatId, id, chatId, chatId, map = ::messageOf)
+    fun find(id: String): List<MessageRow> {
+      if (chatId < 0) {
+        val byArchive = list("SELECT $MESSAGE FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=? ORDER BY id DESC", id, chatId, map = ::messageOf)
+        if (byArchive.isNotEmpty()) return byArchive
+        return list("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? ORDER BY id DESC", id, chatId, map = ::messageOf)
+      }
+      return list("SELECT $MESSAGE FROM messages WHERE id IN (SELECT id FROM messages WHERE stanza_id=? AND chat_id=? UNION SELECT id FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?) AND chat_id=? ORDER BY id DESC",
+        id, chatId, id, chatId, chatId, map = ::messageOf)
+    }
     return find(id).ifEmpty { one("SELECT stanza_id FROM aliases WHERE chat_id=? AND alias=?", chatId, id) { it.getString(0) }?.let(::find).orEmpty() }
   }
   fun addAlias(chatId: Long, alias: String, stanzaId: String) {
@@ -478,18 +485,25 @@ class Store(private val file: File) {
     one("SELECT target,sender,emojis,millis,encryption FROM reactions WHERE chat_id=? AND target=? AND sender=?", chatId, target, sender, map = ::reactionOf)
   fun setReaction(chatId: Long, target: String, sender: Long, emojis: List<String>, millis: Long, encryption: Int = 0) =
     run("INSERT OR REPLACE INTO reactions VALUES(?,?,?,?,?,?)", chatId, target, sender, emojis.joinToString("\n"), millis, encryption)
-  fun reactions(m: MessageRow) = list("SELECT target,sender,emojis,millis,encryption FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (?,?) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id=?))",
-    m.chatId, m.stanzaId, m.archiveId, m.chatId, m.stanzaId, map = ::reactionOf)
+  fun reactions(m: MessageRow) = if (m.chatId < 0 && m.archiveId.isNotEmpty()) {
+    list("SELECT target,sender,emojis,millis,encryption FROM reactions WHERE chat_id=? AND target<>'' AND (target=? OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id=?))",
+      m.chatId, m.archiveId, m.chatId, m.stanzaId, map = ::reactionOf)
+  } else {
+    list("SELECT target,sender,emojis,millis,encryption FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (?,?) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id=?))",
+      m.chatId, m.stanzaId, m.archiveId, m.chatId, m.stanzaId, map = ::reactionOf)
+  }
 
   fun addWaiting(w: WaitingRow) = run("INSERT OR REPLACE INTO waiting VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", w.chatId, w.target, w.isRetraction.int, w.outgoing.int, w.sender,
     w.occupant, w.isModerated.int, w.millis, w.text, w.media?.toJson().orEmpty(), w.isPlain.int, w.aliases.joinToString("\n"), w.encryption, w.signer)
   /** Віддає і прибирає все, що чекало на це повідомлення. */
   fun takeWaiting(m: MessageRow): List<WaitingRow> {
-    val found = list("SELECT chat_id,target,retraction,outgoing,sender,occupant,moderated,millis,text,media,plain,aliases,encryption,signer FROM waiting WHERE chat_id=? AND target<>'' AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId) { c ->
+    val first = if (m.chatId < 0 && m.archiveId.isNotEmpty()) m.archiveId else m.stanzaId
+    val second = if (m.chatId < 0 && m.archiveId.isNotEmpty()) m.archiveId else m.archiveId
+    val found = list("SELECT chat_id,target,retraction,outgoing,sender,occupant,moderated,millis,text,media,plain,aliases,encryption,signer FROM waiting WHERE chat_id=? AND target<>'' AND target IN (?,?)", m.chatId, first, second) { c ->
       WaitingRow(c.getLong(0), c.getString(1), c.getInt(2) != 0, c.getInt(3) != 0, c.getLong(4), c.getString(5), c.getInt(6) != 0, c.getLong(7),
         c.getString(8), Media.fromJson(c.getString(9)), c.getInt(10) != 0, c.getString(11).split('\n').filter { it.isNotEmpty() }, c.getInt(12), c.getString(13))
     }
-    if (found.isNotEmpty()) run("DELETE FROM waiting WHERE chat_id=? AND target IN (?,?)", m.chatId, m.stanzaId, m.archiveId)
+    if (found.isNotEmpty()) run("DELETE FROM waiting WHERE chat_id=? AND target IN (?,?)", m.chatId, first, second)
     return found
   }
 
@@ -633,7 +647,11 @@ class Store(private val file: File) {
   }
 
   private fun deleteLinks(chatId: Long, ids: String, vararg args: Any) {
-    run("DELETE FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (SELECT stanza_id $ids) OR target IN (SELECT archive_id $ids) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)))", chatId, *args, *args, chatId, *args)
+    if (chatId < 0) {
+      run("DELETE FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (SELECT CASE WHEN archive_id<>'' THEN archive_id ELSE stanza_id END $ids) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)))", chatId, *args, chatId, *args)
+    } else {
+      run("DELETE FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (SELECT stanza_id $ids) OR target IN (SELECT archive_id $ids) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)))", chatId, *args, *args, chatId, *args)
+    }
     run("DELETE FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)", chatId, *args)
   }
 

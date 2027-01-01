@@ -965,9 +965,9 @@ class Account(
             emit(TdApi.UpdateMessageContent(m.chatId, m.id, content(store.message(m.chatId, m.id)!!)))
             files.upload(copy.id, isSealed, isPq)
             continue
-          } else if (!isSealed) {
-            // Посилання містить ключ, відкритим текстом його надсилати не можна
-            refuse(m.stanzaId, "Download the file first: it is encrypted, and this chat is not")
+          } else {
+            // Посилання не відповідає режиму шифрування чату: спершу завантажити файл, щоб вивантажити його належно (SEC-09)
+            refuse(m.stanzaId, if (!isSealed) "Download the file first: it is encrypted, and this chat is not" else "Download the file first to send it encrypted")
             continue
           }
         }
