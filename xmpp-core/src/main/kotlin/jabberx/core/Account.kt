@@ -819,7 +819,7 @@ class Account(
       }
       handed.add(m.stanzaId)
       val attachment = file?.let { Attachment(it.url, it.name, it.mime, it.size, m.media.width, m.media.height, m.media.seconds * 1000L) }
-      send(Outgoing(peer.jid, m.stanzaId, peer.isRoom, attachment?.url ?: m.text, attachment, changes.replyOf(m)), plan, m)
+      send(Outgoing(peer.jid, m.stanzaId, peer.isRoom, attachment?.url ?: m.text, attachment, changes.replyOf(m), wantsMarks = peer.isRoom && groups.sharesReads(peer.id)), plan, m)
     }
     for (o in store.outbox()) {
       if (o.stanzaId in handed) continue
@@ -1146,7 +1146,8 @@ class Account(
   // Позначки доставки й прочитання
 
   private fun applyMarks(m: ChatMessage, isHistory: Boolean) {
-    if (m.isRoom || (m.deliveredId.isEmpty() && m.displayedId.isEmpty())) return
+    if (m.isRoom) return applyRoomMark(m, isHistory)
+    if (m.deliveredId.isEmpty() && m.displayedId.isEmpty()) return
     val chatId = store.peer(m.peer)?.id ?: return
     if (store.chat(chatId) == null) return
     if (m.outgoing) {
@@ -1168,6 +1169,24 @@ class Account(
         isHistory -> readOutbox(chatId, m.millis shl 20)
       }
     }
+  }
+
+  private fun applyRoomMark(m: ChatMessage, isHistory: Boolean) {
+    val room = store.peer(m.peer)?.takeIf { it.isRoom } ?: return
+    if (m.displayedId.isEmpty() || m.nick.isEmpty() || store.chat(room.id) == null) return
+    val row = store.byRef(room.id, m.displayedId).firstOrNull()
+    if (row != null && isForged(row, m)) return
+    // Самого повідомлення ще не завантажено, але прочитане закінчується не пізніше за початок завантаженого
+    val upTo = row?.id ?: if (isHistory) store.oldestMessage(room.id) - 1 else return
+    if (upTo <= 0) return
+    val reader = groups.author(room.id, m)
+    if (reader.id == me.id) {
+      // Прочитано на іншому нашому пристрої
+      store.setReadSent(room.id, upTo)
+      return readInbox(room.id, upTo)
+    }
+    store.addReader(room.id, reader.id, upTo, m.millis)
+    readOutbox(room.id, upTo)
   }
 
   /** Відкриту позначку про повідомлення PQ-OMEMO2 міг вигадати й сервер. */
@@ -1199,14 +1218,29 @@ class Account(
   }
 
   /** Повідомляє співрозмовникові, що прочитано. Без зв'язку це відкладається до з'єднання. */
-  private fun sendRead(c: ChatRow) {
-    if (!isConnected || c.id < 0 || c.readInbox <= c.readSent) return
+  internal fun sendRead(c: ChatRow) {
+    if (!isConnected || c.readInbox <= c.readSent) return
+    if (c.id < 0) return sendReadToRoom(c)
     val row = store.lastMarkable(c.id, c.readSent, c.readInbox)
     val peer = store.peer(c.id)!!
     unsentReads.remove(c.id)
     if (row != null && peer.inRoster) {
       if (row.encryption != Omemo.PQ) transport?.sendDisplayed(peer.jid, row.stanzaId)
       else if (!pq.sendMark(Outgoing(peer.jid, UUID.randomUUID().toString(), false, displayedId = row.stanzaId), peer)) { unsentReads += c.id; return }
+    }
+    store.setReadSent(c.id, c.readInbox)
+  }
+
+  /** Лише там, де учасники й так бачать адреси одне одного. */
+  private fun sendReadToRoom(c: ChatRow) {
+    if (!groups.sharesReads(c.id)) return
+    val row = store.lastNumbered(c.id, c.readSent, c.readInbox)
+    val peer = store.peer(c.id)!!
+    unsentReads.remove(c.id)
+    if (row != null) {
+      val id = row.archiveId.ifEmpty { row.stanzaId }
+      if (row.encryption != Omemo.PQ) transport?.sendDisplayed(peer.jid, id, true)
+      else if (!pq.sendMark(Outgoing(peer.jid, UUID.randomUUID().toString(), true, displayedId = id), peer)) { unsentReads += c.id; return }
     }
     store.setReadSent(c.id, c.readInbox)
   }
@@ -1948,6 +1982,7 @@ class Account(
     is TdApi.GetMessageLocally -> store.message(q.chatId, q.messageId)?.let(::message) ?: notFound
     is TdApi.GetMessages -> TdApi.Messages(q.messageIds.size, q.messageIds.map { store.message(q.chatId, it)?.let(::message) }.toTypedArray())
     is TdApi.GetMessageProperties -> store.message(q.chatId, q.messageId)?.let(changes::properties) ?: notFound
+    is TdApi.GetMessageViewers -> store.message(q.chatId, q.messageId)?.takeIf { it.chatId < 0 }?.let(groups::viewers) ?: notFound
     is TdApi.GetRepliedMessage -> store.message(q.chatId, q.messageId)?.let(changes::repliedTo)?.let(::message) ?: notFound
     is TdApi.EditMessageText -> withMessage(q.chatId, q.messageId) { m ->
       if (changes.edit(m, q.inputMessageContent)) message(store.message(m.chatId, m.id)!!) else invalid("This message can’t be edited")

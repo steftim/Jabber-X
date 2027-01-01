@@ -317,13 +317,15 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val sealed = sealed(message)
     val attachment = if (sealed != null) null else Attachments.read(message, extra.body)
     val body = if (sealed != null) "" else attachment?.url ?: extra.body
-    if (body.isEmpty() && sealed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
+    // Відкриту позначку біля шифру PQ-OMEMO2 міг додати сервер
+    val displayed = if (sealed?.pq != null) "" else ChatMarkersElements.DisplayedExtension.from(message)?.id.orEmpty()
+    if (body.isEmpty() && sealed == null && displayed.isEmpty() && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == room }?.id.orEmpty()
     }
     val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
     return ChatMessage(room, false, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
-      delayed = stamp != null, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
+      delayed = stamp != null, displayedId = displayed, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
       author = MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty(), attachment = attachment,
       reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
       reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain,
@@ -397,6 +399,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     Annotations.write(stanza, o)
     if (o.isRoom) {
       stanza.addExtension(OriginIdElement(o.stanzaId))
+      if (o.wantsMarks) stanza.addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
     } else if (o.to != credentials.jid && o.sealed?.isService != true && !o.isMark && o.replaces.isEmpty() && o.retracts.isEmpty() && o.reactsTo.isEmpty()) {
       stanza.addExtension(DeliveryReceiptRequest()).addExtension(ChatMarkersElements.MarkableExtension.INSTANCE)
     }
@@ -410,13 +413,13 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   }
 
   override fun sendDelivered(to: String, stanzaId: String) = sendMark("sendDelivered", to, DeliveryReceipt(stanzaId))
-  override fun sendDisplayed(to: String, stanzaId: String) =
-    sendMark("sendDisplayed", to, ChatMarkersElements.DisplayedExtension(stanzaId))
+  override fun sendDisplayed(to: String, stanzaId: String, isRoom: Boolean) =
+    sendMark("sendDisplayed", to, ChatMarkersElements.DisplayedExtension(stanzaId), if (isRoom) Message.Type.groupchat else Message.Type.chat)
 
   // Позначка має потрапити в архів, щоб про неї дізналися й інші пристрої
-  private fun sendMark(name: String, to: String, mark: XmlElement) = run(name) {
+  private fun sendMark(name: String, to: String, mark: XmlElement, type: Message.Type = Message.Type.chat) = run(name) {
     connection.sendStanza(
-      connection.stanzaFactory.buildMessageStanza().to(JidCreate.from(to)).ofType(Message.Type.chat)
+      connection.stanzaFactory.buildMessageStanza().to(JidCreate.from(to)).ofType(type)
         .addExtension(mark).addExtension(StoreHint.INSTANCE).build()
     )
   }

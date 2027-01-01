@@ -31,7 +31,7 @@ class AccountTest {
     /** Сервер не відповідає на запити архіву. */
     @Volatile var isSilent = isArchiveSilent
     override fun sendDelivered(to: String, stanzaId: String) { delivered.add(stanzaId) }
-    override fun sendDisplayed(to: String, stanzaId: String) { displayed.add(stanzaId) }
+    override fun sendDisplayed(to: String, stanzaId: String, isRoom: Boolean) { displayed.add(stanzaId) }
     val forgotten = CopyOnWriteArrayList<String>()
     override fun forgetArchive(queryId: String) { forgotten.add(queryId) }
     override fun queryArchive(query: ArchiveQuery) {
@@ -1310,6 +1310,42 @@ class AccountTest {
     val number = (archive.size + 1).toString()
     archive.add(ChatMessage(room, false, id, number, text, time, true, isRoom = true, nick = nick, author = author))
     if (live) { transport.listener.onMessage(ChatMessage(room, false, id, number, text, System.currentTimeMillis(), isRoom = true, nick = nick, author = author)); settle() }
+  }
+
+  @Test fun readMarksOfGroups() {
+    val room = "private@rooms.example.org"
+    signIn()
+    val id = chat(room).id
+    send(id, "перше")
+    send(id, "друге")
+    val (one, two) = transport.sent.map { it.second }
+    transport.listener.onAccepted(one); transport.listener.onAccepted(two); settle()
+    fun messages(id: Long) = (request(TdApi.GetChatHistory(id, 0, 0, 50, false)) as TdApi.Messages).messages.filter { it.content is TdApi.MessageText }
+    fun mark(of: String, nick: String, author: String) {
+      transport.listener.onMessage(ChatMessage(room, false, "m$nick$of", "", "", System.currentTimeMillis(), displayedId = of, isRoom = true, nick = nick, author = author)); settle()
+    }
+    fun readers(text: String) = (request(TdApi.GetMessageViewers(id, messages(id).first { textOf(it) == text }.id)) as TdApi.MessageViewers).viewers.size
+    assertEquals(0, readers("перше"))
+    mark(one, "bob", "bob@example.org")
+    assertEquals(listOf(1, 0), listOf(readers("перше"), readers("друге")))
+    mark(two, "bob", "bob@example.org"); mark(two, "eve", "eve@example.org")
+    assertEquals(listOf(2, 2), listOf(readers("перше"), readers("друге")))
+    assertEquals(seen<TdApi.UpdateChatReadOutbox>().last().lastReadOutboxMessageId, messages(id).maxOf { it.id })
+    // Наше прочитання: номер дає кімната, а не відправник
+    inRoom(room, "bob", "відповідь", author = "bob@example.org")
+    assertEquals(emptyList<String>(), transport.displayed.toList())
+    request(TdApi.ViewMessages(id, longArrayOf(messages(id).maxOf { it.id }), null, true))
+    assertEquals(listOf(archive.last().archiveId), transport.displayed.toList())
+    // На іншому нашому пристрої
+    inRoom(room, "bob", "ще", author = "bob@example.org")
+    mark(archive.last().archiveId, "alice", "alice@example.org")
+    assertEquals(0, (request(TdApi.GetChat(id)) as TdApi.Chat).unreadCount)
+    assertEquals(1, transport.displayed.size)
+    // У відкритій групі про прочитане не повідомляють
+    val open = chat(ROOM).id
+    inRoom(ROOM, "bob", "усім")
+    request(TdApi.ViewMessages(open, longArrayOf(messages(open).maxOf { it.id }), null, true))
+    assertEquals(1, transport.displayed.size)
   }
 
   @Test fun joiningShowsGroupWithHistoryAndMembers() {

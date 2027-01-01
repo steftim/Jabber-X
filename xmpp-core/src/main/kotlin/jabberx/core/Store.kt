@@ -191,6 +191,11 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE omemo_old(device INTEGER NOT NULL, kind INTEGER NOT NULL, name TEXT NOT NULL, id INTEGER NOT NULL, record BLOB NOT NULL, PRIMARY KEY(device, kind, name, id)) WITHOUT ROWID")
       version = 11
     }
+    if (version < 12) inTransaction {
+      // До якого повідомлення дочитав кожен учасник групи
+      execSQL("CREATE TABLE readers(chat_id INTEGER NOT NULL, sender INTEGER NOT NULL, upto INTEGER NOT NULL, millis INTEGER NOT NULL, PRIMARY KEY(chat_id, sender, upto)) WITHOUT ROWID")
+      version = 12
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -458,6 +463,14 @@ class Store(private val file: File) {
   /** Останнє прочитане повідомлення, про яке співрозмовник просив повідомити. */
   fun lastMarkable(chatId: Long, after: Long, upTo: Long) =
     one("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id>? AND id<=? AND outgoing=0 AND markable=1 AND stanza_id<>'' ORDER BY id DESC LIMIT 1", chatId, after, upTo, map = ::messageOf)
+  /** Останнє прочитане чуже повідомлення групи: на нього вказує позначка. */
+  fun lastNumbered(chatId: Long, after: Long, upTo: Long) =
+    one("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id>? AND id<=? AND outgoing=0 AND service=0 AND (archive_id<>'' OR stanza_id<>'') ORDER BY id DESC LIMIT 1", chatId, after, upTo, map = ::messageOf)
+  fun addReader(chatId: Long, sender: Long, upTo: Long, millis: Long) = run("INSERT OR IGNORE INTO readers VALUES(?,?,?,?)", chatId, sender, upTo, millis)
+  /** Хто прочитав повідомлення і коли: час першої позначки, що сягнула його. */
+  fun readers(chatId: Long, messageId: Long) =
+    list("SELECT sender,MIN(upto),millis FROM readers WHERE chat_id=? AND upto>=? GROUP BY sender ORDER BY millis DESC", chatId, messageId) { it.getLong(0) to it.getLong(2) }
+  fun oldestMessage(chatId: Long) = one("SELECT MIN(id) FROM messages WHERE chat_id=?", chatId) { it.getLong(0) } ?: 0L
   /** Найстаріше в чаті повідомлення, місце якого в архіві відоме. */
   fun oldestArchived(chatId: Long) = one("SELECT id FROM messages WHERE chat_id=? AND archive_id<>'' ORDER BY id LIMIT 1", chatId) { it.getLong(0) }
   fun newestArchived(chatId: Long) = one("SELECT id FROM messages WHERE chat_id=? AND archive_id<>'' ORDER BY id DESC LIMIT 1", chatId) { it.getLong(0) }
@@ -588,7 +601,7 @@ class Store(private val file: File) {
   fun clearHistory(chatId: Long): LongArray {
     val ids = list("SELECT id FROM messages WHERE chat_id=?", chatId) { it.getLong(0) }.toLongArray()
     run("UPDATE chats SET cleared=MAX(cleared,?), archive_done=1 WHERE id=?", (ids.maxOrNull() ?: 0L) shr 20, chatId)
-    for (table in listOf("messages", "reactions", "aliases", "waiting")) run("DELETE FROM $table WHERE chat_id=?", chatId)
+    for (table in listOf("messages", "reactions", "aliases", "waiting", "readers")) run("DELETE FROM $table WHERE chat_id=?", chatId)
     return ids
   }
 

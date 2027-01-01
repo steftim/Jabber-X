@@ -57,6 +57,13 @@ internal class Groups(private val a: Account) {
     return (l.members.filterValues { it < Rank.NONE }.keys + l.occupants.values.map { it.jid } - a.me.jid).sorted()
   }
 
+  /** Учасники знають одне одного, тож повідомляють, що прочитали. */
+  fun sharesReads(id: Long) = live[id]?.let { it.isJoined && it.isPrivate } == true && !isFeed(id)
+
+  /** Хто, крім нас, прочитав повідомлення. */
+  fun viewers(m: MessageRow) = TdApi.MessageViewers(store.readers(m.chatId, m.id).filter { (id, _) -> id != m.sender && store.peer(id) != null }
+    .map { (id, millis) -> TdApi.MessageViewer(id, (millis / 1000).toInt()) }.toTypedArray())
+
   fun nickIn(id: Long) = live[id]?.nick?.ifEmpty { null }
   fun isJoined(id: Long) = live[id]?.isJoined == true
   private fun jid(id: Long) = store.peer(id)!!.jid
@@ -333,6 +340,7 @@ internal class Groups(private val a: Account) {
     live(id).present = info.occupants
     Log.i(TAG, "Кімната ${jid(id)}: архів ${info.hasArchive}, модерація ${info.canModerate}, наш ранг ${store.room(id)!!.affiliation}")
     store.setRoomHasArchive(id, info.hasArchive)
+    store.chat(id)?.let(a::sendRead)
     rename(id, info.name)
     if (info.description.isNotEmpty() && (isFeed(id) || store.room(id)!!.description.isEmpty())) store.setRoomDescription(id, info.description)
   }

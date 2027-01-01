@@ -80,6 +80,8 @@ data class Outgoing(
   val sealed: Sealed? = null,
   /** Позначки доставки й прочитання; окремо від [Transport.sendDelivered] передаються лише зашифрованими. */
   val deliveredId: String = "", val displayedId: String = "",
+  /** У групі: просить учасників повідомити про прочитання. */
+  val wantsMarks: Boolean = false,
 ) {
   val isMark get() = deliveredId.isNotEmpty() || displayedId.isNotEmpty()
 }
@@ -195,7 +197,7 @@ interface Transport {
   fun connect()
   fun sendMessage(message: Outgoing)
   fun sendDelivered(to: String, stanzaId: String)
-  fun sendDisplayed(to: String, stanzaId: String)
+  fun sendDisplayed(to: String, stanzaId: String, isRoom: Boolean = false)
   /** Відповідь приходить у [TransportListener.onArchivePage] або onArchiveFailed. */
   fun queryArchive(query: ArchiveQuery)
   /** На цей запит більше не чекають: отримане для нього не потрібне. */

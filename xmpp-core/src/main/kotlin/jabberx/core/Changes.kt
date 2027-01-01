@@ -209,6 +209,7 @@ internal class Changes(private val a: Account) {
     canBeSaved = true
     canBeReplied = canChange
     canBeEdited = canChange && canEdit(m)
+    canGetViewers = m.chatId < 0 && m.outgoing && !m.service && a.groups.sharesReads(m.chatId)
     canBeDeletedForAllUsers = canChange && (m.outgoing || canModerate(m))
     customEmojiIds = LongArray(0)
   }
