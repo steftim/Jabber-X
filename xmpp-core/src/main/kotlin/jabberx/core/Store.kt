@@ -209,6 +209,10 @@ class Store(private val file: File) {
       execSQL("CREATE INDEX kept_chat ON kept(chat_id, message_id)")
       version = 14
     }
+    if (version < 15) inTransaction {
+      execSQL("CREATE TABLE downloads(file INTEGER PRIMARY KEY, added INTEGER NOT NULL, completed INTEGER NOT NULL)")
+      version = 15
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -346,6 +350,13 @@ class Store(private val file: File) {
   fun storedFiles() = list("SELECT f.id,f.url,f.path,f.size,coalesce(m.chat_id,0),coalesce(m.kind,'') FROM files f LEFT JOIN messages m ON m.file=f.id WHERE f.path<>'' AND f.url<>'' GROUP BY f.id") {
     StoredFile(it.getInt(0), it.getString(1), it.getString(2), it.getLong(3), it.getLong(4), it.getString(5))
   }
+  // Список завантажень
+
+  fun downloads() = list("SELECT file,added,completed FROM downloads ORDER BY max(added,completed) DESC, file DESC") { DownloadRow(it.getInt(0), it.getInt(1), it.getInt(2)) }
+  fun download(id: Int) = one("SELECT file,added,completed FROM downloads WHERE file=?", id) { DownloadRow(it.getInt(0), it.getInt(1), it.getInt(2)) }
+  fun setDownload(d: DownloadRow) = run("INSERT OR REPLACE INTO downloads(file,added,completed) VALUES(?,?,?)", d.file, d.added, d.completed)
+  fun removeDownload(id: Int) = run("DELETE FROM downloads WHERE file=?", id)
+
   fun messagesWithFile(id: Int) = list("SELECT $MESSAGE FROM messages WHERE file=?", id, map = ::messageOf)
 
   fun setRoster(id: Long, name: String, inRoster: Boolean, subscribed: Boolean) =

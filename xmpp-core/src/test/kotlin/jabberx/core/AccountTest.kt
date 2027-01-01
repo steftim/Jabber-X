@@ -1356,6 +1356,27 @@ class AccountTest {
     assertFalse(path.exists())
   }
 
+  @Test fun downloadsAreListed() {
+    signIn(); roster(BOB)
+    fun receive(name: String, mime: String): Int {
+      val url = "https://files.example.org/x/$name"; FakeWeb.files[url] = name.toByteArray(); receiveFile(BOB, url, mime)
+      val content = seen<TdApi.UpdateNewMessage>().last().message.content
+      return when (content) { is TdApi.MessageDocument -> content.document.document.id; is TdApi.MessagePhoto -> content.photo.sizes.last().photo.id; else -> error("$content") }
+    }
+    fun list(active: Boolean = false, completed: Boolean = false) = request(TdApi.SearchFileDownloads("", active, completed, "", 100)) as TdApi.FoundFileDownloads
+    val report = receive("report.pdf", "application/pdf"); val photo = receive("cat.jpg", "image/jpeg"); val lost = receive("lost.zip", "application/zip")
+    FakeWeb.files.remove("https://files.example.org/x/lost.zip")
+    assertEquals(0, list().files.size)
+    for (id in listOf(report, photo, lost)) request(TdApi.DownloadFile(id, 1, 0, 0, false))
+    eventually("завершення") { list(completed = true).files.size == 1 && list(active = true).files.singleOrNull()?.isPaused == true }
+    assertEquals(setOf(report, lost), list().files.map { it.fileId }.toSet())
+    assertEquals(report, seen<TdApi.UpdateFileDownload>().single { it.completeDate != 0 }.fileId)
+    request(TdApi.Close()); open(); assertEquals(2, list().files.size)
+    val path = File((request(TdApi.GetFile(report)) as TdApi.File).local.path)
+    request(TdApi.RemoveFileFromDownloads(report, false)); assertTrue(path.exists()); assertEquals(lost, list().files.single().fileId)
+    request(TdApi.RemoveAllFilesFromDownloads(false, false, false)); assertEquals(0, list().files.size)
+  }
+
   @Test fun storageIsCountedAndCleaned() {
     signIn(); roster("bob@example.org")
     fun receive(name: String, mime: String): TdApi.File {

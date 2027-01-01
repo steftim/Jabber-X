@@ -2426,4 +2426,10 @@
   <string name="KeptEdited">виправлено %1$s</string>
   <string name="ProfileNote">Нотатка</string>
   <string name="ProfileNoteHint">Її бачитимете лише ви, на цьому пристрої</string>
+  <string name="NoDownloads">Тут з’являтимуться файли, музика й відео, завантажені з чатів</string>
+  <string name="DownloadsActive">Завантажуються</string>
+  <string name="DownloadsCompleted">Нещодавно завантажені</string>
+  <string name="RemoveFromDownloads">Прибрати зі списку</string>
+  <string name="ClearDownloads">Очистити список</string>
+  <string name="ClearDownloadsHint">Самі файли залишаться на пристрої.</string>
 </resources>

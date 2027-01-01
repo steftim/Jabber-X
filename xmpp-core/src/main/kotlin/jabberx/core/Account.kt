@@ -62,6 +62,7 @@ class Account(
   private val loading = HashMap<Long, ArrayList<() -> Unit>>()
 
   private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate), this)
+  private val downloads = Downloads(store, files, emit) { message(it) }
   internal val groups = Groups(this)
   private val folders = Folders(this)
   internal val omemo = Omemo(this, Scheme.OMEMO)
@@ -782,6 +783,8 @@ class Account(
     waitingFiles.remove(fileId)?.invoke(null)
     store.messagesWithFile(fileId).filter { it.state == Store.PENDING }.forEach { onRejected(it.stanzaId, error) }
   }
+
+  override fun onDownloadChanged(fileId: Int, isStarted: Boolean) = if (isStarted) downloads.onStarted(fileId) else downloads.onChanged(fileId)
 
   override fun onFileReady(file: FileRow) {
     waitingFiles.remove(file.id)?.invoke(file)
@@ -2142,6 +2145,9 @@ class Account(
     is TdApi.GetRemoteFile -> q.remoteFileId.toIntOrNull()?.let(files::file) ?: notFound
     is TdApi.DownloadFile -> files.download(q.fileId) ?: notFound
     is TdApi.CancelDownloadFile -> { files.cancelDownload(q.fileId); TdApi.Ok() }
+    is TdApi.SearchFileDownloads -> downloads.search(q)
+    is TdApi.RemoveFileFromDownloads -> if (downloads.remove(q.fileId, q.deleteFromCache)) TdApi.Ok() else notFound
+    is TdApi.RemoveAllFilesFromDownloads -> { downloads.removeAll(q); TdApi.Ok() }
     is TdApi.DeleteFile -> { files.delete(q.fileId); TdApi.Ok() }
     // Вивантажувати ще не надіслане зарано: досить, щоб інтерфейс міг створити файл
     is TdApi.PreliminaryUploadFile -> files.input(q.file)?.let { files.file(it.id) } ?: invalid("The file can’t be read")

@@ -69,6 +69,7 @@ import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.ui.CallListController;
 import org.thunderdog.challegram.ui.ChatsController;
 import org.thunderdog.challegram.ui.FeatureToggles;
+import org.thunderdog.challegram.ui.DownloadsController;
 import org.thunderdog.challegram.ui.ListItem;
 import org.thunderdog.challegram.ui.PeopleController;
 import org.thunderdog.challegram.ui.SettingsAdapter;
@@ -297,6 +298,7 @@ public class DrawerController extends ViewController<Void> implements
       items.add(new ListItem(ListItem.TYPE_DRAWER_ITEM, R.id.btn_calls, R.drawable.baseline_call_24, R.string.Calls));
     }
     items.add(new ListItem(ListItem.TYPE_DRAWER_ITEM, R.id.btn_savedMessages, R.drawable.baseline_bookmark_24, R.string.SavedMessages));
+    items.add(new ListItem(ListItem.TYPE_DRAWER_ITEM, R.id.btn_downloads, R.drawable.baseline_file_download_24, R.string.Downloads));
     this.settingsClickBait = getSettingsClickBait();
     items.add(new ListItem(ListItem.TYPE_DRAWER_ITEM, R.id.btn_settings, R.drawable.baseline_settings_24, R.string.Settings));
 
@@ -890,6 +892,8 @@ public class DrawerController extends ViewController<Void> implements
       if (Test.NEED_CLICK) {
         Test.onClick(context);
       }
+    } else if (viewId == R.id.btn_downloads) {
+      openController(new DownloadsController(context, context.currentTdlib()));
     } else if (viewId == R.id.btn_savedMessages) {
       openSavedMessages();
     } else if (viewId == R.id.btn_addAccount) {

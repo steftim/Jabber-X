@@ -1528,4 +1528,7 @@
   <item type="id" name="btn_keepMessages" />
   <item type="id" name="btn_messageVersions" />
   <item type="id" name="btn_profileNote" />
+  <item type="id" name="btn_clearDownloads" />
+  <item type="id" name="btn_removeFromDownloads" />
+  <item type="id" name="controller_downloads" />
 </resources>

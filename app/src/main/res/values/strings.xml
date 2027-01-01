@@ -6289,4 +6289,10 @@
   <string name="KeptEdited">edited %1$s</string>
   <string name="ProfileNote">Note</string>
   <string name="ProfileNoteHint">Only you will see it, on this device</string>
+  <string name="NoDownloads">Files, music and videos downloaded from chats will appear here</string>
+  <string name="DownloadsActive">Downloading</string>
+  <string name="DownloadsCompleted">Recently downloaded</string>
+  <string name="RemoveFromDownloads">Remove from the list</string>
+  <string name="ClearDownloads">Clear the list</string>
+  <string name="ClearDownloadsHint">The files themselves will stay on the device.</string>
 </resources>

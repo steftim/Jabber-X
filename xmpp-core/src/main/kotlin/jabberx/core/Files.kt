@@ -38,6 +38,8 @@ class Files(
     /** Файл повністю на пристрої. */
     fun onFileReady(file: FileRow)
     fun onUploaded(file: FileRow)
+    /** Завантаження почалося, зупинилося, завершилося, або файл прибрано. */
+    fun onDownloadChanged(fileId: Int, isStarted: Boolean)
     fun onUploadFailed(fileId: Int, error: String)
     val isOnline: Boolean
     /** Відкриває файл OpenPGP; null, якщо власного ключа немає. Виконується поза потоком ядра. */
@@ -300,6 +302,9 @@ class Files(
 
   // Завантаження
 
+  fun isDownloading(id: Int) = active[id]?.isDownloading == true
+  fun isOnDevice(id: Int) = store.file(id)?.path.let { !it.isNullOrEmpty() && File(it).isFile }
+
   fun download(id: Int): TdApi.File? {
     val f = store.file(id) ?: return null
     // Файл могли видалити поза застосунком
@@ -319,6 +324,7 @@ class Files(
         startDownload(f, w)
       }
       publish(id)
+      if (isDownloading(id)) owner.onDownloadChanged(id, true)
     }
     return file(id)
   }
@@ -391,6 +397,7 @@ class Files(
     active.remove(id)
     if (file != null) complete(id, file)
     publish(id)
+    owner.onDownloadChanged(id, false)
   }
 
   fun cancelDownload(id: Int) {
@@ -398,6 +405,7 @@ class Files(
     w.cancelled = true
     active.remove(id)
     publish(id)
+    owner.onDownloadChanged(id, false)
   }
 
   /** Більшість клієнтів надсилає саме лише посилання, а людина має бачити розмір до завантаження. */
@@ -422,6 +430,7 @@ class Files(
     // Чужі файли, вибрані користувачем, не чіпаємо
     if (f.path.isNotEmpty() && File(f.path).parentFile == directory && !store.isPathShared(id, f.path)) File(f.path).delete()
     if (f.url.isEmpty()) store.deleteFile(id) else { store.setFilePath(id, "", f.size); publish(id) }
+    owner.onDownloadChanged(id, false)
   }
 
   // Сховище
