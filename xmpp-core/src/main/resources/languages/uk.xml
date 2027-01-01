@@ -1258,7 +1258,7 @@
   <string name="ClearDrawing">Стерти малюнок</string>
   <string name="ClearHistoryAllConfirm">Справді очистити історію цього чату для всіх? Скасувати це не можна.</string>
   <string name="ClearHistoryBtn">Очистити</string>
-  <string name="ClearHistoryConfirm">Справді очистити історію цього чату? Скасувати це не можна.</string>
+  <string name="ClearHistoryConfirm">Очистити історію цього чату на цьому пристрої? Скасувати це не можна. В інших людей вона лишиться.</string>
   <string name="ClearSavedMessagesConfirm">Справді видалити всі **збережені повідомлення**? Скасувати це не можна.</string>
   <string name="ClearSavedMessagesSecondaryConfirm">**Останнє попередження.**\n\nБуде видалено **всі збережені повідомлення**. Відновити їх не вдасться.</string>
   <string name="ClearXChats_one">Очистити медіа в %1$s чаті? Їх доведеться завантажувати знову.</string>
@@ -1331,10 +1331,10 @@
   <string name="DeletedXChats_many">Видалено %1$s чатів</string>
   <string name="DeletedXChats_other">Видалено %1$s чати</string>
   <string name="DestroyGroupHint">Групу буде видалено разом з усіма учасниками й повідомленнями. Видалити її?</string>
-  <string name="DestroyX_one">Знищити %2$s? Група зникне у вас і ще в %1$s учасника.</string>
-  <string name="DestroyX_few">Знищити %2$s? Група зникне у вас і ще в %1$s учасників.</string>
-  <string name="DestroyX_many">Знищити %2$s? Група зникне у вас і ще в %1$s учасників.</string>
-  <string name="DestroyX_other">Знищити %2$s? Група зникне у вас і ще в %1$s учасників.</string>
+  <string name="DestroyX_one">Знищити %2$s? Чат зникне у вас і ще в %1$s учасника.</string>
+  <string name="DestroyX_few">Знищити %2$s? Чат зникне у вас і ще в %1$s учасників.</string>
+  <string name="DestroyX_many">Знищити %2$s? Чат зникне у вас і ще в %1$s учасників.</string>
+  <string name="DestroyX_other">Знищити %2$s? Чат зникне у вас і ще в %1$s учасників.</string>
   <string name="DestroyXNoMembers">Знищити %1$s?</string>
   <string name="Devices">Пристрої</string>
   <string name="DisableAutoNightModeDesc">Зміна теми вимкне автоматичний нічний режим.\n\nУвімкнути його знову можна в Налаштуваннях &gt; Теми й чати.</string>

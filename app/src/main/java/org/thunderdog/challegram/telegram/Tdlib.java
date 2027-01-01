@@ -3123,7 +3123,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canClearHistoryForAllUsers (TdApi.Chat chat) {
-    return chat != null && chat.lastMessage != null && chat.canBeDeletedForAllUsers;
+    return false; // XMPP не має способу стерти історію в інших
   }
 
   public boolean canClearHistoryOnlyForSelf (long chatId) {
@@ -5562,7 +5562,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public boolean canRevokeChat (long chatId) {
-    return ChatId.isPrivate(chatId) && !isSelfChat(chatId) && !isBotChat(chatId);
+    return false; // XMPP не має способу стерти історію в співрозмовника
   }
 
   public void deleteChat (long chatId, boolean revoke, @Nullable Runnable after) {

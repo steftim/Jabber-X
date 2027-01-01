@@ -4704,7 +4704,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   }
 
   private boolean canDestroyChat () {
-    return chat != null && chat.canBeDeletedForAllUsers;
+    return supergroup != null && TD.isCreator(supergroup.status);
   }
 
   private boolean canClearHistory () {
