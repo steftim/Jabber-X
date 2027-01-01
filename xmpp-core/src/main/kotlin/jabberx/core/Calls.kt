@@ -293,6 +293,8 @@ internal class Calls(private val a: Account) {
 
   private fun opener(call: Call): (StandardExtensionElement) -> String = { element ->
     val sealed = element.getFirstElement("encrypted", OmemoXml.NS)?.let(OmemoXml::read) ?: throw Jingle.Malformed("no key")
+    // Усі потоки дзвінка й відповідь на <proceed> мають бути від того самого пристрою (SEC-04)
+    if (call.device != null && call.device != sealed.device) throw SecurityException("the key of the call came from another device")
     call.device = sealed.device
     a.omemo.openCall(call.peer.jid, sealed) ?: throw SecurityException("the key of the call can’t be read")
   }

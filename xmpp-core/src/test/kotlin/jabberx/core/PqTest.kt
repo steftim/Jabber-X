@@ -23,7 +23,10 @@ import java.io.IOException
 @Config(sdk = [34], manifest = Config.NONE)
 class PqTest {
   private val directory = File.createTempFile("post-quantum", "").apply { delete(); mkdirs() }
-  @Before fun start() { AndroidSmackInitializer.initialize(RuntimeEnvironment.getApplication()); Annotations.register(); assertTrue(PqNative.isAvailable) }
+  @Before fun start() {
+    Core.vault = object : PasswordVault { override fun encrypt(password: String) = password.toByteArray(); override fun decrypt(data: ByteArray) = String(data) }
+    AndroidSmackInitializer.initialize(RuntimeEnvironment.getApplication()); Annotations.register(); assertTrue(PqNative.isAvailable)
+  }
 
   private val A = "alice@example.com"
   private val B = "bob@example.com"

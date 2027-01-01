@@ -366,7 +366,11 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
   /** Починає сеанс наново і повідомляє про це відправника: його наступні повідомлення вже відкриються. */
   private fun heal(id: Pair<String, Int>) {
     if (!healed.add(id)) return
-    transport?.fetchBundle(scheme, id.first, id.second, a.later { b -> if (begin(id, b)) confirm(id) })
+    transport?.fetchBundle(scheme, id.first, id.second, a.later { b ->
+      // Не дозволяємо серверові підмінити вже відомий ключ особистості через авто-відновлення сеансу (SEC-03)
+      val old = table.device(id.first, id.second)?.identity
+      if (b != null && (old == null || old.contentEquals(b.identity)) && begin(id, b)) confirm(id)
+    })
   }
 
   private fun confirm(id: Pair<String, Int>) {

@@ -58,17 +58,23 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
   init {
     val saved = store.option(IDENTITY)
     if (saved != null) {
-      identity = IdentityKeyPair(Base64.decode(saved, Base64.NO_WRAP))
+      val raw = if (saved.startsWith(VAULT_PREFIX)) Base64.decode(Core.vault.decrypt(Base64.decode(saved.removePrefix(VAULT_PREFIX), Base64.NO_WRAP)), Base64.NO_WRAP)
+        else Base64.decode(saved, Base64.NO_WRAP)
+      identity = IdentityKeyPair(raw)
       device = store.option(DEVICE)!!.toInt()
+      if (!saved.startsWith(VAULT_PREFIX)) store.setOption(IDENTITY, sealSecret(raw))
     } else {
       identity = KeyHelper.generateIdentityKeyPair()
       device = 1 + random.nextInt(Int.MAX_VALUE - 1)
       store.transaction {
-        store.setOption(IDENTITY, Base64.encodeToString(identity.serialize(), Base64.NO_WRAP))
+        store.setOption(IDENTITY, sealSecret(identity.serialize()))
         store.setOption(DEVICE, device.toString())
       }
     }
   }
+
+  private fun sealSecret(bytes: ByteArray) =
+    VAULT_PREFIX + Base64.encodeToString(Core.vault.encrypt(Base64.encodeToString(bytes, Base64.NO_WRAP)), Base64.NO_WRAP)
 
   override val publicKey: ByteArray get() = identity.publicKey.serialize()
   override val ownFingerprint get() = DeviceRow.fingerprintOf(publicKey)
@@ -152,8 +158,12 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
   override fun getLocalRegistrationId() = device
 
   override fun saveIdentity(a: SignalProtocolAddress, key: IdentityKey) = table.remember(a.name, a.deviceId, key.serialize())
-  // Кому можна писати, вирішує Omemo ще до шифрування
-  override fun isTrustedIdentity(a: SignalProtocolAddress, key: IdentityKey, d: IdentityKeyStore.Direction) = true
+  // Кому можна писати, вирішує Omemo; на вхід не дозволяємо тихо замінити довірений/перевірений ключ пристрою (SEC-03)
+  override fun isTrustedIdentity(a: SignalProtocolAddress, key: IdentityKey, d: IdentityKeyStore.Direction): Boolean {
+    if (d != IdentityKeyStore.Direction.RECEIVING) return true
+    val old = table.device(a.name, a.deviceId)
+    return old?.identity == null || !old.isUsable || old.identity.contentEquals(key.serialize())
+  }
   override fun getIdentity(a: SignalProtocolAddress) = table.device(a.name, a.deviceId)?.identity?.let { IdentityKey(it, 0) }
 
   override fun loadPreKey(id: Int) = PreKeyRecord(store.preKey(id) ?: throw InvalidKeyIdException("no key $id"))
@@ -179,7 +189,7 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
   companion object {
     /** Кожне повідомлення відкривається лише раз: після цього його ключа вже немає. */
     fun open(protocol: SignalProtocolStore, device: Int, jid: String, s: Sealed): Opened {
-      val mine = s.keys.filter { it.device == device }
+      val mine = s.keys.filter { it.device == device }.take(MAX_ATTEMPTS)
       if (mine.isEmpty()) return if (s.payload == null) Opened.Empty else Opened.Unreadable(false, "not for this device")
       var failure: Throwable? = null
       // Номер пристрою в іншого учасника кімнати може випадково збігтися з нашим
@@ -212,10 +222,12 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
       Cipher.getInstance("AES/GCM/NoPadding").apply { init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv)) }
 
     private const val IDENTITY = "omemo_identity"
+    private const val VAULT_PREFIX = "v1:"
     private const val DEVICE = "omemo_device"
     private const val NEXT = "omemo_next"
     private const val PRE_KEYS = 100
     private const val MAX_ID = 0xffffff - 1
+    private const val MAX_ATTEMPTS = 8
     private const val SIGNED_MILLIS = 30L * 24 * 3600 * 1000
   }
 }

@@ -14,8 +14,10 @@ use libsignal_protocol::kem::{KeyPair as KemPair, KeyType, PublicKey as KemPubli
 use libsignal_protocol::*;
 use rand::TryRngCore as _;
 use rand::rngs::OsRng;
+use zeroize::Zeroizing;
 
 type Bytes = Vec<u8>;
+type Secret = Zeroizing<Bytes>;
 
 struct Failure(String);
 
@@ -48,8 +50,12 @@ fn now<T>(f: impl Future<Output = T>) -> T {
     f.now_or_never().expect("stores never wait")
 }
 
+fn pos(n: jint) -> Outcome<u32> {
+    u32::try_from(n).map_err(|_| bad("number"))
+}
+
 fn address(name: &str, device: jint) -> Outcome<ProtocolAddress> {
-    let device = u32::try_from(device).ok().and_then(|d| DeviceId::try_from(d).ok());
+    let device = pos(device).ok().and_then(|d| DeviceId::try_from(d).ok());
     Ok(ProtocolAddress::new(name.to_owned(), device.ok_or_else(|| bad("device"))?))
 }
 
@@ -148,6 +154,12 @@ impl<'l> Jni<'_, 'l> {
     fn maybe(&mut self, a: &JByteArray) -> Outcome<Option<Bytes>> {
         if a.is_null() { Ok(None) } else { self.bytes(a).map(Some) }
     }
+    fn secret(&mut self, a: &JByteArray) -> Outcome<Secret> {
+        self.bytes(a).map(Zeroizing::new)
+    }
+    fn maybe_secret(&mut self, a: &JByteArray) -> Outcome<Option<Secret>> {
+        self.maybe(a).map(|o| o.map(Zeroizing::new))
+    }
     fn text(&mut self, s: &JString) -> Outcome<String> {
         Ok(self.0.get_string(s)?.into())
     }
@@ -190,10 +202,11 @@ fn run<'l, T>(env: &mut JNIEnv<'l>, none: T, f: impl FnOnce(&mut Jni<'_, 'l>) ->
 
 fn many<'l>(env: &mut JNIEnv<'l>, f: impl FnOnce(&mut Jni<'_, 'l>) -> Outcome<Vec<Bytes>>) -> jobjectArray {
     run(env, std::ptr::null_mut(), |j| {
-        let list = f(j)?;
+        let mut list = f(j)?;
         let out = j.0.new_object_array(list.len() as i32, "[B", JObject::null())?;
-        for (i, bytes) in list.iter().enumerate() {
+        for (i, bytes) in list.iter_mut().enumerate() {
             let item = j.0.byte_array_from_slice(bytes)?;
+            zeroize::Zeroize::zeroize(bytes);
             j.0.set_object_array_element(&out, i as i32, &item)?;
             j.0.delete_local_ref(item)?;
         }
@@ -226,7 +239,7 @@ pub extern "system" fn Java_jabberx_core_PqNative_identity<'l>(mut env: JNIEnv<'
 pub extern "system" fn Java_jabberx_core_PqNative_preKey<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, id: jint) -> jobjectArray {
     many(&mut env, |_| {
         let pair = KeyPair::generate(&mut OsRng.unwrap_err());
-        Ok(vec![PreKeyRecord::new((id as u32).into(), &pair).serialize()?, pair.public_key.serialize().into()])
+        Ok(vec![PreKeyRecord::new(pos(id)?.into(), &pair).serialize()?, pair.public_key.serialize().into()])
     })
 }
 
@@ -234,12 +247,12 @@ pub extern "system" fn Java_jabberx_core_PqNative_preKey<'l>(mut env: JNIEnv<'l>
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_jabberx_core_PqNative_signedKey<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, own: JByteArray<'l>, id: jint, millis: jlong) -> jobjectArray {
     many(&mut env, |j| {
-        let own = identity(&j.bytes(&own)?)?;
+        let own = identity(&j.secret(&own)?)?;
         let mut rng = OsRng.unwrap_err();
         let pair = KeyPair::generate(&mut rng);
         let public: Bytes = pair.public_key.serialize().into();
         let signature = own.private_key().calculate_signature(&public, &mut rng).map_err(|e| bad(&e.to_string()))?;
-        let record = SignedPreKeyRecord::new((id as u32).into(), Timestamp::from_epoch_millis(millis as u64), &pair, &signature);
+        let record = SignedPreKeyRecord::new(pos(id)?.into(), Timestamp::from_epoch_millis(millis as u64), &pair, &signature);
         Ok(vec![record.serialize()?, public, signature.into()])
     })
 }
@@ -248,12 +261,12 @@ pub extern "system" fn Java_jabberx_core_PqNative_signedKey<'l>(mut env: JNIEnv<
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_jabberx_core_PqNative_kemKey<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, own: JByteArray<'l>, id: jint, millis: jlong) -> jobjectArray {
     many(&mut env, |j| {
-        let own = identity(&j.bytes(&own)?)?;
+        let own = identity(&j.secret(&own)?)?;
         let mut rng = OsRng.unwrap_err();
         let pair = KemPair::generate(KeyType::MLKEM1024, &mut rng);
         let public: Bytes = pair.public_key.serialize().into();
         let signature = own.private_key().calculate_signature(&public, &mut rng).map_err(|e| bad(&e.to_string()))?;
-        let record = KyberPreKeyRecord::new((id as u32).into(), Timestamp::from_epoch_millis(millis as u64), &pair, &signature);
+        let record = KyberPreKeyRecord::new(pos(id)?.into(), Timestamp::from_epoch_millis(millis as u64), &pair, &signature);
         Ok(vec![record.serialize()?, public, signature.into()])
     })
 }
@@ -267,7 +280,7 @@ fn sign_both(own: &IdentityKeyPair, pq: &PqIdentityKeyPair, text: &[u8]) -> Outc
 fn binding(id: jint, key: &[u8], ids: &[u32], keys: &[Bytes]) -> Outcome<[u8; PQ_KEM_BINDING_LEN]> {
     if ids.len() != keys.len() { return Err(bad("keys")); }
     let all: Vec<(KyberPreKeyId, &[u8])> = ids.iter().zip(keys).map(|(i, k)| ((*i).into(), k.as_slice())).collect();
-    Ok(pq_kem_binding((id as u32).into(), key, &all))
+    Ok(pq_kem_binding(pos(id)?.into(), key, &all))
 }
 
 /// Підписує опубліковані ключі обома ключами особистості: [ML-DSA-87, XEdDSA].
@@ -277,11 +290,11 @@ pub extern "system" fn Java_jabberx_core_PqNative_signBundle<'l>(
     kem_id: jint, kem: JByteArray<'l>, ids: JIntArray<'l>, keys: JObjectArray<'l>,
 ) -> jobjectArray {
     many(&mut env, |j| {
-        let own = identity(&j.bytes(&own)?)?;
-        let pq = PqIdentityKeyPair::deserialize(&j.bytes(&pq)?)?;
+        let own = identity(&j.secret(&own)?)?;
+        let pq = PqIdentityKeyPair::deserialize(&j.secret(&pq)?)?;
         let signed = PublicKey::deserialize(&j.bytes(&signed)?).map_err(|e| bad(&e.to_string()))?;
         let digest = binding(kem_id, &j.bytes(&kem)?, &j.ints(&ids)?, &j.all(&keys)?)?;
-        let text = pq_bundle_transcript(own.identity_key(), &pq.public_key(), (signed_id as u32).into(), &signed, &digest);
+        let text = pq_bundle_transcript(own.identity_key(), &pq.public_key(), pos(signed_id)?.into(), &signed, &digest);
         sign_both(&own, &pq, &text)
     })
 }
@@ -298,10 +311,11 @@ pub extern "system" fn Java_jabberx_core_PqNative_start<'l>(
     ids: JIntArray<'l>, keys: JObjectArray<'l>, signatures: JObjectArray<'l>,
 ) -> jobjectArray {
     many(&mut env, |j| {
-        let mut identities = Identities(identity(&j.bytes(&own)?)?);
+        let mut identities = Identities(identity(&j.secret(&own)?)?);
         let local = address(&j.text(&own_name)?, own_device)?;
         let remote = address(&j.text(&name)?, device)?;
-        let mut sessions = Sessions::new(j.maybe(&session)?)?;
+        let session_bytes = j.maybe_secret(&session)?;
+        let mut sessions = Sessions::new(session_bytes.as_deref().map(|s| s.to_vec()))?;
         let p: [Bytes; 9] = j.all(&parts)?.try_into().map_err(|_| bad("parts"))?;
         let ids = j.ints(&ids)?;
         let keys = j.all(&keys)?;
@@ -321,10 +335,10 @@ pub extern "system" fn Java_jabberx_core_PqNative_start<'l>(
         }
         let (kem_id, kem_key, kem_signature) = match usize::try_from(chosen) {
             Ok(i) => (*ids.get(i).ok_or_else(|| bad("choice"))?, kem(&keys[i])?, signatures[i].clone()),
-            Err(_) => (kem_id as u32, kem(&p[4])?, p[5].clone()),
+            Err(_) => (pos(kem_id)?, kem(&p[4])?, p[5].clone()),
         };
         let bundle = PreKeyBundle::new(
-            0, remote.device_id(), Some(((pre_id as u32).into(), curve(&p[3])?)), (signed_id as u32).into(), curve(&p[1])?, p[2].clone(),
+            0, remote.device_id(), Some((pos(pre_id)?.into(), curve(&p[3])?)), pos(signed_id)?.into(), curve(&p[1])?, p[2].clone(),
             kem_id.into(), kem_key, kem_signature, their,
         )?.with_pq_identity(PqIdentityKey::deserialize(&p[6])?, PqSignature::deserialize(&p[7])?, p[8].clone(), digest.to_vec());
         now(process_prekey_bundle(&remote, &local, &mut sessions, &mut identities, &bundle, SystemTime::now(), &mut OsRng.unwrap_err()))?;
@@ -339,11 +353,13 @@ pub extern "system" fn Java_jabberx_core_PqNative_encrypt<'l>(
     session: JByteArray<'l>, text: JByteArray<'l>,
 ) -> jobjectArray {
     many(&mut env, |j| {
-        let mut identities = Identities(identity(&j.bytes(&own)?)?);
+        let mut identities = Identities(identity(&j.secret(&own)?)?);
         let local = address(&j.text(&own_name)?, own_device)?;
         let remote = address(&j.text(&name)?, device)?;
-        let mut sessions = Sessions::new(j.maybe(&session)?)?;
-        let m = now(message_encrypt(&j.bytes(&text)?, &remote, &local, &mut sessions, &mut identities, SystemTime::now(), &mut OsRng.unwrap_err()))?;
+        let session_bytes = j.maybe_secret(&session)?;
+        let mut sessions = Sessions::new(session_bytes.as_deref().map(|s| s.to_vec()))?;
+        let text = j.secret(&text)?;
+        let m = now(message_encrypt(&text, &remote, &local, &mut sessions, &mut identities, SystemTime::now(), &mut OsRng.unwrap_err()))?;
         let is_first = m.message_type() == CiphertextMessageType::PreKey;
         Ok(vec![m.serialize().to_vec(), sessions.bytes()?, vec![is_first.into()]])
     })
@@ -369,15 +385,19 @@ pub extern "system" fn Java_jabberx_core_PqNative_decrypt<'l>(
     session: JByteArray<'l>, message: JByteArray<'l>, is_first: jboolean, pre: JByteArray<'l>, signed: JByteArray<'l>, kem: JByteArray<'l>,
 ) -> jobjectArray {
     many(&mut env, |j| {
-        let mut identities = Identities(identity(&j.bytes(&own)?)?);
+        let mut identities = Identities(identity(&j.secret(&own)?)?);
         let local = address(&j.text(&own_name)?, own_device)?;
         let remote = address(&j.text(&name)?, device)?;
-        let mut sessions = Sessions::new(j.maybe(&session)?)?;
+        let session_bytes = j.maybe_secret(&session)?;
+        let mut sessions = Sessions::new(session_bytes.as_deref().map(|s| s.to_vec()))?;
         let message = j.bytes(&message)?;
         let mut rng = OsRng.unwrap_err();
-        let mut kem_keys = KemKeys(j.maybe(&kem)?.map(|b| KyberPreKeyRecord::deserialize(&b)).transpose()?, false);
-        let mut pre_keys = PreKeys(j.maybe(&pre)?.map(|b| PreKeyRecord::deserialize(&b)).transpose()?, false);
-        let signed_keys = SignedKeys(j.maybe(&signed)?.map(|b| SignedPreKeyRecord::deserialize(&b)).transpose()?);
+        let kem_bytes = j.maybe_secret(&kem)?;
+        let pre_bytes = j.maybe_secret(&pre)?;
+        let signed_bytes = j.maybe_secret(&signed)?;
+        let mut kem_keys = KemKeys(kem_bytes.as_deref().map(|b| KyberPreKeyRecord::deserialize(b)).transpose()?, false);
+        let mut pre_keys = PreKeys(pre_bytes.as_deref().map(|b| PreKeyRecord::deserialize(b)).transpose()?, false);
+        let signed_keys = SignedKeys(signed_bytes.as_deref().map(|b| SignedPreKeyRecord::deserialize(b)).transpose()?);
         let first;
         let plain;
         let (text, m) = if is_first != 0 {
@@ -407,10 +427,10 @@ pub extern "system" fn Java_jabberx_core_PqNative_signStart<'l>(
     names: JObjectArray<'l>, devices: JIntArray<'l>, messages: JObjectArray<'l>,
 ) -> jobjectArray {
     many(&mut env, |j| {
-        let own = identity(&j.bytes(&own)?)?;
-        let pq = PqIdentityKeyPair::deserialize(&j.bytes(&pq)?)?;
+        let own = identity(&j.secret(&own)?)?;
+        let pq = PqIdentityKeyPair::deserialize(&j.secret(&pq)?)?;
         let (names, devices, messages) = (j.texts(&names)?, j.ints(&devices)?, j.all(&messages)?);
-        let text = pq_kex_auth_transcript(&j.text(&own_name)?, own_device as u32, own.identity_key(), &pq.public_key(), &entries(&names, &devices, &messages)?);
+        let text = pq_kex_auth_transcript(&j.text(&own_name)?, pos(own_device)?, own.identity_key(), &pq.public_key(), &entries(&names, &devices, &messages)?);
         sign_both(&own, &pq, &text)
     })
 }
@@ -423,6 +443,6 @@ pub extern "system" fn Java_jabberx_core_PqNative_checkStart<'l>(
     run(&mut env, 0, |j| {
         let key = IdentityKey::decode(&j.bytes(&key)?)?;
         let (names, devices, messages) = (j.texts(&names)?, j.ints(&devices)?, j.all(&messages)?);
-        Ok(pq_kex_auth_verify(&j.text(&name)?, device as u32, &key, &j.bytes(&pq)?, &j.bytes(&first)?, &j.bytes(&second)?, &entries(&names, &devices, &messages)?).into())
+        Ok(pq_kex_auth_verify(&j.text(&name)?, pos(device)?, &key, &j.bytes(&pq)?, &j.bytes(&first)?, &j.bytes(&second)?, &entries(&names, &devices, &messages)?).into())
     })
 }

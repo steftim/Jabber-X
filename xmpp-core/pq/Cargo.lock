@@ -764,6 +764,7 @@ dependencies = [
  "jni",
  "libsignal-protocol",
  "rand 0.9.5",
+ "zeroize",
 ]
 
 [[package]]

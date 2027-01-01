@@ -33,13 +33,20 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
   private val random = SecureRandom()
 
   init {
-    fun saved(name: String) = store.option(name)?.let { Base64.decode(it, Base64.NO_WRAP) }
+    fun sealSecret(bytes: ByteArray) = VAULT_PREFIX + Base64.encodeToString(Core.vault.encrypt(Base64.encodeToString(bytes, Base64.NO_WRAP)), Base64.NO_WRAP)
+    fun saved(name: String): ByteArray? {
+      val v = store.option(name) ?: return null
+      if (v.startsWith(VAULT_PREFIX)) return Base64.decode(Core.vault.decrypt(Base64.decode(v.removePrefix(VAULT_PREFIX), Base64.NO_WRAP)), Base64.NO_WRAP)
+      val raw = Base64.decode(v, Base64.NO_WRAP)
+      if (name in SECRET_NAMES) store.setOption(name, sealSecret(raw))
+      return raw
+    }
     val old = NAMES.map(::saved)
     val all = if (old.all { it != null }) old.map { it!! } else PqNative.identity().toList()
     identity = all[0]; publicKey = all[1]; pqIdentity = all[2]; pqPublic = all[3]
     device = if (old[0] != null) store.option(DEVICE)!!.toInt() else 1 + random.nextInt(Int.MAX_VALUE - 1)
     if (old[0] == null) store.transaction {
-      NAMES.zip(all).forEach { (name, bytes) -> store.setOption(name, Base64.encodeToString(bytes, Base64.NO_WRAP)) }
+      NAMES.zip(all).forEach { (name, bytes) -> store.setOption(name, if (name in SECRET_NAMES) sealSecret(bytes) else Base64.encodeToString(bytes, Base64.NO_WRAP)) }
       store.setOption(DEVICE, device.toString())
     }
   }
@@ -144,8 +151,14 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
     val payload = s.payload
     if (mine.isEmpty()) return if (payload == null) Opened.Empty else Opened.Unreadable(false, "not for this device")
     val first = mine.filter { it.isPreKey }.mapNotNull { k -> try { k to PqNative.inspect(k.data) } catch (_: IllegalStateException) { null } }.toMap()
-    // Підпис перевіряється раніше за все інше: бібліотека зберігає сеанс, щойно побачить його початок
-    if (first.isNotEmpty()) checkStart(jid, s, first.values)?.let { return Opened.Unreadable(false, it) }
+    // Підпис і стабільність ключа перевіряються до розшифрування; у базу нічого не пишемо до перевірки конверта (SEC-03)
+    val startKey = if (first.isNotEmpty()) {
+      val identity = first.values.first()[0]
+      val old = table.device(jid, s.device)
+      if (old?.identity != null && old.isUsable && !old.identity.contentEquals(identity)) return Opened.Unreadable(false, "identity changed")
+      checkStart(jid, s, first.values)?.let { return Opened.Unreadable(false, it) }
+      identity to s.pq!!.auth!!.key
+    } else null
 
     var failure = "no usable key"
     for (key in mine) {
@@ -161,6 +174,19 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
         continue
       }
       val (secret, session, isNew, counter, ratchet) = result
+      val identity = info?.get(0) ?: ring.peer(jid, s.device) ?: return Opened.Unreadable(true, "unknown identity")
+      val envelope = if (payload == null) null else {
+        val opened = try {
+          Envelope.read(PqPayload.open(secret, PqPayload.binding(jid, address, s.device), payload, s.pq!!.commit))
+        } catch (e: GeneralSecurityException) {
+          return Opened.Unreadable(false, "${e.javaClass.simpleName}: ${e.message}")
+        } catch (e: IOException) {
+          return Opened.Unreadable(false, "envelope: ${e.message}")
+        }
+        if (Address.normalize(opened.from) != jid || Address.normalize(opened.to) != address) return Opened.Unreadable(false, "envelope for someone else")
+        if (opened.millis - System.currentTimeMillis() > SKEW_MILLIS || abs(opened.millis - millis) > SKEW_MILLIS) return Opened.Unreadable(false, "sent at another time")
+        opened
+      }
       if (info != null) {
         if (isNew[0].toInt() == 1) {
           // Довготривалий ключ не стирається, тож повтор того самого початку впізнаємо самі
@@ -168,26 +194,17 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
           number(info[1])?.let(ring::use)
           ring.use(number(info[3])!!)
         }
+        if (startKey != null && !pin(jid, startKey.first, startKey.second)) return Opened.Unreadable(false, "post-quantum identity changed")
         ring.remember(jid, s.device, info[0])
       }
       ring.setSession(jid, s.device, session)
-      val identity = info?.get(0) ?: ring.peer(jid, s.device) ?: return Opened.Unreadable(true, "unknown identity")
-      if (payload == null) return Opened.Empty
-      val envelope = try {
-        Envelope.read(PqPayload.open(secret, PqPayload.binding(jid, address, s.device), payload, s.pq!!.commit))
-      } catch (e: GeneralSecurityException) {
-        return Opened.Unreadable(false, "${e.javaClass.simpleName}: ${e.message}")
-      } catch (e: IOException) {
-        return Opened.Unreadable(false, "envelope: ${e.message}")
-      }
-      if (Address.normalize(envelope.from) != jid || Address.normalize(envelope.to) != address) return Opened.Unreadable(false, "envelope for someone else")
-      if (envelope.millis - System.currentTimeMillis() > SKEW_MILLIS || abs(envelope.millis - millis) > SKEW_MILLIS) return Opened.Unreadable(false, "sent at another time")
+      if (envelope == null) return Opened.Empty
       return Opened.Text("", envelope.message, identity.joinToString("") { "%02x".format(it) }, if (number(counter)!! >= HEARTBEAT) ratchet else null)
     }
     return Opened.Unreadable(true, failure)
   }
 
-  /** Повертає причину відмови. */
+  /** Повертає причину відмови; базу не змінює. */
   private fun checkStart(jid: String, s: Sealed, info: Collection<Array<ByteArray>>): String? {
     val identity = info.first()[0]
     if (info.any { !it[0].contentEquals(identity) }) return "different identities"
@@ -198,13 +215,16 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
     } catch (_: IllegalStateException) {
       false
     }
-    return if (!isValid) "bad signature of the session start" else if (!pin(jid, identity, auth.key)) "post-quantum identity changed" else null
+    val pinned = store.pin(jid, identity)
+    return if (!isValid) "bad signature of the session start" else if (pinned != null && !pinned.contentEquals(auth.key)) "post-quantum identity changed" else null
   }
 
   private companion object {
     const val DEVICE = "pq_device"
     const val NEXT = "pq_next"
+    const val VAULT_PREFIX = "v1:"
     val NAMES = listOf("pq_identity", "pq_identity_public", "pq_dsa", "pq_dsa_public")
+    val SECRET_NAMES = setOf("pq_identity", "pq_dsa")
     const val PRE_KEYS = 100
     /** Кожен важить понад 2 КБ, а набір завантажують цілим. */
     const val KEM_KEYS = 32

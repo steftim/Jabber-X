@@ -38,7 +38,7 @@ internal object PqXml {
     val keys = header.getElements("keys", NS).orEmpty().flatMap { block ->
       val jid = block.getAttributeValue("jid")?.substringBefore('/') ?: return@flatMap emptyList()
       block.getElements("key", NS).orEmpty().mapNotNull { k ->
-        Sealed.Key(k.getAttributeValue("rid")?.toIntOrNull() ?: return@mapNotNull null, k.getAttributeValue("kex") == "true", bytes(k.text ?: return@mapNotNull null) ?: return@mapNotNull null, jid)
+        Sealed.Key(k.id("rid") ?: return@mapNotNull null, k.getAttributeValue("kex") == "true", bytes(k.text ?: return@mapNotNull null) ?: return@mapNotNull null, jid)
       }
     }
     val auth = header.getFirstElement("pq-auth", NS)?.let(::auth)
