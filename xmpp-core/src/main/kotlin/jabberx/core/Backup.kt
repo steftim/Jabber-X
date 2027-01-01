@@ -231,7 +231,8 @@ internal object Backup {
     val mode = when (row["encryption"]?.toIntOrNull() ?: 0) { 0 -> Omemo.OFF; 3 -> Omemo.PGP; 5 -> Omemo.ON; 8 -> Omemo.PQ; else -> return null }
     val body = row["body"].orEmpty()
     // Після посилання йдуть розмір і тривалість: url|size|width|height|seconds
-    val parts = (row[FILE]?.let { "${body.trim()}|$it" } ?: body.trim()).split('|')
+    // monocles тримає те саме в окремому полі, а в надісланих ним файлів посилання є лише там
+    val parts = (row[FILE]?.let { "${body.trim()}|$it" } ?: row["fileParams"]?.takeIf { type != 0 && LINK.matches(it.substringBefore('|')) } ?: body.trim()).split('|')
     val link = parts[0].takeIf { (type != 0 || row["oob"] == "1" || SealedFile.isLink(it)) && LINK.matches(it) && (!SealedFile.isLink(it) || SealedFile.parse(it) != null) }
     if (link == null && (type != 0 || body.isBlank())) return null
     val file = link?.let {
