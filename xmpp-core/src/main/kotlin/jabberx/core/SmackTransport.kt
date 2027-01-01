@@ -78,6 +78,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
 
   private val connection: XMPPTCPConnection by lazy(::createConnection)
   private val rooms by lazy { Rooms(connection, credentials.jid, listener) }
+  private val feeds get() = rooms.feeds
   /** Для запитів, які чекають на відповідь: вони не повинні затримувати надсилання. */
   private val slow = Executors.newCachedThreadPool { Thread(it, "jabberx-ask").apply { isDaemon = true } }
   private val roster: Roster by lazy { Roster.getInstanceFor(connection) }
@@ -204,6 +205,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       // «+notify» просить сервер надсилати зміни цих вузлів
       addFeature("${Rooms.METADATA}+notify")
       addFeature("${Rooms.BOOKMARKS}+notify")
+      addFeature("${Feeds.SUBSCRIPTIONS}+notify")
+      addFeature(Feeds.TYPE)
       addFeature("${OmemoXml.DEVICES}+notify")
       if (PqNative.isAvailable) addFeature("${PqXml.DEVICES}+notify")
     }
@@ -215,7 +218,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
         if (!resumed) connection.sendIqRequestAsync(Carbon.Enable())
         // Присутність надсилається останньою: після неї сервер віддає накопичені повідомлення
         if (!resumed) connection.sendStanza(presence().build())
-        if (!resumed) rooms.loadBookmarks()
+        if (!resumed) { rooms.loadBookmarks(); feeds.loadBookmarks() }
         listener.onOnline(resumed)
       }
       override fun connectionClosed() { if (!closed && !connecting) listener.onOffline(null) }
@@ -326,9 +329,15 @@ class SmackTransport(private val credentials: Credentials, private val listener:
 
   private fun sealed(message: Message) = if (PqXml.isIn(message)) PqXml.read(message) else OmemoXml.read(message) ?: PgpXml.read(message)
 
-  override fun moderate(room: String, id: String, done: (String?) -> Unit) = run("moderate", { done(it) }) { rooms.moderate(room, id, done) }
+  override fun moderate(room: String, id: String, done: (String?) -> Unit) = run("moderate", { done(it) }) { if (Address.isFeed(room)) feeds.moderate(room, id, done) else rooms.moderate(room, id, done) }
 
   override fun queryArchive(query: ArchiveQuery) = run("queryArchive") {
+    if (query.room != null && Address.isFeed(query.room)) {
+      wanted += query.id
+      return@run feeds.archive(query, { query.id in wanted }) { page, failure ->
+        if (wanted.remove(query.id)) if (page != null) listener.onArchivePage(query.id, page) else listener.onArchiveFailed(query.id, failure!!)
+      }
+    }
     val version = MamVersion.MAM2
     val form = DataForm.builder(DataForm.Type.submit).addField(FormField.buildHiddenFormType(version.namespace))
     query.with?.let { form.addField(FormField.jidSingleBuilder("with").setValue(bare(it)).build()) }
@@ -350,7 +359,10 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     }
   }
 
-  override fun forgetArchive(queryId: String) { archived.remove(queryId) }
+  /** Запити до стрічок, на які ще чекають. */
+  private val wanted: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+  override fun forgetArchive(queryId: String) { archived.remove(queryId); wanted.remove(queryId) }
 
   private fun onIq(iq: IQ) {
     if (iq.type != IQ.Type.result && iq.type != IQ.Type.error || iq.stanzaId == null) return
@@ -376,6 +388,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
 
   override fun sendMessage(message: Outgoing) = run("sendMessage") {
     val o = message
+    if (Address.isFeed(o.to)) return@run feeds.send(o)
     val stanza = StanzaBuilder.buildMessage(o.stanzaId)
       .to(JidCreate.from(o.to)).ofType(if (o.isRoom) Message.Type.groupchat else Message.Type.chat)
     Annotations.write(stanza, o)
@@ -440,25 +453,29 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   }, { done(null, "") })
 
   override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
-    ask({ done(rooms.info(ServiceDiscoveryManager.getInstanceFor(connection).discoverInfo(bare(room)))) }, { done(null) })
+    if (Address.isFeed(room)) ask({ done(feeds.info(ServiceDiscoveryManager.getInstanceFor(connection), room)) }, { done(null) })
+    else ask({ done(rooms.info(ServiceDiscoveryManager.getInstanceFor(connection).discoverInfo(bare(room)))) }, { done(null) })
 
   override fun roomService(done: (String?) -> Unit) = ask({
     val found = ServiceDiscoveryManager.getInstanceFor(connection).findServicesDiscoverInfo(Rooms.MUC, false, true)
     done(found.firstOrNull { it.getIdentities("conference", "text").isNotEmpty() }?.from?.toString())
   }, { done(null) })
 
-  override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) = run("joinRoom") { rooms.join(room, nick, password, sinceMillis) }
-  override fun leaveRoom(room: String, nick: String) = run("leaveRoom") { rooms.leave(room, nick) }
-  override fun checkRoom(room: String, nick: String, done: (Boolean) -> Unit) = run("checkRoom", { done(true) }) { rooms.check(room, nick, done) }
-  override fun configureRoom(room: String, values: Map<String, String>, done: (String?) -> Unit) = run("configureRoom", { done(it) }) { rooms.configure(room, values, done) }
-  override fun setSubject(room: String, subject: String) = run("setSubject") { rooms.setSubject(room, subject) }
-  override fun roomMembers(room: String, done: (Map<String, Rank>) -> Unit) = run("roomMembers", { done(emptyMap()) }) { rooms.members(room, done) }
-  override fun setRank(room: String, jid: String, rank: Rank, done: (String?) -> Unit) = run("setRank", { done(it) }) { rooms.setRank(room, jid, rank, done) }
-  override fun kick(room: String, nick: String, done: (String?) -> Unit) = run("kick", { done(it) }) { rooms.kick(room, nick, done) }
-  override fun destroyRoom(room: String, done: (String?) -> Unit) = run("destroyRoom", { done(it) }) { rooms.destroy(room, done) }
+  override fun createFeed(title: String, description: String, done: (String?, String) -> Unit) =
+    ask({ feeds.create(ServiceDiscoveryManager.getInstanceFor(connection), title, description, done) }, { done(null, it) })
+
+  override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) = run("joinRoom") { if (Address.isFeed(room)) feeds.join(room, nick) else rooms.join(room, nick, password, sinceMillis) }
+  override fun leaveRoom(room: String, nick: String) = run("leaveRoom") { if (Address.isFeed(room)) feeds.leave(room) else rooms.leave(room, nick) }
+  override fun checkRoom(room: String, nick: String, done: (Boolean) -> Unit) = run("checkRoom", { done(true) }) { if (Address.isFeed(room)) done(true) else rooms.check(room, nick, done) }
+  override fun configureRoom(room: String, values: Map<String, String>, done: (String?) -> Unit) = run("configureRoom", { done(it) }) { if (Address.isFeed(room)) feeds.configure(room, values, done) else rooms.configure(room, values, done) }
+  override fun setSubject(room: String, subject: String) = run("setSubject") { if (Address.isFeed(room)) feeds.describe(room, subject) else rooms.setSubject(room, subject) }
+  override fun roomMembers(room: String, done: (Map<String, Rank>) -> Unit) = run("roomMembers", { done(emptyMap()) }) { if (Address.isFeed(room)) feeds.members(room, done) else rooms.members(room, done) }
+  override fun setRank(room: String, jid: String, rank: Rank, done: (String?) -> Unit) = run("setRank", { done(it) }) { if (Address.isFeed(room)) feeds.setRank(room, jid, rank, done) else rooms.setRank(room, jid, rank, done) }
+  override fun kick(room: String, nick: String, done: (String?) -> Unit) = run("kick", { done(it) }) { if (Address.isFeed(room)) done("Not supported") else rooms.kick(room, nick, done) }
+  override fun destroyRoom(room: String, done: (String?) -> Unit) = run("destroyRoom", { done(it) }) { if (Address.isFeed(room)) feeds.destroy(room, done) else rooms.destroy(room, done) }
   override fun invite(room: String, jid: String, password: String) = run("invite") { rooms.invite(room, jid, password) }
-  override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) = run("saveBookmark", { done(it) }) { rooms.saveBookmark(bookmark, done) }
-  override fun removeBookmark(room: String, done: (String?) -> Unit) = run("removeBookmark", { done(it) }) { rooms.removeBookmark(room, done) }
+  override fun saveBookmark(bookmark: Bookmark, done: (String?) -> Unit) = run("saveBookmark", { done(it) }) { if (Address.isFeed(bookmark.room)) feeds.saveBookmark(bookmark, done) else rooms.saveBookmark(bookmark, done) }
+  override fun removeBookmark(room: String, done: (String?) -> Unit) = run("removeBookmark", { done(it) }) { if (Address.isFeed(room)) feeds.removeBookmark(room, done) else rooms.removeBookmark(room, done) }
   override fun fetchAvatar(key: String, done: (ByteArray?) -> Unit) = run("fetchAvatar", { done(null) }) { rooms.fetchAvatar(key, done) }
   override fun publishAvatar(image: ByteArray?, width: Int, height: Int, isOpen: Boolean?, done: (String?) -> Unit) =
     run("publishAvatar", { done(it) }) { rooms.publishAvatar(image, width, height, isOpen, done) }
@@ -477,7 +494,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     if (scheme == Scheme.PQ) rooms.retract(PqXml.BUNDLES, device.toString()) else rooms.deleteNode(OmemoXml.BUNDLES + device)
   }
   override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) =
-    run("publishRoomAvatar", { done(it) }) { rooms.publishRoomAvatar(room, image, done) }
+    run("publishRoomAvatar", { done(it) }) { if (Address.isFeed(room)) done("News feeds have no photo") else rooms.publishRoomAvatar(room, image, done) }
 
   override fun enablePush(node: String, done: (service: String, error: String) -> Unit) = ask({
     val disco = ServiceDiscoveryManager.getInstanceFor(connection)

@@ -30,6 +30,7 @@ internal object Annotations {
 
   /** Власний розбір Smack губить у цих елементах потрібне: наприклад, межі запасного тексту. */
   fun register() {
+    Feeds.register()
     val provider = StandardExtensionElementProvider.INSTANCE
     ProviderManager.addExtensionProvider("fallback", FALLBACK, provider)
     ProviderManager.addExtensionProvider("retract", OLD_RETRACT, provider)

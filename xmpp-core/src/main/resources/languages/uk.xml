@@ -2177,8 +2177,8 @@
   <string name="DescriptionInfo">За бажання додайте опис каналу.</string>
   <string name="ChannelName">Назва каналу</string>
   <string name="ProgressCreateChannel">Створення каналу…</string>
-  <string name="ChannelPrivate">Приватний канал</string>
-  <string name="ChannelPublic">Публічний канал</string>
+  <string name="ChannelPrivate">Канал</string>
+  <string name="ChannelPublic">Канал</string>
   <string name="ChannelOwner">Власник</string>
   <string name="Administrator">Адміністратор</string>
   <string name="ChannelAddAdmin">Додати адміністратора</string>
@@ -2247,4 +2247,5 @@
   <string name="XmppChannelKind">Хто зможе знайти канал? Дописи в каналах не шифруються, і читати їх може кожен, хто знає адресу.</string>
   <string name="XmppChannelByLink">Лише ті, хто має посилання</string>
   <string name="XmppChannelListed">Усі в каталозі сервера</string>
+  <string name="XmppChannelFeed">Стрічка новин (Movim, Libervia)</string>
 </resources>

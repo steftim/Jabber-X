@@ -60,7 +60,11 @@ internal class Changes(private val a: Account) {
     val id = peer.id
     if (m.retracts.isNotEmpty() && m.isModerated) {
       // Модератором може бути лише сама кімната, а не хтось у ній
-      if (m.isRoom && m.nick.isEmpty()) retract(id, m, outgoing = false, sender = 0, batch)
+      if (m.isRoom && m.nick.isEmpty()) {
+        retract(id, m, outgoing = false, sender = 0, batch)
+        // Файли допису стрічки зникають разом із ним
+        for (part in generateSequence(1) { it + 1 }.map { Address.part(m.retracts, it) }.takeWhile { store.byRef(id, it).isNotEmpty() }) retract(id, m.copy(retracts = part), outgoing = false, sender = 0, batch)
+      }
       return true
     }
     if (m.isRoom && m.nick.isEmpty()) return true

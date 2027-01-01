@@ -52,6 +52,7 @@ private fun esc(text: String) = StringUtils.escapeForXml(text).toString()
 
 /** Кімнати (XEP-0045), їхні закладки (XEP-0402) та аватари (XEP-0084, XEP-0153). Частина [SmackTransport]. */
 internal class Rooms(private val connection: XMPPTCPConnection, private val ownJid: String, private val listener: TransportListener) {
+  val feeds = Feeds(this, ownJid, listener)
 
   // Запити
 
@@ -66,6 +67,14 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     }
   }
 
+
+  /** [Feeds] розрізняє види помилок сам. */
+  fun send(name: String, namespace: String, inner: String, to: String, type: IQ.Type, done: (IQ?, Exception?) -> Unit) {
+    val iq = RawIq(name, namespace, inner)
+    iq.type = type
+    iq.to = JidCreate.from(to)
+    connection.sendIqRequestAsync(iq).onSuccess { done(it as IQ, null) }.onError { done(null, it) }
+  }
 
   // Присутність
 
@@ -149,6 +158,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
   fun onMessage(m: Message): Boolean {
     val event = EventElement.from(m)
     if (event != null) {
+      if (m.from != null && feeds.onEvent(m.from.asBareJid().toString(), event)) return true
       if (m.from == null || m.from is EntityFullJid && !m.from.asBareJid().toString().equals(ownJid)) return true
       onEvent(m.from.asBareJid().toString(), event)
       return true
@@ -293,11 +303,15 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     else if (error?.contains("item-not-found") != true) Log.i(TAG, "Закладки: $error")
   }
 
-  // Без цих параметрів список кімнат бачили б контакти
-  fun saveBookmark(b: Bookmark, done: (String?) -> Unit) = publish(BOOKMARKS, b.room,
+  fun saveBookmark(b: Bookmark, done: (String?) -> Unit) = publishPrivate(BOOKMARKS, b.room,
     "<conference xmlns='$BOOKMARKS' name='${esc(b.name)}' autojoin='${b.autojoin}'><nick>${esc(b.nick)}</nick>" +
-      (if (b.password.isEmpty()) "" else "<password>${esc(b.password)}</password>") + "</conference>",
-    options("persist_items" to "true", "max_items" to "max", "send_last_published_item" to "never", "access_model" to "whitelist"), done)
+      (if (b.password.isEmpty()) "" else "<password>${esc(b.password)}</password>") + "</conference>", done)
+
+  /** Без цих параметрів список бачили б контакти. Вузол, який сама людина відкрила в іншому клієнті, лишається відкритим. */
+  fun publishPrivate(node: String, item: String, content: String, done: (String?) -> Unit) {
+    val options = options("persist_items" to "true", "max_items" to "max", "send_last_published_item" to "never", "access_model" to "whitelist")
+    publish(node, item, content, options) { refused -> if (refused == null || node == BOOKMARKS) done(refused) else publish(node, item, content, "", done) }
+  }
 
   fun removeBookmark(room: String, done: (String?) -> Unit) = retract(BOOKMARKS, room, done)
 
@@ -308,6 +322,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
         list.items.filterIsInstance<RetractItem>().forEach { listener.onBookmarkRemoved(it.id) }
         list.items.filterIsInstance<PayloadItem<*>>().mapNotNull(::bookmark).ifEmpty { null }?.let { listener.onBookmarks(it, false) }
       }
+      Feeds.SUBSCRIPTIONS -> if (from == ownJid) feeds.onBookmarks(list)
       OmemoXml.DEVICES, PqXml.DEVICES -> list.items.filterIsInstance<PayloadItem<*>>().lastOrNull()?.let {
         val scheme = if (list.node == PqXml.DEVICES) Scheme.PQ else Scheme.OMEMO
         listener.onDevices(scheme, from, devices(scheme, it))

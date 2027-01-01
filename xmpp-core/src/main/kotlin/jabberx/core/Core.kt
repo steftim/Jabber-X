@@ -133,7 +133,7 @@ class EventRelay : TransportListener {
     Core.stayAwake(10_000)
     relay { it.onInvitation(room, from, reason, password) }
   }
-  override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean) = relay { it.onBookmarks(bookmarks, isAll) }
+  override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean) = relay { it.onBookmarks(bookmarks, isAll, areFeeds) }
   override fun onBookmarkRemoved(room: String) = relay { it.onBookmarkRemoved(room) }
   override fun onAvatar(jid: String, key: String, isVCard: Boolean) = relay { it.onAvatar(jid, key, isVCard) }
   override fun onDevices(scheme: Scheme, jid: String, devices: List<Int>) = relay { it.onDevices(scheme, jid, devices) }

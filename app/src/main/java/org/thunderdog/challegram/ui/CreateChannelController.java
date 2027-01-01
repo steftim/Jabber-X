@@ -274,16 +274,16 @@ public class CreateChannelController extends ViewController<String[]> implements
     if (StringUtils.isEmptyOrBlank(title))
       return;
     showOptions(Lang.getString(R.string.XmppChannelKind),
-      new int[] {R.id.btn_channelByLink, R.id.btn_channelListed},
-      new String[] {Lang.getString(R.string.XmppChannelByLink), Lang.getString(R.string.XmppChannelListed)}, null,
-      new int[] {R.drawable.baseline_link_24, R.drawable.baseline_public_24},
+      new int[] {R.id.btn_channelByLink, R.id.btn_channelListed, R.id.btn_channelFeed},
+      new String[] {Lang.getString(R.string.XmppChannelByLink), Lang.getString(R.string.XmppChannelListed), Lang.getString(R.string.XmppChannelFeed)}, null,
+      new int[] {R.drawable.baseline_link_24, R.drawable.baseline_public_24, R.drawable.baseline_bullhorn_24},
       (v, id) -> {
-        createChannel(title, id == R.id.btn_channelListed);
+        createChannel(title, id == R.id.btn_channelListed, id == R.id.btn_channelFeed);
         return true;
       });
   }
 
-  private void createChannel (String title, boolean isListed) {
+  private void createChannel (String title, boolean isListed, boolean isFeed) {
     if (isCreating) {
       return;
     }
@@ -295,7 +295,7 @@ public class CreateChannelController extends ViewController<String[]> implements
 
     UI.showProgress(Lang.getString(R.string.ProgressCreateChannel), null, 300L);
 
-    tdlib.send(new CreateChannel(title, desc, isListed), (remoteChat, error) -> {
+    tdlib.send(new CreateChannel(title, desc, isListed, isFeed), (remoteChat, error) -> {
       UI.hideProgress();
       if (error != null) {
         UI.showError(error);

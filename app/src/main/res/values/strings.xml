@@ -596,11 +596,11 @@
   <string name="NoReturnToChat">You cannot return to this chat</string>
   <string name="ProgressCreateChannel">Creating channel…</string>
   <string name="BotStart">START</string>
-  <string name="ChannelPublic">Public Channel</string>
+  <string name="ChannelPublic">Channel</string>
   <string name="ChannelPublicInfo">Public channels can be found in search, anyone can join them.</string>
   <string name="ChannelUsernameHelp">If you set a public link, other people will be able to find and join your channel.\n\nYou can use a–z, 0–9 and underscores.\nMinimum length is 5 characters.</string>
   <string name="DirectMessages">Direct Messages</string>
-  <string name="ChannelPrivate">Private Channel</string>
+  <string name="ChannelPrivate">Channel</string>
   <string name="ChannelPrivateInfo">Private channels can only be joined via invite link.</string>
   <string name="ChannelPrivateLinkHelp">People can join your channel by following this link. You can revoke the link at any time.</string>
   <string name="SendMessageTo">Send message to…</string>
@@ -1666,6 +1666,7 @@
   <string name="XmppChannelKind">Who can find the channel? Posts in channels are not encrypted, and anyone who knows the address can read them.</string>
   <string name="XmppChannelByLink">Only those with the link</string>
   <string name="XmppChannelListed">Everyone in the directory of the server</string>
+  <string name="XmppChannelFeed">News feed (Movim, Libervia)</string>
   <string name="XmppConnectionChannel">Connection</string>
   <string name="XmppConnectionActive">Waiting for messages</string>
   <string name="YourPhone">Your Phone</string>

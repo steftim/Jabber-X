@@ -90,3 +90,8 @@ Can’t join the channel: %s|Не вдалося підписатися на к�
 The channel does not let you in|Канал вас не впускає
 You are not in the channel|Ви не підписані на цей канал
 Only messages from channels.|Лише повідомлення з каналів.
+There is no such channel|Такого каналу немає
+Only the owner can manage this channel|Керувати цим каналом може лише власник
+The owner has not approved the subscription yet|Власник ще не схвалив підписку
+The post no longer exists|Цього допису вже немає
+News feeds have no photo|Стрічки новин не мають фото

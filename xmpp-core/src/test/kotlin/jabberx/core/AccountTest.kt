@@ -80,9 +80,10 @@ class AccountTest {
     val ranks = CopyOnWriteArrayList<Pair<String, Rank>>()
     /** Скільки наступних запитів про кімнату лишити без відповіді. */
     var unknownRooms = 0
+    override fun createFeed(title: String, description: String, done: (String?, String) -> Unit) = done("xmpp:pubsub.example.org?;node=mine", "")
     override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
-      done(if (unknownRooms-- > 0) null else if ("@rooms." in room) RoomInfo("Кімната", "", true, "private" in room, false, true, "private" in room, isModerated(room), 7) else null)
-    private fun isModerated(room: String) = "channel" in room || "moderated" in room
+      if (Address.isFeed(room)) done(if ("absent" in room) null else RoomInfo(if ("mine" in room) "Вісті" else "Стрічка", "Опис", true, false, false, true, false, true, 12)) else done(if (unknownRooms-- > 0) null else if ("@rooms." in room) RoomInfo("Кімната", "", true, "private" in room, false, true, "private" in room, isModerated(room), 7) else null)
+    private fun isModerated(room: String) = Address.isFeed(room) || "channel" in room || "moderated" in room
     /** Ким ми є в каналах. */
     var channelRank = Rank.NONE
     override fun roomService(done: (String?) -> Unit) = done("rooms.example.org")
@@ -967,6 +968,38 @@ class AccountTest {
     val n = seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }; request(TdApi.RemoveNotificationGroup(n.notificationGroupId, Int.MAX_VALUE))
     assertEquals(1, seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }.removedNotificationIds.size)
     request(TdApi.Close()); open(); assertEquals(c.id, chat(CHANNEL).id)
+  }
+
+  @Test fun feedIsChannelWithFiles() {
+    signInEncrypted()
+    assertTrue(request(OpenJid("xmpp:pubsub.example.org?;node=absent", "", false)) is TdApi.Error)
+    val feed = "xmpp:pubsub.example.org?;node=news%2Fall"
+    val c = request(OpenJid("xmpp:PubSub.example.org?pubsub;action=subscribe;node=news/all", "", false)) as TdApi.Chat
+    assertEquals(feed, transport.joins.last().substringBeforeLast('/')); assertEquals("Стрічка", c.title); assertEquals(12, channelOf(c.id).memberCount)
+    val info = request(TdApi.GetSupergroupFullInfo(channelOf(c.id).id)) as TdApi.SupergroupFullInfo
+    assertEquals("Опис", info.description); assertEquals(feed, info.inviteLink!!.inviteLink)
+    // Тезко в чужій стрічці не стає нами
+    fun post(id: String, body: String, nick: String = "alice") = act(ChatMessage(feed, false, id, id, body, System.currentTimeMillis(), isRoom = true, nick = nick))
+    post(Address.part("77", 1), "https://files.example.org/a.jpg"); post("77", "новина")
+    assertEquals(listOf(false, false), rows(c.id).take(2).map { it.isOutgoing })
+    act(ChatMessage(feed, false, "", "", "", System.currentTimeMillis(), isRoom = true, retracts = "77", isModerated = true))
+    assertTrue(rows(c.id).none { it.content is TdApi.MessagePhoto || (it.content as? TdApi.MessageText)?.text?.text == "новина" })
+    // Кімнати й стрічки мають окремі списки: повний список одних не стосується інших
+    transport.listener.onBookmarks(emptyList(), true, false); settle()
+    assertTrue(channelOf(c.id).status is TdApi.ChatMemberStatusMember)
+  }
+
+  @Test fun feedIsCreated() {
+    signInEncrypted()
+    transport.channelRank = Rank.OWNER
+    val c = request(CreateChannel("Вісті", "Про все", false, true)) as TdApi.Chat
+    assertEquals("Вісті", c.title); assertEquals("You created the channel", title(c.id)); assertTrue(channelOf(c.id).status is TdApi.ChatMemberStatusCreator)
+    sentByMe(c.id, "перша"); assertEquals("xmpp:pubsub.example.org?;node=mine", transport.sent.last().first)
+    val carol = chat("carol@example.org").id
+    request(TdApi.AddChatMember(c.id, carol, 0)); assertTrue(transport.invited.isEmpty())
+    assertEquals("xmpp:pubsub.example.org?;node=mine", textOf(rows(carol).first()))
+    val rights = TdApi.ChatAdministratorRights().apply { canPostMessages = true; canInviteUsers = true }
+    assertTrue(request(TdApi.SetChatMemberStatus(c.id, TdApi.MessageSenderUser(carol), TdApi.ChatMemberStatusAdministrator(true, rights))) is TdApi.Error)
   }
 
   @Test fun channelIsCreatedForAuthorsOnly() {

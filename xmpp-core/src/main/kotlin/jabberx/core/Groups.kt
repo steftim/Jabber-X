@@ -140,7 +140,7 @@ internal class Groups(private val a: Account) {
   }
 
   /** Читачів, яких немає в мережі, не знає й сам сервер. */
-  private fun countReaders(id: Long) = live[id]?.let { l -> maxOf(l.present, members(id).count { it.rank != Rank.OUTCAST }) } ?: 0
+  private fun countReaders(id: Long) = live[id]?.let { l -> if (isFeed(id)) l.present else maxOf(l.present, members(id).count { it.rank != Rank.OUTCAST }) } ?: 0
 
   fun showsAuthors(id: Long) = store.option("authors:$id") == "true"
   fun setShowsAuthors(id: Long, shows: Boolean) { store.setOption("authors:$id", shows.toString()); announce(id) }
@@ -174,7 +174,7 @@ internal class Groups(private val a: Account) {
   }
 
   private fun link(id: Long) = TdApi.ChatInviteLink().apply {
-    inviteLink = "xmpp:${jid(id)}?join"; name = ""; isPrimary = true
+    inviteLink = jid(id).let { if (Address.isFeed(it)) it else "xmpp:$it?join" }; name = ""; isPrimary = true
     creatorUserId = a.me.id
   }
 
@@ -251,8 +251,9 @@ internal class Groups(private val a: Account) {
   /** Автор повідомлення кімнати; власні повідомлення впізнаються за адресою або ніком. */
   fun author(room: Long, m: ChatMessage): PeerRow {
     val l = live[room]
-    val known = m.author.ifEmpty { l?.occupants?.get(m.nick)?.jid.orEmpty() }
-    val mine = if (known.isNotEmpty()) known == a.me.jid else m.nick == (l?.nick?.ifEmpty { null } ?: store.room(room)!!.nick)
+    // Імена в стрічці може вказати хто завгодно
+    val known = m.author.ifEmpty { if (isFeed(room)) "" else l?.occupants?.get(m.nick)?.jid.orEmpty() }
+    val mine = if (known.isNotEmpty() || isFeed(room)) known == a.me.jid else m.nick == (l?.nick?.ifEmpty { null } ?: store.room(room)!!.nick)
     return if (mine) a.me else personFor(room, m.nick, known)
   }
 
@@ -333,7 +334,7 @@ internal class Groups(private val a: Account) {
     Log.i(TAG, "Кімната ${jid(id)}: архів ${info.hasArchive}, модерація ${info.canModerate}, наш ранг ${store.room(id)!!.affiliation}")
     store.setRoomHasArchive(id, info.hasArchive)
     rename(id, info.name)
-    if (info.description.isNotEmpty() && store.room(id)!!.description.isEmpty()) store.setRoomDescription(id, info.description)
+    if (info.description.isNotEmpty() && (isFeed(id) || store.room(id)!!.description.isEmpty())) store.setRoomDescription(id, info.description)
   }
 
   private fun rename(id: Long, name: String) {
@@ -531,7 +532,8 @@ internal class Groups(private val a: Account) {
   }
 
   /** Так починаються адреси каналів, створених у JabberX: з чужою кімнатою все з'ясується аж після входу. */
-  private fun isChannelAddress(room: String) = room.startsWith("channel-")
+  private fun isChannelAddress(room: String) = room.startsWith("channel-") || Address.isFeed(room)
+  private fun isFeed(id: Long) = Address.isFeed(jid(id))
 
   /**
    * Канал від групи сервер не відрізняє, і видно це лише зсередини: кімната керована, а права писати нам не дали.
@@ -589,7 +591,7 @@ internal class Groups(private val a: Account) {
     if (error == null && store.room(id)?.wanted == false) store.setRoomBookmarked(id, false)
   })
 
-  fun onBookmarks(list: List<Bookmark>, isAll: Boolean) {
+  fun onBookmarks(list: List<Bookmark>, isAll: Boolean, areFeeds: Boolean) {
     for (b in list) {
       val id = idOf(b.room)
       val isWanted = id != null && store.room(id)!!.wanted
@@ -608,9 +610,10 @@ internal class Groups(private val a: Account) {
     }
     if (isAll) {
       val present = list.map { it.room }.toSet()
-      store.rooms().filter { !it.wanted && it.bookmarked && jid(it.id) !in present }.forEach { store.setRoomBookmarked(it.id, false) }
+      val rooms = store.rooms().filter { isFeed(it.id) == areFeeds }
+      rooms.filter { !it.wanted && it.bookmarked && jid(it.id) !in present }.forEach { store.setRoomBookmarked(it.id, false) }
       // Зникла, поки нас не було: вийшли на іншому пристрої
-      store.rooms().filter { it.wanted && it.bookmarked && jid(it.id) !in present }.forEach { leaveQuietly(it.id) }
+      rooms.filter { it.wanted && it.bookmarked && jid(it.id) !in present }.forEach { leaveQuietly(it.id) }
     }
   }
 
@@ -666,7 +669,7 @@ internal class Groups(private val a: Account) {
 
   /** Приєднується до кімнати за адресою; [done] отримує текст помилки або порожній рядок. */
   fun open(room: String, info: RoomInfo, done: (String) -> Unit) {
-    val id = register(room, info.name, isChannel = info.isModerated && isChannelAddress(room))
+    val id = register(room, info.name.ifEmpty { if (Address.isFeed(room)) Address.nameOf(room) else "" }, isChannel = info.isModerated && isChannelAddress(room))
     if (isJoined(id)) return done("")
     live(id).waiting.add(done)
     join(id)
@@ -683,8 +686,20 @@ internal class Groups(private val a: Account) {
   fun create(title: String, userIds: LongArray, done: (Long, String) -> Unit) =
     create(Creation(title, userIds.toList().mapNotNull(store::peer)), "", done)
 
-  fun createChannel(q: CreateChannel, done: (Long, String) -> Unit) =
+  fun createChannel(q: CreateChannel, done: (Long, String) -> Unit) = if (q.isFeed) createFeed(q.title.trim(), q.description.trim(), done) else
     create(Creation(q.title.trim(), emptyList(), q.description.trim(), q.isListed), "channel-", done)
+
+  private fun createFeed(title: String, description: String, done: (Long, String) -> Unit) {
+    if (!a.isConnected) return done(0, "No connection")
+    transport?.createFeed(title, description, a.later2 { feed, error ->
+      if (feed == null) return@later2 done(0, error)
+      val id = register(feed, title)
+      store.setRoomDescription(id, description)
+      a.addService(id, "You created the channel")
+      live(id).waiting.add { done(id, it) }
+      join(id)
+    })
+  }
 
   private fun create(creation: Creation, prefix: String, done: (Long, String) -> Unit) {
     if (!a.isConnected) return done(0, "No connection")
@@ -703,6 +718,10 @@ internal class Groups(private val a: Account) {
   fun add(id: Long, peer: PeerRow, done: (String?) -> Unit) {
     if (peer.kind != Store.PERSON) return done("The address of this person is hidden")
     val room = jid(id)
+    if (isFeed(id)) {
+      a.sendText(peer.id, room)
+      return done(null)
+    }
     if (isChannel(id)) {
       // Записаний учасником отримав би право писати
       transport?.invite(room, peer.jid, store.room(id)!!.password)
@@ -731,13 +750,14 @@ internal class Groups(private val a: Account) {
       is TdApi.ChatMemberStatusLeft -> Rank.NONE
       else -> return done("Not supported")
     }
+    if (isFeed(id) && rank == Rank.ADMIN) return done("Only the owner can manage this channel")
     val l = live(id)
     val peer = store.peer(memberId) ?: return done("Not found")
     val nicks = l.occupants.values.filter { if (peer.kind == Store.OCCUPANT) it.nick == peer.nick else it.jid == peer.jid }.map { it.nick }
     val room = jid(id)
     val finish = a.later<String?> { error ->
       // Призначений автором міг про канал ще й не чути
-      if (error == null && isChannel(id) && rank < Rank.NONE && nicks.isEmpty() && live(id).members[peer.jid].let { it == null || it >= Rank.NONE }) transport?.invite(room, peer.jid, store.room(id)!!.password)
+      if (error == null && isChannel(id) && rank < Rank.NONE && nicks.isEmpty() && live(id).members[peer.jid].let { it == null || it >= Rank.NONE }) add(id, peer) {}
       if (error == null) loadMembers(id)
       done(error)
     }

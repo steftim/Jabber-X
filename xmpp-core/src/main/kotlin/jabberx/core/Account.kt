@@ -84,6 +84,7 @@ class Account(
   // Запуск
 
   /** Обгортка для відповідей транспорту: переносить їх у [CoreThread]. */
+  internal fun <T, E> later2(block: (T, E) -> Unit): (T, E) -> Unit = { a, b -> CoreThread.post { if (!isClosed) block(a, b) } }
   internal fun <T> later(block: (T) -> Unit): (T) -> Unit = { value -> CoreThread.post { if (!isClosed) block(value) } }
 
   /** Перед AuthorizationStateReady: інтерфейс має знати власного користувача. */
@@ -566,6 +567,8 @@ class Account(
     TdApi.Messages(total, rows.map(::message).toTypedArray())
 
   /** [clearDraft]: текст узято з поля вводу; відповідь зі сповіщення чернетки не чіпає. */
+  internal fun sendText(chatId: Long, text: String) { send(chatId, text); flushPending() }
+
   private fun send(chatId: Long, text: String, media: Media? = null, reply: Reply? = null, clearDraft: Boolean = false): TdApi.Message {
     ensureChat(chatId)
     val m = store.addMessage(chatId, nextTime(chatId), UUID.randomUUID().toString(), true, Store.PENDING, text, media = media, reply = reply)
@@ -1379,7 +1382,7 @@ class Account(
 
   private fun exportBackup(q: ExportBackup, reply: (TdApi.Object) -> Unit) {
     val keys = store.transaction { omemo.copyOfKeys() }
-    val chats = store.chats().map { store.peer(it.id)!! }.filter { it.kind != Store.OCCUPANT }
+    val chats = store.chats().map { store.peer(it.id)!! }.filter { it.kind != Store.OCCUPANT && !Address.isFeed(it.jid) }
     files.work {
       var count = 0
       val result = try {
@@ -1525,7 +1528,7 @@ class Account(
   override fun onOccupantLeft(room: String, nick: String) = groups.onOccupantLeft(room, nick)
   override fun onRoomSubject(room: String, subject: String) = groups.onSubject(room, subject)
   override fun onInvitation(room: String, from: String, reason: String, password: String) = groups.onInvitation(room, from, reason, password)
-  override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean) = groups.onBookmarks(bookmarks, isAll)
+  override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean) = groups.onBookmarks(bookmarks, isAll, areFeeds)
   override fun onBookmarkRemoved(room: String) = groups.onBookmarkRemoved(room)
 
   override fun onNotSent(stanzaId: String) {
@@ -2018,10 +2021,14 @@ class Account(
   }
 
   private fun openJid(q: OpenJid, reply: (TdApi.Object) -> Unit) {
-    val jid = Address.normalize(q.jid) ?: return reply(invalid("Invalid address"))
+    val feed = Address.feed(q.jid)
+    val jid = feed ?: Address.normalize(q.jid) ?: return reply(invalid("Invalid address"))
     val known = store.peer(jid)
     val answer = { error: String -> reply(if (error.isEmpty()) chat(store.chat(store.peer(jid)!!.id)!!) else invalid(error)) }
     if (known?.isRoom == true) return groups.rejoin(known.id, answer)
+    if (feed != null) return if (!isConnected) reply(invalid("No connection")) else transport?.roomInfo(feed, later { info ->
+      if (info != null) groups.open(feed, info, answer) else reply(invalid("There is no such channel"))
+    }) ?: Unit
     if (!isConnected || jid == me.jid || known != null && (known.inRoster || known.id in knownChats)) return openPerson(jid, q, reply)
     // Людину від кімнати за самою адресою не відрізнити
     transport?.roomInfo(jid, later { info -> if (info != null) groups.open(jid, info, answer) else openPerson(jid, q, reply) })

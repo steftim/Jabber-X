@@ -179,8 +179,8 @@ interface TransportListener {
   fun onOccupantLeft(room: String, nick: String)
   fun onRoomSubject(room: String, subject: String)
   fun onInvitation(room: String, from: String, reason: String, password: String)
-  /** [isAll]: повний список після входу, а не одна зміна. */
-  fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean)
+  /** [isAll]: повний список після входу, а не одна зміна. Кімнати й стрічки [areFeeds] зберігаються окремо. */
+  fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean = false)
   fun onBookmarkRemoved(room: String)
   /** Новий аватар; порожній [key]: його прибрано. */
   fun onAvatar(jid: String, key: String, isVCard: Boolean)
@@ -219,6 +219,8 @@ interface Transport {
   fun roomInfo(room: String, done: (RoomInfo?) -> Unit)
   /** Адреса служби кімнат власного сервера. */
   fun roomService(done: (String?) -> Unit)
+  /** Створює стрічку новин (XEP-0472); [done] отримує її адресу або текст помилки. */
+  fun createFeed(title: String, description: String, done: (String?, String) -> Unit)
   /** [sinceMillis]: з якого часу прислати історію, якщо кімната не має архіву; 0: не присилати. */
   fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long)
   fun leaveRoom(room: String, nick: String)

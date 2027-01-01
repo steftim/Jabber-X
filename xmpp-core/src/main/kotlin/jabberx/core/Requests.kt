@@ -181,9 +181,11 @@ class CreateChannel(
   @JvmField val description: String,
   /** Канал видно в каталозі сервера. */
   @JvmField val isListed: Boolean,
+  /** Замість кімнати створити стрічку новин (XEP-0472). */
+  @JvmField val isFeed: Boolean = false,
 ) : TdApi.Function<TdApi.Chat>() {
   override fun getConstructor() = 0x6a78001d
-  override fun toString() = "CreateChannel { isListed = $isListed }"
+  override fun toString() = "CreateChannel { isListed = $isListed, isFeed = $isFeed }"
 }
 
 // Резервна копія
