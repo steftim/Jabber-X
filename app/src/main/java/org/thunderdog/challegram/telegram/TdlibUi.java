@@ -174,6 +174,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import jabberx.core.Address;
+import jabberx.core.OpenJid;
 import me.vkryl.core.ArrayUtils;
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.ColorUtils;
@@ -3511,7 +3513,7 @@ public class TdlibUi extends Handler {
     Uri uri = Uri.parse(url);
 
     String scheme = uri.getScheme();
-    if ("tg".equals(scheme))
+    if ("tg".equals(scheme) || "xmpp".equalsIgnoreCase(scheme))
       return false;
 
     if (StringUtils.isEmpty(scheme))
@@ -3571,10 +3573,41 @@ public class TdlibUi extends Handler {
     return null;
   }
 
+  /** Opening an address may join a room, which others can see, so the person confirms it first. */
+  private void openXmppUrl (final TdlibDelegate context, final String url, @Nullable RunnableBool after) {
+    post(() -> {
+      ViewController<?> c = context.context().navigation().getCurrentStackItem();
+      boolean canOpen = c != null && !c.isDestroyed() && Address.isValid(url);
+      if (canOpen) {
+        c.showOptions(url, new int[] {R.id.btn_open, R.id.btn_copyLink}, new String[] {Lang.getString(R.string.Open), Lang.getString(R.string.CopyLink)}, null, new int[] {R.drawable.baseline_forum_24, R.drawable.baseline_content_copy_24}, (v, id) -> {
+          if (id == R.id.btn_open) {
+            tdlib.client().send(new OpenJid(url, "", false), result -> post(() -> {
+              if (result instanceof TdApi.Error) {
+                UI.showError(result);
+              } else {
+                openChat(context, ((TdApi.Chat) result).id, null);
+              }
+            }));
+          } else if (id == R.id.btn_copyLink) {
+            UI.copyText(url, R.string.CopiedLink);
+          }
+          return true;
+        });
+      }
+      if (after != null) {
+        after.runWithBool(canOpen);
+      }
+    });
+  }
+
   public void openTelegramUrl (final TdlibDelegate context, final String rawUrl, @Nullable UrlOpenParameters openParameters, @Nullable RunnableBool after) {
     if (StringUtils.isEmpty(rawUrl) || tdlib.context().inRecoveryMode()) {
       if (after != null)
         after.runWithBool(false);
+      return;
+    }
+    if (rawUrl.regionMatches(true, 0, "xmpp:", 0, 5)) {
+      openXmppUrl(context, rawUrl, after);
       return;
     }
     AtomicReference<String> url = new AtomicReference<>(preProcessTelegramUrl(rawUrl));

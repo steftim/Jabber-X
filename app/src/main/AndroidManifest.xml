@@ -399,6 +399,14 @@
         <category android:name="android.intent.category.NOTIFICATION_PREFERENCES" />
       </intent-filter>
 
+      <!-- Addresses of people, groups and channels -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="xmpp" />
+      </intent-filter>
+
       <!-- Share from other apps -->
       <intent-filter>
         <action android:name="android.intent.action.SEND" />
