@@ -3254,7 +3254,8 @@ public class MessagesController extends ViewController<MessagesController.Argume
       } else if (tdlib.chatFullyBlocked(chat.id) && tdlib.isUserChat(chat)) {
         showActionUnblockButton();
       } else if (tdlib.chatUserDeleted(chat) || (ChatId.isBasicGroup(chat.id) && (!tdlib.chatBasicGroupActive(chat.id) || TD.isNotInChat(status))) || (tdlib.isSupergroupChat(chat) && TD.isNotInChat(status) && joinSupergroupToSendMessages)) {
-        if (tdlib.isSupergroupChat(chat) && status != null && TD.canReturnToChat(status)) {
+        // A room of XMPP can be entered again, or for the first time after it is found on the server
+        if ((tdlib.isSupergroupChat(chat) || ChatId.isBasicGroup(chat.id)) && status != null && TD.canReturnToChat(status)) {
           showActionJoinChatButton();
         } else if (messageThread != null) {
           CharSequence restrictionStatus = tdlib.getBasicMessageRestrictionText(chat);

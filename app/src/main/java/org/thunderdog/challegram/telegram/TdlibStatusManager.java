@@ -700,7 +700,9 @@ public class TdlibStatusManager implements CleanupStartupDelegate {
 
   private CharSequence getBasicGroupChatSubtitle (long basicGroupId) {
     TdApi.BasicGroup group = tdlib.cache().basicGroup(basicGroupId);
-    if (group == null || !group.isActive) {
+    if (group != null && !group.isActive && TD.isLeft(group.status)) {
+      return group.memberCount > 0 ? Lang.plural(R.string.xSubscribers, group.memberCount) : Lang.getString(R.string.notInChat);
+    } else if (group == null || !group.isActive) {
       return Lang.getString(R.string.inactiveGroup);
     } else if (TD.isLeft(group.status)) {
       return Lang.getString(R.string.notInChat);
