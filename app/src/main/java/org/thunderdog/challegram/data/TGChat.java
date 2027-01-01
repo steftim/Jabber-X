@@ -25,12 +25,14 @@ import androidx.annotation.StringRes;
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.U;
+import org.thunderdog.challegram.component.chat.MediaPreview;
 import org.thunderdog.challegram.component.dialogs.ChatView;
 import org.thunderdog.challegram.config.Config;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.loader.ComplexReceiver;
 import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.telegram.ReactionLoadListener;
+import org.thunderdog.challegram.telegram.FileUpdateListener;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibAccentColor;
 import org.thunderdog.challegram.telegram.TdlibChatList;
@@ -80,7 +82,7 @@ import tgx.td.ChatPosition;
 import tgx.td.Td;
 import tgx.td.TdExt;
 
-public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.RefreshCallback, Counter.Callback, ReactionLoadListener, Destroyable, TdlibUi.MessageProvider {
+public class TGChat implements FileUpdateListener, TdlibStatusManager.HelperTarget, ContentPreview.RefreshCallback, Counter.Callback, ReactionLoadListener, Destroyable, TdlibUi.MessageProvider {
   private static final int FLAG_HAS_PREFIX = 1;
   private static final int FLAG_TEXT_DRAFT = 1 << 4;
   private static final int FLAG_SHOW_VERIFY = 1 << 5;
@@ -96,6 +98,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   private static final int FLAG_CHANGES_POSTED = 1 << 18;
 
   private static final int ARCHIVE_PREVIEW_LIMIT = 9;
+
+  private static final float MEDIA_PREVIEW_SIZE = 18f;
+  private static final float MEDIA_PREVIEW_RADIUS = 2f;
 
   private int flags, listMode;
 
@@ -653,7 +658,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
             }
           }
           if (updatedAlbum) {
-            setContentPreview(ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
+            setMessageContentPreview(chat.lastMessage, ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
             return true;
           }
         }
@@ -694,7 +699,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
             return true;
           }
           if (albumChanged) {
-            setContentPreview(ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
+            setMessageContentPreview(chat.lastMessage, ContentPreview.getAlbumPreview(tdlib, chat.lastMessage, album, true));
           }
         }
         if (preview.belongsToRelatedMessage(chatId, messageIds)) {
@@ -1292,7 +1297,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       textLeft += prefixWidth;
     }
 
-    this.textIconsPadding = textIconIds != null && textIconIds.size() > 0 ? Screen.dp(2f) + Screen.dp(18f) * textIconIds.size() : 0;
+    int prefixIconsWidth = (textIconIds != null ? Screen.dp(18f) * textIconIds.size() : 0) +
+      (mediaPreview != null ? mediaPreview.getWidth() + Screen.dp(2f) : 0);
+    this.textIconsPadding = prefixIconsWidth > 0 ? prefixIconsWidth + Screen.dp(2f) : 0;
 
     if (avail > 0 && !StringUtils.isEmpty(text)) {
       trimmedText = new Text.Builder(text, avail, getTextStyleProvider(listMode), TextColorSets.Regular.LIGHT)
@@ -1422,6 +1429,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     }
     visibleMessage = null;
     currentPreview = null;
+    mediaPreview = null;
+    needMediaPreviewPlayIcon = false;
+    awaitPreviewFile(null);
 
     if (tdlib.hasPasscode(chat)) {
       flags |= FLAG_CONTENT_HIDDEN;
@@ -1515,13 +1525,87 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     if (msg != null) {
       flags |= FLAG_MESSAGE;
       // No need to check tdlib.chatRestrictionReason, because it's already handled above
-      ContentPreview preview = ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, false);
-      setContentPreview(preview);
+      setMessageContentPreview(msg, ContentPreview.getChatListPreview(tdlib, msg.chatId, msg, false));
       visibleMessage = msg;
     } else {
       setTextValue(R.string.NoMessages);
       setPrefix();
     }
+  }
+
+  // Мініатюра фото чи відео в рядку чату; за moeGramX (Kira Roubin, GPL-3.0)
+
+  private @Nullable MediaPreview mediaPreview;
+  private boolean needMediaPreviewPlayIcon;
+  private @Nullable TdApi.File awaitedPreviewFile;
+
+  private void setMessageContentPreview (TdApi.Message message, ContentPreview preview) {
+    final Tdlib.Album album = preview.getAlbum();
+    buildMediaPreview(album != null ? album.messages.get(album.messages.size() - 1) : message);
+    setContentPreview(preview);
+  }
+
+  private void buildMediaPreview (TdApi.Message message) {
+    mediaPreview = null;
+    needMediaPreviewPlayIcon = false;
+    awaitPreviewFile(null);
+    final TdApi.File file;
+    switch (message.content.getConstructor()) {
+      case TdApi.MessagePhoto.CONSTRUCTOR: {
+        TdApi.PhotoSize size = Td.findSmallest(((TdApi.MessagePhoto) message.content).photo);
+        file = size != null ? size.photo : null;
+        break;
+      }
+      case TdApi.MessageVideo.CONSTRUCTOR: {
+        TdApi.Thumbnail thumbnail = ((TdApi.MessageVideo) message.content).video.thumbnail;
+        file = thumbnail != null ? thumbnail.file : null;
+        break;
+      }
+      case TdApi.MessageAnimation.CONSTRUCTOR: {
+        TdApi.Thumbnail thumbnail = ((TdApi.MessageAnimation) message.content).animation.thumbnail;
+        file = thumbnail != null ? thumbnail.file : null;
+        break;
+      }
+      default:
+        return;
+    }
+    if (file == null) {
+      return;
+    }
+    if (!TD.isFileLoaded(file)) {
+      // Зменшених копій фото у XMPP немає, а завантажувати самі фото заради списку чатів задорого
+      awaitPreviewFile(file);
+      return;
+    }
+    mediaPreview = MediaPreview.valueOf(tdlib, message, null, Screen.dp(MEDIA_PREVIEW_SIZE), Screen.dp(MEDIA_PREVIEW_RADIUS));
+    needMediaPreviewPlayIcon = mediaPreview != null && message.content.getConstructor() != TdApi.MessagePhoto.CONSTRUCTOR;
+  }
+
+  private void awaitPreviewFile (@Nullable TdApi.File file) {
+    if (awaitedPreviewFile != null) {
+      tdlib.listeners().removeFileListener(awaitedPreviewFile.id, this);
+    }
+    awaitedPreviewFile = file;
+    if (file != null) {
+      tdlib.listeners().addFileListener(file.id, this);
+    }
+  }
+
+  @Override
+  public void onUpdateFile (TdApi.UpdateFile update) {
+    if (!TD.isFileLoaded(update.file)) {
+      return;
+    }
+    tdlib.ui().post(() -> {
+      final TdApi.File file = awaitedPreviewFile;
+      final ContentPreview preview = actualPreview();
+      if (file != null && file.id == update.file.id && preview != null && chat.lastMessage != null) {
+        Td.copyTo(update.file, file);
+        setMessageContentPreview(chat.lastMessage, preview);
+        currentViews.invalidateContent(this);
+        currentViews.invalidate();
+      }
+    });
   }
 
   private TdApi.Message visibleMessage;
@@ -1591,7 +1675,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
         }
       }
     }
-    if (preview.emoji != null) {
+    if (preview.emoji != null && mediaPreview == null) {
       addIcon(preview.emoji.iconRepresentation);
     }
     this.textIconColorId = ColorId.chatListIcon;
@@ -1616,7 +1700,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   public void onContentPreviewChanged (long chatId, long messageId, ContentPreview newPreview, ContentPreview oldPreview) {
     tdlib.ui().post(() -> {
       if (actualPreview() == oldPreview) {
-        setContentPreview(newPreview);
+        setMessageContentPreview(chat.lastMessage, newPreview);
         currentViews.invalidate();
       }
     });
@@ -1624,6 +1708,15 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
 
   public int getPrefixIconCount () {
     return textIconIds != null ? textIconIds.size() : 0;
+  }
+
+  @Nullable
+  public MediaPreview getMediaPreview () {
+    return mediaPreview;
+  }
+
+  public boolean needMediaPreviewPlayIcon () {
+    return needMediaPreviewPlayIcon;
   }
 
   public Text getPrefix () {
