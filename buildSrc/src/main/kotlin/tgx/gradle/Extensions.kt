@@ -238,7 +238,8 @@ fun ApplicationAndroidComponentsExtension.disableRudimentaryVariants(
     val sdkFlavor = variantBuilder.productFlavors.first { it.first == "SDK" }.second
     val sdkVariant = Sdk.VARIANTS.values.first { it.flavor == sdkFlavor }
     // Only published builds are limited: debug and baseline profile builds must install on any device
-    if (sdkVariant.maxSdk != null && variantBuilder.buildType == "release") {
+    // The APK of lollipop is released for every version from Android 5
+    if (sdkVariant.maxSdk != null && !sdkVariant.isLollipop && variantBuilder.buildType == "release") {
       variantBuilder.maxSdk = sdkVariant.maxSdk
     }
     variantBuilder.enable = filter(sdkVariant)
@@ -251,7 +252,8 @@ fun TestAndroidComponentsExtension.disableRudimentaryVariants(
     val sdkFlavor = variantBuilder.productFlavors.first { it.first == "SDK" }.second
     val sdkVariant = Sdk.VARIANTS.values.first { it.flavor == sdkFlavor }
     // Only published builds are limited: debug and baseline profile builds must install on any device
-    if (sdkVariant.maxSdk != null && variantBuilder.buildType == "release") {
+    // The APK of lollipop is released for every version from Android 5
+    if (sdkVariant.maxSdk != null && !sdkVariant.isLollipop && variantBuilder.buildType == "release") {
       variantBuilder.maxSdk = sdkVariant.maxSdk
     }
     variantBuilder.enable = filter(sdkVariant)
