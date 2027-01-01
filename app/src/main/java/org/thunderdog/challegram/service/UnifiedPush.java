@@ -196,7 +196,7 @@ public final class UnifiedPush {
     @Override
     public void onReceive (Context context, Intent intent) {
       String action = intent.getAction(), token = intent.getStringExtra("token");
-      if (action == null || !action.startsWith(CONNECTOR) || token == null || !token.equals(get(context, KEY_TOKEN))) {
+      if (action == null || !action.startsWith(CONNECTOR) || token == null || token.isEmpty() || !token.equals(get(context, KEY_TOKEN))) {
         return;
       }
       SharedPreferences prefs = prefs(context);
