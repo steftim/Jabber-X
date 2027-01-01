@@ -60,6 +60,8 @@ data class ChatMessage(
   val quoteRange: IntRange? = null,
   /** Ключ особистості пристрою, який зашифрував повідомлення (PQ-OMEMO2), або відбиток ключа, яким його підписано (OpenPGP). */
   val signer: String = "",
+  /** Домовленість про дзвінок, а не повідомлення. */
+  val call: CallSignal? = null,
   /** Повідомлення з резервної копії: чим воно було зашифроване. */
   val imported: Int? = null,
 ) {
@@ -191,6 +193,8 @@ interface TransportListener {
   fun onAvatar(jid: String, key: String, isVCard: Boolean)
   /** Список пристроїв із шифруванням змінився. */
   fun onDevices(scheme: Scheme, jid: String, devices: List<Int>)
+  /** Запит сеансу дзвінка. [reply] отримує null або вид помилки. */
+  fun onJingle(request: JingleRequest, reply: (String?) -> Unit)
   /** Станза не потрапила до черги з'єднання, її треба надіслати знову. */
   fun onNotSent(stanzaId: String)
 }
@@ -258,6 +262,12 @@ interface Transport {
   /** Прибирає ключі власного пристрою. */
   fun removeBundle(scheme: Scheme, device: Int)
   fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit)
+  /** Домовленість про дзвінок (XEP-0353). */
+  fun sendCall(to: String, action: String, sid: String, media: List<String>, device: Int?, reason: String)
+  /** Запит сеансу дзвінка (XEP-0166) із готовим вмістом [inner]. */
+  fun sendJingle(to: String, action: String, sid: String, inner: String, done: (String?) -> Unit)
+  /** Служби STUN і TURN власного сервера; порожньо, якщо він їх не має. */
+  fun iceServers(done: (List<IceServer>) -> Unit)
   /** Перевіряє, чи з'єднання живе; якщо ні, розриває його. */
   fun ping()
   /** Мережа змінилась: старе з'єднання вважається мертвим. */

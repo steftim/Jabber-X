@@ -52,6 +52,15 @@ import org.jxmpp.jid.BareJid
 import org.jxmpp.jid.Jid
 import org.jxmpp.jid.impl.JidCreate
 import org.jxmpp.util.XmppDateTime
+import org.jivesoftware.smack.iqrequest.AbstractIqRequestHandler
+import org.jivesoftware.smack.iqrequest.IQRequestHandler
+import org.jivesoftware.smack.packet.IqData
+import org.jivesoftware.smack.packet.XmlEnvironment
+import org.jivesoftware.smack.provider.IqProvider
+import org.jivesoftware.smack.provider.ProviderManager
+import org.jivesoftware.smack.parsing.StandardExtensionElementProvider
+import org.jivesoftware.smack.xml.XmlPullParser
+import org.jxmpp.JxmppContext
 import java.util.Collections
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
@@ -65,7 +74,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   /** Про невдачу з'єднання повідомляє сам [connect]: лише він знає її причину. */
   @Volatile private var connecting = false
   private val trust = Trust(credentials.certificate)
-  init { Annotations.register() }
+  init { Annotations.register(); ProviderManager.addIQProvider("services", EXTERNAL, ServicesProvider) }
 
   private val ownJid = JidCreate.entityBareFrom(credentials.jid)
   /** Відповіді архіву, які ще надходять: за номером запиту. */
@@ -204,6 +213,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       setIdentity(DiscoverInfo.Identity("client", "JabberX", "phone"))
       addFeature(ChatMarkersElements.NAMESPACE)
       addFeature("jabber:x:conference")
+      for (f in Jingle.FEATURES) addFeature(f)
       for (f in listOf(Annotations.REPLACE, Annotations.REACTIONS, Annotations.REPLY, Annotations.RETRACT, Annotations.STYLING)) addFeature(f)
       // «+notify» просить сервер надсилати зміни цих вузлів
       addFeature("${Rooms.METADATA}+notify")
@@ -213,6 +223,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       addFeature("${OmemoXml.DEVICES}+notify")
       if (PqNative.isAvailable) addFeature("${PqXml.DEVICES}+notify")
     }
+    listenForCalls(c)
     c.addConnectionListener(object : ConnectionListener {
       override fun authenticated(connection: XMPPConnection, resumed: Boolean) {
         Log.i(TAG, if (resumed) "З'єднання відновлено" else "Нове з'єднання")
@@ -292,7 +303,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val isPq = sealed?.pq != null
     val delivered = if (isPq) null else DeliveryReceipt.from(message)?.id ?: ChatMarkersElements.ReceivedExtension.from(message)?.id
     val displayed = if (isPq) null else ChatMarkersElements.DisplayedExtension.from(message)?.id
-    if (body.isEmpty() && sealed == null && delivered == null && displayed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
+    val call = if (MUCUser.from(message) == null) signal(message) else null
+    if (body.isEmpty() && call == null && sealed == null && delivered == null && displayed == null && extra.retracts.isEmpty() && extra.reactsTo.isEmpty()) return null
     // Номеру вірять, лише якщо його поставив наш сервер
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == credentials.jid }?.id.orEmpty()
@@ -307,7 +319,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       attachment = attachment,
       reply = extra.reply, replaces = extra.replaces, retracts = extra.retracts, isModerated = extra.isModerated,
       reactsTo = extra.reactsTo, reactions = extra.reactions, occupant = extra.occupant, isPlain = extra.isPlain,
-      sealed = sealed, quoteRange = extra.quoteRange,
+      call = call, sealed = sealed, quoteRange = extra.quoteRange,
     )
   }
 
@@ -368,6 +380,96 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   private val wanted: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
   override fun forgetArchive(queryId: String) { archived.remove(queryId); wanted.remove(queryId) }
+
+  // Дзвінки
+
+  private class JingleIq(val jingle: StandardExtensionElement?, private val head: Map<String, String> = emptyMap(), private val inner: String = "") : IQ("jingle", Jingle.NS) {
+    override fun getIQChildElementBuilder(xml: IQChildElementXmlStringBuilder): IQChildElementXmlStringBuilder {
+      head.forEach { (name, value) -> xml.attribute(name, value) }
+      if (inner.isEmpty()) xml.setEmptyElement() else { xml.rightAngleBracket(); xml.append(inner) }
+      return xml
+    }
+  }
+
+  private object JingleProvider : IqProvider<IQ>() {
+    override fun parse(parser: XmlPullParser, initialDepth: Int, iqData: IqData, environment: XmlEnvironment?, context: JxmppContext?): IQ =
+      JingleIq(StandardExtensionElementProvider.INSTANCE.parse(parser, initialDepth, environment, context))
+  }
+
+  /** Запити одного сеансу важливо обробляти по черзі. */
+  private fun listenForCalls(c: XMPPTCPConnection) {
+    ProviderManager.addIQProvider("jingle", Jingle.NS, JingleProvider)
+    c.registerIQRequestHandler(object : AbstractIqRequestHandler("jingle", Jingle.NS, IQ.Type.set, IQRequestHandler.Mode.sync) {
+      override fun handleIQRequest(request: IQ): IQ? {
+        val jingle = (request as? JingleIq)?.jingle
+        val action = jingle?.getAttributeValue("action")
+        val sid = jingle?.getAttributeValue("sid")
+        if (request.from == null || action == null || sid.isNullOrEmpty()) return IQ.createErrorResponse(request, StanzaError.Condition.bad_request)
+        val reason = jingle.getFirstElement("reason")?.elements?.firstOrNull { it.elementName != "text" }?.elementName.orEmpty()
+        listener.onJingle(JingleRequest(request.from.toString(), action, sid, reason, jingle)) { problem ->
+          run("jingle") {
+            c.sendStanza(if (problem == null) IQ.createResultIQ(request) else IQ.createErrorResponse(request, StanzaError.getBuilder()
+              .setCondition(if (problem == Calls.UNKNOWN) StanzaError.Condition.item_not_found else StanzaError.Condition.conflict)
+              .setExtensions(listOf(StandardExtensionElement.builder(problem, "urn:xmpp:jingle:errors:1").build())).build()))
+          }
+        }
+        return null
+      }
+    })
+  }
+
+  private fun signal(message: Message): CallSignal? {
+    val e = message.extensions.firstOrNull { it.namespace == Jingle.MESSAGE } as? StandardExtensionElement ?: return null
+    val media = e.getElements("description", Jingle.RTP).orEmpty().mapNotNull { it.getAttributeValue("media")?.lowercase() }
+    return CallSignal(e.elementName, e.getAttributeValue("id")?.ifEmpty { null } ?: return null, message.from?.toString().orEmpty(), media,
+      e.getFirstElement("device")?.getAttributeValue("id")?.toIntOrNull(), message.from?.equals(connection.user) == true)
+  }
+
+  override fun sendCall(to: String, action: String, sid: String, media: List<String>, device: Int?, reason: String) = run("sendCall") {
+    val e = StandardExtensionElement.builder(action, Jingle.MESSAGE).addAttribute("id", sid)
+    for (m in media) e.addElement(StandardExtensionElement.builder("description", Jingle.RTP).addAttribute("media", m).build())
+    if (device != null) e.addElement(StandardExtensionElement.builder("device", Jingle.SEALED_DTLS).addAttribute("id", device.toString()).build())
+    if (reason.isNotEmpty()) e.addElement(StandardExtensionElement.builder("reason", Jingle.NS).addElement(StandardExtensionElement.builder(reason, Jingle.NS).build()).build())
+    val stanza = StanzaBuilder.buildMessage(if (action == "propose") Calls.PROPOSE_ID + sid else java.util.UUID.randomUUID().toString()).to(JidCreate.from(to)).ofType(Message.Type.chat)
+      .addExtension(e.build()).addExtension(StoreHint.INSTANCE)
+    if (action == "propose") stanza.addExtension(DeliveryReceiptRequest())
+    connection.sendStanza(stanza.build() as Stanza)
+  }
+
+  override fun sendJingle(to: String, action: String, sid: String, inner: String, done: (String?) -> Unit) = run("sendJingle", { done(it) }) {
+    val head = linkedMapOf("action" to action, "sid" to sid)
+    if (action == "session-initiate") head["initiator"] = connection.user.toString()
+    if (action == "session-accept") head["responder"] = connection.user.toString()
+    val iq = JingleIq(null, head, inner)
+    iq.type = IQ.Type.set
+    iq.to = JidCreate.from(to)
+    connection.sendIqRequestAsync(iq, 15_000).onSuccess { done(null) }.onError { done(it.message ?: "error") }
+  }
+
+  override fun iceServers(done: (List<IceServer>) -> Unit) = run("iceServers", { done(emptyList()) }) {
+    rooms.send("services", EXTERNAL, "", credentials.jid.substringAfter('@'), IQ.Type.get) { iq, _ -> done((iq as? ServicesIq)?.services.orEmpty()) }
+  }
+
+  private class ServicesIq(val services: List<IceServer>) : IQ("services", EXTERNAL) {
+    override fun getIQChildElementBuilder(xml: IQChildElementXmlStringBuilder) = xml.apply { setEmptyElement() }
+  }
+
+  private object ServicesProvider : IqProvider<IQ>() {
+    override fun parse(parser: XmlPullParser, initialDepth: Int, iqData: IqData, environment: XmlEnvironment?, context: JxmppContext?): IQ {
+      val list = StandardExtensionElementProvider.INSTANCE.parse(parser, initialDepth, environment, context)
+      return ServicesIq(list.elements.filter { it.elementName == "service" }.mapNotNull { s ->
+        val type = s.getAttributeValue("type")?.lowercase().takeIf { it == "stun" || it == "turn" || it == "turns" } ?: return@mapNotNull null
+        val host = s.getAttributeValue("host")?.trim()?.ifEmpty { null } ?: return@mapNotNull null
+        val port = s.getAttributeValue("port")?.toIntOrNull() ?: if (type == "turns") 5349 else 3478
+        val way = s.getAttributeValue("transport")?.lowercase()?.takeIf { it == "udp" || it == "tcp" }
+        val name = s.getAttributeValue("username").orEmpty()
+        val password = s.getAttributeValue("password").orEmpty()
+        // Без пароля ретранслятор відмовить, а бібліотека відкине весь список
+        if (type != "stun" && (name.isEmpty() || password.isEmpty())) return@mapNotNull null
+        IceServer("$type:${if (':' in host && !host.startsWith("[")) "[$host]" else host}:$port${if (type == "stun" || way == null) "" else "?transport=$way"}", name, password)
+      })
+    }
+  }
 
   private fun onIq(iq: IQ) {
     if (iq.type != IQ.Type.result && iq.type != IQ.Type.error || iq.stanzaId == null) return
@@ -570,5 +672,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     /** Скільки служб і стрічок оглядати під час пошуку. */
     const val SERVICES = 30
     const val FEEDS = 50
+    /** Служби, про які повідомляє сервер (XEP-0215). */
+    const val EXTERNAL = "urn:xmpp:extdisco:2"
   }
 }

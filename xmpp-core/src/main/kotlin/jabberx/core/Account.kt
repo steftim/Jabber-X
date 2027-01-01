@@ -76,6 +76,7 @@ class Account(
   internal val isPushReady get() = push.isReady
   internal val pushProblem get() = push.problem
   private val changes = Changes(this)
+  internal val calls = Calls(this)
   /** Хто чекає, доки інтерфейс підготує файл; null: не вдалося. */
   private val waitingFiles = HashMap<Int, (FileRow?) -> Unit>()
 
@@ -122,6 +123,7 @@ class Account(
 
   fun close() {
     if (isClosed) return
+    calls.close()
     isClosed = true
     timer++
     syncId++
@@ -539,6 +541,7 @@ class Account(
   }
 
   internal fun content(m: MessageRow): TdApi.MessageContent {
+    if (Calls.isCall(m)) return Calls.content(m)
     if (m.service) return TdApi.MessageCustomServiceAction(CoreTexts.show(m.text))
     if (m.text in Pgp.PROBLEMS) return TdApi.MessageText(plain(CoreTexts.show(m.text)), null, null)
     val media = m.media
@@ -748,6 +751,36 @@ class Account(
     emitLastMessage(chatId)
     updateCounters()
     if (isNew) notifyAbout(chatId, listOf(m))
+  }
+
+  /** Додає запис про дзвінок або змінює відомий. */
+  internal fun recordCall(peer: PeerRow, sid: String, outgoing: Boolean, text: String, millis: Long, origin: Origin) {
+    val isHistory = origin == Origin.HISTORY
+    val isMissed = !outgoing && Calls.reasonIn(text) == Calls.MISSED
+    store.call(sid)?.let { known ->
+      if (known.chatId != peer.id || known.text == text) return
+      store.setText(known, text)
+      emit(TdApi.UpdateMessageContent(known.chatId, known.id, content(store.message(known.chatId, known.id)!!)))
+      if (store.lastMessage(known.chatId)?.id == known.id) emitLastMessage(known.chatId)
+      if (known.notificationId != 0 && !isMissed) { store.clearNotification(known.chatId, known.notificationId); emitGroup(known.chatId, emptyArray(), intArrayOf(known.notificationId)) }
+      return
+    }
+    ensureChat(peer.id)
+    val chat = store.chat(peer.id)!!
+    if (isHistory && (millis <= chat.cleared || store.isDeleted(peer.id, ChatMessage(peer.jid, outgoing, sid, "", "", millis)))) return
+    val isSeen = !isMissed || isHistory || peer.id in openChats && isAppOnline
+    val isNew = !isSeen && notificationsEnabled && !isMuted(chat)
+    val time = if (isHistory) minOf(millis, System.currentTimeMillis()) else if (origin == Origin.LIVE) nextTime(peer.id) else maxOf(millis, if (isMissed) (chat.readInbox shr 20) + 1 else 0L)
+    val limit = store.firstUnread(peer.id)?.minus(1) ?: Long.MAX_VALUE
+    val oldLast = store.lastMessage(peer.id)?.id
+    val m = store.addMessage(peer.id, time, sid, outgoing, Store.DONE, text, if (isNew) store.nextNotificationId() else 0, service = true, backwards = isHistory)
+    store.setListed(peer.id, true)
+    if (!isMissed || isHistory) store.setReadSilently(peer.id, minOf(m.id, limit))
+    if (!isHistory) emit(TdApi.UpdateNewMessage(message(m)))
+    if (store.lastMessage(peer.id)?.id != oldLast) emitLastMessage(peer.id)
+    store.chat(peer.id)!!.let { emit(TdApi.UpdateChatReadInbox(it.id, it.readInbox, it.unread)) }
+    updateCounters()
+    if (isNew) notifyAbout(peer.id, listOf(m))
   }
 
   internal fun addIncomingText(jid: String, text: String) =
@@ -1004,6 +1037,7 @@ class Account(
       omemo.reveal(list)
       pq.reveal(list)
       for (raw in if (isHistory) list.asReversed() else list) {
+        if (raw.call != null) continue
         val m = if (raw.sealed == null) raw else stack(raw.sealed.scheme.mode).open(raw, isHistory) ?: continue
         if (m.deliveredId.isNotEmpty() || m.displayedId.isNotEmpty()) marks += m
         if (m.isAction && changes.apply(m, origin, batch)) {
@@ -1060,6 +1094,7 @@ class Account(
     batch.reacted.filter { it !in new }.forEach { (chatId, id) -> changes.emitReactions(chatId, id) }
     if (isSynced && isConnected) for (scheme in list.mapNotNull { it.sealed?.scheme }.distinct()) stack(scheme.mode).settle()
     keys.forEach { learnKey(it, it.text.toByteArray()) }
+    list.filter { it.call != null }.ifEmpty { null }?.let { calls.ingest(it, origin) }
     if (origin == Origin.LIVE) fresh.filter { it.isEncrypted }.map { it.chatId }.distinct().forEach { askAboutKeys(it, false) }
     if (fresh.isEmpty()) return
     updateCounters()
@@ -1150,6 +1185,7 @@ class Account(
     if (m.isRoom) return applyRoomMark(m, isHistory)
     if (m.deliveredId.isEmpty() && m.displayedId.isEmpty()) return
     val chatId = store.peer(m.peer)?.id ?: return
+    if (!m.outgoing && !isHistory && m.deliveredId.startsWith(Calls.PROPOSE_ID)) return calls.onReceipt(m.deliveredId)
     if (store.chat(chatId) == null) return
     if (m.outgoing) {
       if (m.displayedId.isEmpty()) return
@@ -1626,6 +1662,7 @@ class Account(
 
   override fun onRejected(stanzaId: String, error: String) {
     handed.remove(stanzaId)
+    if (stanzaId.startsWith(Calls.PROPOSE_ID)) return calls.onRejected(stanzaId)
     store.outbox(stanzaId)?.let { return changes.onRejected(it) }
     val m = store.outgoing(stanzaId) ?: return
     val failed = store.markFailed(m, error)
@@ -1643,6 +1680,8 @@ class Account(
   override fun onInvitation(room: String, from: String, reason: String, password: String) = groups.onInvitation(room, from, reason, password)
   override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean) = groups.onBookmarks(bookmarks, isAll, areFeeds)
   override fun onBookmarkRemoved(room: String) = groups.onBookmarkRemoved(room)
+
+  override fun onJingle(request: JingleRequest, reply: (String?) -> Unit) = calls.onJingle(request, reply)
 
   override fun onNotSent(stanzaId: String) {
     handed.remove(stanzaId)
@@ -2118,7 +2157,14 @@ class Account(
     is TdApi.SendChatAction -> TdApi.Ok()
     is TdApi.GetChatMessageCount -> TdApi.Count(if (q.filter is TdApi.SearchMessagesFilterEmpty) store.countMessages(q.chatId) else if (q.filter is TdApi.SearchMessagesFilterUrl) store.countLinks(q.chatId, "", null) else kindsOf(q.filter)?.let { store.countMedia(q.chatId, it) } ?: 0)
     is TdApi.GetTopChats, is TdApi.SearchRecentlyFoundChats -> TdApi.Chats(0, LongArray(0))
-    is TdApi.SearchCallMessages -> TdApi.FoundMessages(0, emptyArray(), "")
+    is TdApi.SearchCallMessages -> {
+      val rows = store.calls(offsetOf(q.offset), q.onlyMissed, q.limit.coerceIn(1, 100))
+      TdApi.FoundMessages(-1, rows.map(::message).toTypedArray(), if (rows.size < q.limit.coerceIn(1, 100)) "" else rows.last().let { "${it.id}:${it.chatId}" })
+    }
+    is TdApi.CreateCall -> calls.create(q)
+    is TdApi.AcceptCall -> calls.accept(q.callId)
+    is TdApi.DiscardCall -> calls.discard(q)
+    is TdApi.SendCallSignalingData -> calls.onEngine(q.callId, q.data)
     is TdApi.GetChatSponsoredMessages -> TdApi.SponsoredMessages(emptyArray(), 0)
     is TdApi.GetChatScheduledMessages -> TdApi.Messages(0, emptyArray())
     is TdApi.GetChatPinnedMessage -> notFound
@@ -2157,6 +2203,7 @@ class Account(
 
   private fun fullInfo(p: PeerRow) = TdApi.UserFullInfo().apply {
     bio = plain(p.jid)
+    canBeCalled = p.inRoster && p.kind == Store.PERSON && p.id != me.id
     photo = chatPhoto(p)
     giftSettings = TdApi.GiftSettings(false, TdApi.AcceptedGiftTypes(false, false, false, false, false))
   }
@@ -2225,6 +2272,8 @@ class Account(
     else -> null
   }
 
+  private fun offsetOf(offset: String?) = offset?.split(':')?.mapNotNull(String::toLongOrNull)?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+
   private fun searchAll(q: TdApi.SearchMessages): TdApi.Object {
     val query = q.query.orEmpty().trim()
     val isTextSearch = q.filter == null || q.filter is TdApi.SearchMessagesFilterEmpty
@@ -2232,7 +2281,7 @@ class Account(
     if (query.isEmpty() || !isTextSearch || !hasPrivateChats || q.chatList is TdApi.ChatListArchive) {
       return TdApi.FoundMessages(0, emptyArray(), "")
     }
-    val after = q.offset?.split(':')?.mapNotNull(String::toLongOrNull)?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+    val after = offsetOf(q.offset)
     val limit = q.limit.coerceIn(1, 100)
     val rows = store.searchAll(query, after, q.minDate, q.maxDate, limit)
     val isLast = rows.size < limit

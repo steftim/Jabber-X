@@ -143,6 +143,13 @@ class AccountTest {
     val pushes = CopyOnWriteArrayList<String>()
     override fun enablePush(node: String, done: (String, String) -> Unit) { pushes.add("+$node"); if (node == "bad") done("", "no gateway") else done("push.example.org", "") }
     override fun disablePush(service: String, node: String) { pushes.add("-$node@$service") }
+    /** Домовленості про дзвінки: дія, номер і кому. */
+    val signals = CopyOnWriteArrayList<Triple<String, String, String>>()
+    @Volatile var ownDevice: Int? = null
+    override fun sendCall(to: String, action: String, sid: String, media: List<String>, device: Int?, reason: String) { signals.add(Triple(action, sid, to)); if (device != null) ownDevice = device }
+    val jingles = CopyOnWriteArrayList<Triple<String, String, String>>()
+    override fun sendJingle(to: String, action: String, sid: String, inner: String, done: (String?) -> Unit) { jingles.add(Triple(action, inner, to)); done(null) }
+    override fun iceServers(done: (List<IceServer>) -> Unit) = done(listOf(IceServer("stun:example.org:3478", "", "")))
     override fun ping() {}
     override fun drop() {}
     @Volatile var isClosed = false
@@ -1342,6 +1349,121 @@ class AccountTest {
     store.forgetFound()
     assertNull(store.peer("xmpp:pubsub.example.org?;node=cats")); assertNotNull(store.room(group.id))
     store.close()
+  }
+
+  // Дзвінки
+
+  private val PHONE = "$BOB/phone"
+  private fun signal(action: String, sid: String, vararg media: String, device: Int? = null, from: String = PHONE, outgoing: Boolean = false, millis: Long = System.currentTimeMillis()) {
+    transport.listener.onMessage(ChatMessage(if (action == "accept") ME else from.substringBefore('/'), outgoing, "$action$sid", "", "", millis, delayed = millis < System.currentTimeMillis() - 1000, wantsReceipt = action == "propose",
+      call = CallSignal(action, sid, from, media.toList(), device)))
+    settle()
+  }
+  private fun jingle(action: String, sid: String, inner: String = "", from: String = PHONE, reason: String = ""): String? {
+    var answer: String? = "none"
+    transport.listener.onJingle(JingleRequest(from, action, sid, reason, JingleTest.parse("<jingle xmlns='${Jingle.NS}'>$inner</jingle>"))) { answer = it }
+    settle()
+    return answer
+  }
+  private fun engine(id: Int, type: String, vararg more: Pair<String, String>) =
+    request(TdApi.SendCallSignalingData(id, org.json.JSONObject(mapOf("type" to type) + more).toString().toByteArray()))
+  private fun toEngine() = seen<TdApi.UpdateNewCallSignalingData>().map { org.json.JSONObject(String(it.data)) }
+  private fun callState() = seen<TdApi.UpdateCall>().last().call.state
+  private fun calls(chatId: Long) = (request(TdApi.GetChatHistory(chatId, 0, 0, 50, false)) as TdApi.Messages).messages.mapNotNull { m -> (m.content as? TdApi.MessageCall)?.let { m to it } }
+  private fun reasons(chatId: Long) = calls(chatId).map { (m, c) -> (if (m.isOutgoing) ">" else "<") + c.discardReason.javaClass.simpleName.removePrefix("CallDiscardReason") }
+
+  @Test fun outgoingCall() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    assertTrue((request(TdApi.GetUserFullInfo(c.id)) as TdApi.UserFullInfo).canBeCalled)
+    val id = (request(TdApi.CreateCall(c.id, null, false)) as TdApi.CallId).id
+    val (action, sid, to) = transport.signals.single()
+    assertEquals("propose" to BOB, action to to)
+    assertTrue(request(TdApi.CreateCall(c.id, null, false)) is TdApi.Error)
+    signal("ringing", sid); assertTrue((callState() as TdApi.CallStatePending).isReceived)
+    // Чужий відповісти за співрозмовника не може
+    signal("proceed", sid, from = "eve@example.org/x"); assertTrue(callState() is TdApi.CallStatePending)
+    signal("proceed", sid)
+    val ready = callState() as TdApi.CallStateReady
+    assertEquals(listOf(Calls.ENGINE), ready.protocol.libraryVersions.toList()); assertTrue(ready.customParameters, "stun:example.org:3478" in ready.customParameters.replace("\\", ""))
+    engine(id, "ready"); engine(id, "offer", "sdp" to JingleTest.OFFER)
+    engine(id, "candidate", "mid" to "0", "line" to JingleTest.CANDIDATE)
+    assertEquals(listOf("session-initiate" to PHONE, "transport-info" to PHONE), transport.jingles.map { it.first to it.third })
+    assertEquals(Calls.UNKNOWN, jingle("session-accept", sid, from = "$BOB/other"))
+    assertNull(jingle("session-accept", sid, Jingle.contents(JingleTest.ANSWER, false)))
+    assertEquals("answer", toEngine().single().getString("type"))
+    engine(id, "connected"); request(TdApi.DiscardCall(id, false, "", 5, false, 0))
+    assertTrue("<success/>" in transport.jingles.last().second); assertEquals("finish", transport.signals.last().first)
+    assertTrue(callState() is TdApi.CallStateDiscarded); assertEquals(listOf(">HungUp"), reasons(c.id))
+    assertEquals(1, (request(TdApi.SearchCallMessages("", 50, false)) as TdApi.FoundMessages).messages.size)
+    assertEquals(0, (request(TdApi.SearchCallMessages("", 50, true)) as TdApi.FoundMessages).messages.size)
+  }
+
+  @Test fun incomingCall() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    signal("propose", "s1", "audio"); signal("propose", "s1", "audio")
+    assertEquals(listOf("ringing" to PHONE), transport.signals.map { it.first to it.third })
+    val call = seen<TdApi.UpdateCall>().last().call; assertFalse(call.isOutgoing)
+    // Інший дзвінок тим часом дістає відмову
+    signal("propose", "s2", "audio", from = "$BOB/laptop"); assertEquals("reject", transport.signals.last().first)
+    assertEquals(Calls.UNKNOWN, jingle("session-initiate", "s1", Jingle.contents(JingleTest.OFFER, true)))
+    request(TdApi.AcceptCall(call.id, null)); assertEquals(listOf("accept" to ME, "proceed" to PHONE), transport.signals.takeLast(2).map { it.first to it.third })
+    assertNull(jingle("session-initiate", "s1", Jingle.contents(JingleTest.OFFER, true)))
+    assertTrue(callState() is TdApi.CallStateReady); assertEquals(0, toEngine().size)
+    engine(call.id, "ready"); assertEquals("offer", toEngine().single().getString("type"))
+    jingle("transport-info", "s1", Jingle.candidate("0", JingleTest.CANDIDATE, "abcd", "password")!!); assertEquals("candidate", toEngine().last().getString("type"))
+    engine(call.id, "answer", "sdp" to JingleTest.ANSWER); assertEquals("session-accept", transport.jingles.single().first)
+    engine(call.id, "connected")
+    // Нові ключі без адрес: співрозмовник змінив мережу
+    jingle("transport-info", "s1", Jingle.restart(JingleTest.OFFER.replace("abcd", "efgh")))
+    assertEquals("offer", toEngine().last().getString("type")); assertTrue("a=ice-ufrag:efgh" in toEngine().last().getString("sdp"))
+    jingle("session-terminate", "s1", reason = "success"); assertEquals(listOf("<HungUp", "<Missed"), reasons(c.id))
+  }
+
+  @Test fun missedAndForeignCalls() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    signal("propose", "a", "audio"); signal("retract", "a"); assertEquals(listOf("<Missed"), reasons(c.id))
+    assertEquals(1, (request(TdApi.GetChat(c.id)) as TdApi.Chat).unreadCount); assertTrue(seen<TdApi.UpdateNotificationGroup>().isNotEmpty())
+    // Відповіли на іншому своєму пристрої
+    signal("propose", "b", "audio"); signal("accept", "b", from = "$ME/desk", outgoing = true); assertEquals("<HungUp", reasons(c.id).first()); assertTrue(callState() is TdApi.CallStateDiscarded)
+    // Подзвонили звідти самі
+    signal("propose", "d", "audio", from = BOB, outgoing = true); assertEquals(">Missed", reasons(c.id).first())
+    signal("proceed", "d"); assertEquals(">HungUp", reasons(c.id).first())
+    // Незнайомець не дзвонить і не дізнається, що ми в мережі
+    val before = transport.signals.size; signal("propose", "e", "audio", from = "eve@example.org/x")
+    assertEquals(before, transport.signals.size); assertEquals(listOf("<Missed"), reasons(chat("eve@example.org").id))
+    // Давня пропозиція з накопиченого: дзвонити запізно
+    signal("propose", "f", "audio", millis = System.currentTimeMillis() - 600_000); assertTrue(callState() is TdApi.CallStateDiscarded); assertEquals(5, reasons(c.id).size + 1)
+    assertTrue(request(TdApi.SetChatDraftMessage(c.id, null, null)) is TdApi.Ok)
+  }
+
+  @Test fun simultaneousCallsBecomeOne() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    request(TdApi.CreateCall(c.id, null, false)); val mine = transport.signals.single().second
+    signal("propose", "0$mine".take(36), "audio")
+    val lost = mine > "0$mine".take(36)
+    assertEquals(if (lost) listOf("propose", "retract", "ringing", "accept", "proceed") else listOf("propose"), transport.signals.map { it.first })
+    signal("propose", "zzz", "audio"); assertFalse(transport.signals.any { it.second == "zzz" && it.first == "ringing" })
+  }
+
+  @Test fun callKeyIsSealed() {
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB)
+    send(c.id, "привіт"); assertEquals("привіт", bob.read(transport.sealed.last()))
+    // Дзвонимо ми: відбиток бачить лише пристрій, якому довіряють
+    val id = (request(TdApi.CreateCall(c.id, null, false)) as TdApi.CallId).id; val sid = transport.signals.last().second
+    signal("proceed", sid, device = bob.keys.device); engine(id, "ready"); engine(id, "offer", "sdp" to JingleTest.OFFER)
+    val sent = JingleTest.parse("<jingle xmlns='${Jingle.NS}'>${transport.jingles.single().second}</jingle>")
+    assertTrue(Jingle.isSealed(sent)); assertFalse(JingleTest.PRINT in transport.jingles.single().second)
+    fun open(e: org.jivesoftware.smack.packet.StandardExtensionElement) = (bob.keys.open(ME, OmemoXml.read(e.getFirstElement("encrypted", OmemoXml.NS))!!) as Opened.Text).text
+    assertTrue(JingleTest.PRINT in Jingle.sdp(sent, true, null, ::open))
+    // Відкриту відповідь міг підставити сервер
+    jingle("session-accept", sid, Jingle.contents(JingleTest.ANSWER, false))
+    assertTrue("security-error" in transport.jingles.last().second); assertEquals(listOf(">Disconnected"), reasons(c.id))
+    // Дзвонять нам
+    signal("propose", "in", "audio"); val call = seen<TdApi.UpdateCall>().last().call; request(TdApi.AcceptCall(call.id, null)); val mine = transport.ownDevice!!
+    fun seal(print: String) = OmemoXml.write(bob.keys.seal(print.toByteArray(), listOf(ME to mine))).toXML("").toString()
+    jingle("session-initiate", "in", Jingle.contents(JingleTest.OFFER, true, ::seal)); engine(call.id, "ready")
+    assertTrue(JingleTest.PRINT in toEngine().last { it.getString("type") == "offer" }.getString("sdp")); assertEquals(listOf("🔒"), (callState() as TdApi.CallStateReady).emojis.toList())
+    engine(call.id, "answer", "sdp" to JingleTest.ANSWER); assertTrue(Jingle.isSealed(JingleTest.parse("<jingle xmlns='${Jingle.NS}'>${transport.jingles.last().second}</jingle>")))
   }
 
   @Test fun readMarksOfGroups() {

@@ -22,7 +22,10 @@ internal object OmemoXml {
   private fun text(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
 
   fun read(m: Message): Sealed? {
-    val e = m.getExtensionElement("encrypted", NS) as? StandardExtensionElement ?: return null
+    return read(m.getExtensionElement("encrypted", NS) as? StandardExtensionElement ?: return null)
+  }
+
+  fun read(e: StandardExtensionElement): Sealed? {
     val header = e.getFirstElement("header", NS) ?: return null
     val device = header.getAttributeValue("sid")?.toIntOrNull() ?: return null
     val iv = bytes(header.getFirstElement("iv", NS)?.text) ?: return null

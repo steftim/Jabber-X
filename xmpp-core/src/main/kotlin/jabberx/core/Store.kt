@@ -413,6 +413,10 @@ class Store(private val file: File) {
     run("UPDATE messages SET kind=?, file=?, media=? WHERE chat_id=? AND id=?", media.kind.name, media.file, media.toJson(), m.chatId, m.id)
   fun mediaMessages(chatId: Long) = list("SELECT $MESSAGE FROM messages WHERE chat_id=? AND kind<>''", chatId, map = ::messageOf)
   fun setDelivered(m: MessageRow) = run("UPDATE messages SET delivered=1 WHERE chat_id=? AND id=?", m.chatId, m.id)
+  /** Запис про дзвінок. */
+  fun call(sid: String) = one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND service=1", sid, map = ::messageOf)
+  fun calls(after: Pair<Long, Long>?, onlyMissed: Boolean, limit: Int) = list("SELECT $MESSAGE FROM messages WHERE service=1 AND stanza_id<>'' AND text LIKE ?${if (onlyMissed) " AND outgoing=0" else ""} AND (id<? OR id=? AND chat_id<?) ORDER BY id DESC, chat_id DESC LIMIT ?",
+    if (onlyMissed) "call:%:missed:%" else "call:%", after?.first ?: Long.MAX_VALUE, after?.first ?: Long.MAX_VALUE, after?.second ?: 0L, limit, map = ::messageOf)
   fun byStanza(chatId: Long, outgoing: Boolean, stanzaId: String) = byRef(chatId, stanzaId).firstOrNull { it.outgoing == outgoing }
 
   // Зв'язки між повідомленнями

@@ -128,6 +128,7 @@ class EventRelay : TransportListener {
   override fun onRoomLeft(room: String, exit: RoomExit, reason: String) = relay { it.onRoomLeft(room, exit, reason) }
   override fun onOccupant(room: String, occupant: Occupant) = relay { it.onOccupant(room, occupant) }
   override fun onOccupantLeft(room: String, nick: String) = relay { it.onOccupantLeft(room, nick) }
+  override fun onJingle(request: JingleRequest, reply: (String?) -> Unit) = relay { it.onJingle(request, reply) }
   override fun onRoomSubject(room: String, subject: String) = relay { it.onRoomSubject(room, subject) }
   override fun onInvitation(room: String, from: String, reason: String, password: String) {
     Core.stayAwake(10_000)

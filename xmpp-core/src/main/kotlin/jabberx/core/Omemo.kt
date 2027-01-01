@@ -340,6 +340,29 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
       displayedId = ChatMarkersElements.DisplayedExtension.from(inner)?.id.orEmpty())
   }
 
+  // Дзвінки: відбиток ключа розмови, зашифрований для одного пристрою
+
+  val device: Int? get() = if (isAvailable && isPublished) keys.device else null
+  fun isTrusted(jid: String, device: Int) = table.device(jid, device)?.isUsable == true
+
+  /** [done] отримує true, якщо пристрою довіряють і для нього можна шифрувати. */
+  fun prepareCall(jid: String, device: Int, done: (Boolean) -> Unit) {
+    if (!isAvailable) return done(false)
+    if (keys.hasSession(jid, device)) return done(isTrusted(jid, device))
+    transport?.fetchBundle(scheme, jid, device, a.later { b -> begin(jid to device, b); done(keys.hasSession(jid, device) && isTrusted(jid, device)) }) ?: done(false)
+  }
+
+  fun sealCall(jid: String, device: Int, text: String): Sealed? =
+    if (keys.hasSession(jid, device)) store.transaction { (keys as OmemoKeys).seal(text.toByteArray(), listOf(jid to device)) } else null
+
+  /** null: відкрити не вдалося або пристрою не довіряють. */
+  fun openCall(jid: String, s: Sealed): String? {
+    val result = store.transaction { (keys as OmemoKeys).open(jid, s) }
+    if (result !is Opened.Text) { Log.w(TAG, "Дзвінок: ключ від $jid/${s.device} не відкрито"); return null }
+    if (s.keys.any { it.device == keys.device && it.isPreKey }) { toConfirm += jid to s.device; settle() }
+    return if (table.device(jid, s.device)?.trust == KeyTrust.DISTRUSTED) null else result.text
+  }
+
   /** Починає сеанс наново і повідомляє про це відправника: його наступні повідомлення вже відкриються. */
   private fun heal(id: Pair<String, Int>) {
     if (!healed.add(id)) return
