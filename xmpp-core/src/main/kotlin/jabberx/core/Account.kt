@@ -1744,7 +1744,7 @@ class Account(
 
   private fun emojiReaction(emoji: String, reply: (TdApi.Object) -> Unit) {
     if (!Annotations.isReaction(emoji)) return reply(notFound)
-    val name = emoji.codePoints().toArray().joinToString("-") { it.toString(16) } + ".png"
+    val name = Emojis.points(emoji).joinToString("-") { it.toString(16) } + ".png"
     val file = File(File(directory, "emoji"), name)
     val answer = {
       val row = store.fileByPath(file.path) ?: files.local(file.path, name, "image/png")

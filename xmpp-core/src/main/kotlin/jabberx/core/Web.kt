@@ -61,9 +61,12 @@ class HttpsWeb(certificate: String) : Web {
     }
   }
 
+  // getContentLengthLong() з'явився лише в Android 7, а getContentLength() не вміщує файлів понад 2 ГБ
+  private fun lengthOf(c: HttpsURLConnection) = c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+
   override fun size(url: String): Long = open(url) { c ->
     c.requestMethod = "HEAD"
-    if (c.responseCode in 200..299) maxOf(0L, c.contentLengthLong) else 0L
+    if (c.responseCode in 200..299) maxOf(0L, lengthOf(c)) else 0L
   }
 
   override fun put(slot: Slot, file: File, mime: String, progress: (Long, Long) -> Unit) = open(slot.putUrl) { c ->
@@ -86,7 +89,7 @@ class HttpsWeb(certificate: String) : Web {
     }
     if (code !in 200..299) throw HttpException(code)
     val start = if (code == 206) have else 0L
-    val length = c.contentLengthLong
+    val length = lengthOf(c)
     val total = if (length >= 0) start + length else 0L
     val done = c.inputStream.use { input -> FileOutputStream(file, start > 0).use { copy(input, it, start, total, progress) } }
     if (total > 0 && done != total) throw IOException("Connection closed at $done of $total")

@@ -107,7 +107,7 @@ internal object Styling {
 
   /** Чого XEP-0393 не вміє (підкреслення, прихований текст, виділення всередині слова), стає звичайним текстом. */
   fun encode(source: TdApi.FormattedText): String {
-    val text = source.text
+    val text: String = source.text
     val marks = ArrayList<Mark>()
     val used = ArrayList<Triple<Int, Int, Char>>()
     val all = source.entities.orEmpty().sortedWith(compareBy({ it.offset }, { -it.length }))

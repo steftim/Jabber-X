@@ -70,7 +70,7 @@ internal object Annotations {
 
   /** Реакцією може бути будь-який рядок, а показується вона зображенням: довільний текст відкидається. */
   fun isReaction(text: String) = text.length in 1..32 && text.none { it.isLetter() || it.isWhitespace() || it.isISOControl() } &&
-    text.codePoints().anyMatch { it >= 0xA9 && !Character.isDigit(it) }
+    Emojis.points(text).any { it >= 0xA9 && !Character.isDigit(it) }
 
   private fun quoteRange(m: Message): IntRange? {
     val range = m.getExtensions("fallback", FALLBACK).filterIsInstance<StandardExtensionElement>()

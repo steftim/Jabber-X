@@ -3,6 +3,7 @@ package jabberx.core
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Build
 import java.io.File
 
 /** Зображення реакцій. Telegram завантажує їх зі свого сервера, а тут їх малює системний шрифт. */
@@ -14,7 +15,14 @@ internal object Emojis {
     "😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍️ 🤗 🫡 🎅 🎄 ☃️ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷 😡 😂 ✅ ❌ ❗️ ❓").split(' ')
 
   /** Лише ті, які вміє намалювати цей пристрій. */
-  val active: List<String> by lazy { Paint().let { p -> ALL.filter(p::hasGlyph) }.ifEmpty { ALL } }
+  val active: List<String> by lazy { Paint().let { p -> ALL.filter { hasGlyph(p, it) } }.ifEmpty { ALL } }
+
+  /** String.codePoints() з'явився лише в Android 7. */
+  fun points(text: String): List<Int> = ArrayList<Int>().also { var i = 0; while (i < text.length) { val c = text.codePointAt(i); it.add(c); i += Character.charCount(c) } }
+
+  // Android 5 не відповідає на це питання, але в його шрифті всі емодзі однакової ширини, а замінник невідомого вужчий
+  private fun hasGlyph(p: Paint, emoji: String) =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) p.hasGlyph(emoji) else p.measureText(emoji) == p.measureText(DEFAULT)
 
   fun draw(emoji: String, file: File) {
     val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)

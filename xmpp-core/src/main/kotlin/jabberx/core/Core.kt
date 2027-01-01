@@ -53,6 +53,7 @@ object Core {
 
   @JvmStatic
   fun initialize(context: Context, listener: AccountsListener) {
+    KeystoreVault.context = context.applicationContext
     AndroidSmackInitializer.initialize(context)
     wakeLock = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
       ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jabberx:connection")

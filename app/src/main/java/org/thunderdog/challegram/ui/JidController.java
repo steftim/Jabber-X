@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
@@ -211,6 +212,9 @@ public class JidController extends EditBaseController<Void> implements SettingsA
   /** Без цього дозволу Android у режимі сну забирає мережу, і повідомлення приходять із запізненням. */
   @SuppressLint("BatteryLife")
   private void requestBackgroundWork () {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return; // Режим сну з'явився лише в Android 6
+    }
     PowerManager manager = (PowerManager) context().getSystemService(Context.POWER_SERVICE);
     if (manager == null || manager.isIgnoringBatteryOptimizations(context().getPackageName())) {
       return;

@@ -1,9 +1,11 @@
 package jabberx.core
 
 import android.net.http.X509TrustManagerExtensions
+import android.os.Build
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
@@ -31,10 +33,24 @@ class Trust(private val pinned: String) {
   fun socketFactory(domain: String) =
     SSLContext.getInstance("TLS").apply { init(null, arrayOf(manager(domain)), null) }.socketFactory!!
 
+  private fun trusting(roots: KeyStore?) = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+    .apply { init(roots) }.trustManagers.filterIsInstance<X509TrustManager>().first()
+
+  private fun accepts(manager: X509TrustManager, chain: Array<X509Certificate>, authType: String) =
+    try { manager.checkServerTrusted(chain, authType); true } catch (_: CertificateException) { false }
+
+  /** Кореневих сертифікатів Let's Encrypt немає в Android 7.0 і старіших, а ними підписано більшість серверів XMPP. */
+  private val extra by lazy {
+    if (Build.VERSION.SDK_INT > Build.VERSION_CODES.N) null
+    else trusting(KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+      load(null, null)
+      letsEncrypt().forEachIndexed { i, c -> setCertificateEntry("isrg$i", c) }
+    })
+  }
+
   @Suppress("CustomX509TrustManager")
   fun manager(domain: String): X509TrustManager {
-    val system = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-      .apply { init(null as KeyStore?) }.trustManagers.filterIsInstance<X509TrustManager>().first()
+    val system = trusting(null)
     val check = X509TrustManagerExtensions(system)
     return object : X509TrustManager {
       override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
@@ -44,10 +60,17 @@ class Trust(private val pinned: String) {
         try {
           check.checkServerTrusted(chain, authType, domain)
         } catch (e: CertificateException) {
+          if (extra?.let { accepts(it, chain, authType) } == true) return
           rejected = chain.firstOrNull()?.let(::fingerprint)
           throw e
         }
       }
+    }
+  }
+
+  companion object {
+    internal fun letsEncrypt() = Trust::class.java.getResourceAsStream("/certificates/isrg.pem")!!.use {
+      CertificateFactory.getInstance("X.509").generateCertificates(it).map { c -> c as X509Certificate }
     }
   }
 }
