@@ -2597,6 +2597,24 @@ class AccountTest {
   }
   private fun put(m: ChatMessage) = archive.add(m.copy(delayed = true))
 
+  @Test fun identityFromBackupIsNotKeptInTheOpen() {
+    val plain = Core.vault
+    Core.vault = object : PasswordVault {
+      override fun encrypt(password: String) = password.reversed().toByteArray()
+      override fun decrypt(data: ByteArray) = String(data).reversed()
+    }
+    try {
+      val store = Store(File(directory, "old-keys.db")); val raw = android.database.sqlite.SQLiteDatabase.openDatabase(File(directory, "old-keys.db").path, null, 0); val secret = ByteArray(40) { (it + 1).toByte() }; val kind = Store.OldKind.IDENTITY
+      fun saved() = raw.rawQuery("SELECT record FROM omemo_old WHERE kind=0", null).use { it.moveToFirst(); it.getBlob(0) }
+      // Запис попередньої версії шифрується під час першого читання
+      raw.execSQL("INSERT INTO omemo_old VALUES(7,0,'',0,?)", arrayOf<Any>(secret))
+      assertArrayEquals(secret, store.oldRecords().single().data); assertArrayEquals(secret, saved())
+      assertArrayEquals(secret, store.oldKey(7, kind, "", 0)); assertFalse(saved().contentEquals(secret))
+      assertArrayEquals(secret, store.oldKey(7, kind, "", 0)); assertArrayEquals(secret, store.oldRecords().single().data)
+      raw.close()
+    } finally { Core.vault = plain }
+  }
+
   @Test fun backupOpensWhatOtherClientReceived() {
     val old = Device(ME, "old").publish(); val bob = Device(BOB).publish()
     // Усе це надіслано ще до входу в JabberX, лише старому пристрою

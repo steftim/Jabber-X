@@ -144,6 +144,8 @@ internal object Backup {
   }
 
   fun open(file: File, passphrase: String, own: String): Opened {
+    // Чужий або завеликий не той файл відкидається ще до копіювання (SEC-28)
+    header(file).let { if (!it.jid.equals(own, true)) throw ForeignAccount(it.jid) }
     // Копіюємо у тимчасовий приватний файл, щоб уникнути підміни між проходами (TOCTOU, SEC-13)
     val snapshot = File.createTempFile("jabberx-backup-", ".ceb")
     try {

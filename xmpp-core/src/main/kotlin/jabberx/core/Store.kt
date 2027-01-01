@@ -1,6 +1,7 @@
 package jabberx.core
 
 import org.drinkless.tdlib.TdApi
+import android.util.Base64
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -709,11 +710,21 @@ class Store(private val file: File) {
   /** Порядок змінювати не можна: у базі лежать номери. PQ_PEER: відкритий ключ пристрою співрозмовника. */
   enum class OldKind { IDENTITY, PRE, SIGNED, SESSION, PQ_IDENTITY, PQ_PRE, PQ_SIGNED, PQ_KEM, PQ_SESSION, PQ_PEER;
     val isPq get() = this >= PQ_IDENTITY
+    val isIdentity get() = this == IDENTITY || this == PQ_IDENTITY
   }
   fun oldDevices(isPq: Boolean) = list("SELECT device FROM omemo_old WHERE kind=?", (if (isPq) OldKind.PQ_IDENTITY else OldKind.IDENTITY).ordinal) { it.getInt(0) }
-  fun oldKey(device: Int, kind: OldKind, name: String, id: Int) = blob("SELECT record FROM omemo_old WHERE device=? AND kind=? AND name=? AND id=?", device, kind.ordinal, name, id)
-  fun setOldKey(device: Int, kind: OldKind, name: String, id: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_old VALUES(?,?,?,?,?)", device, kind.ordinal, name, id, record)
-  internal fun oldRecords() = list("SELECT device,kind,name,id,record FROM omemo_old") { Backup.Record(it.getInt(0), OldKind.entries[it.getInt(1)], it.getString(2), it.getInt(3), it.getBlob(4)) }
+  fun oldKey(device: Int, kind: OldKind, name: String, id: Int): ByteArray? {
+    val saved = blob("SELECT record FROM omemo_old WHERE device=? AND kind=? AND name=? AND id=?", device, kind.ordinal, name, id) ?: return null
+    // До SEC-28 особистість лежала відкрито
+    if (kind.isIdentity && !isSealed(saved)) setOldKey(device, kind, name, id, saved)
+    return unsealed(kind, saved)
+  }
+  fun setOldKey(device: Int, kind: OldKind, name: String, id: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_old VALUES(?,?,?,?,?)", device, kind.ordinal, name, id,
+    if (kind.isIdentity) SEALED + Core.vault.encrypt(Base64.encodeToString(record, Base64.NO_WRAP)) else record)
+  private fun isSealed(record: ByteArray) = record.size > SEALED.size && record.copyOf(SEALED.size).contentEquals(SEALED)
+  private fun unsealed(kind: OldKind, record: ByteArray) =
+    if (kind.isIdentity && isSealed(record)) Base64.decode(Core.vault.decrypt(record.copyOfRange(SEALED.size, record.size)), Base64.NO_WRAP) else record
+  internal fun oldRecords() = list("SELECT device,kind,name,id,record FROM omemo_old") { OldKind.entries[it.getInt(1)].let { kind -> Backup.Record(it.getInt(0), kind, it.getString(2), it.getInt(3), unsealed(kind, it.getBlob(4))) } }
   /** Замінює все, що було від цих пристроїв. */
   internal fun setOldKeys(list: List<Backup.Record>) = transaction {
     for ((device, isPq) in list.map { it.device to it.kind.isPq }.distinct())
@@ -822,6 +833,8 @@ class Store(private val file: File) {
     run("UPDATE messages SET notification_id=0 WHERE chat_id=? AND notification_id=?", chatId, notificationId)
 
   companion object {
+    /** Початок запису, зашифрованого ключем із Keystore. */
+    private val SEALED = "v1:".toByteArray()
     const val DONE = 0
     const val PENDING = 1
     const val FAILED = 2
