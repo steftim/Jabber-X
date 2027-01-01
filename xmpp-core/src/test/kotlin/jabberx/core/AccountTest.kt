@@ -218,7 +218,7 @@ class AccountTest {
     Core.vault = PlainVault
     Pep.devices.clear(); Pep.bundles.clear(); Pep.pqDevices.clear(); Pep.pqBundles.clear(); Pep.silent.clear(); Pep.closed.clear()
     FakeWeb.files.clear(); FakeWeb.downloads.clear(); FakeWeb.broken = 0
-    Core.webFactory = Web.Factory { FakeWeb }
+    Core.webFactory = Web.Factory { _, _ -> FakeWeb }
     Core.transportFactory = Transport.Factory { c, l -> FakeTransport(c, l).also(transports::add) }
     open()
   }

@@ -21,20 +21,21 @@ interface Web {
   fun size(url: String): Long
 
   fun interface Factory {
-    fun create(certificate: String): Web
+    fun create(certificate: String, pinnedHosts: Set<String>): Web
   }
 }
 
 /** Сервер відповів відмовою: повторювати той самий запит немає сенсу. */
 class HttpException(val code: Int) : IOException("HTTP $code")
 
-class HttpsWeb(certificate: String) : Web {
-  private val trust = Trust(certificate)
+class HttpsWeb(certificate: String, pinnedHosts: Set<String> = emptySet()) : Web {
+  private val trust = Trust(certificate, pinnedHosts)
 
   private inline fun <T> open(address: String, block: (HttpsURLConnection) -> T): T {
     val url = URL(address)
     val c = url.openConnection() as? HttpsURLConnection ?: throw IOException("Only https is supported")
     try {
+      c.instanceFollowRedirects = false
       c.sslSocketFactory = trust.socketFactory(url.host)
       c.hostnameVerifier = trust.hostnameVerifier
       c.connectTimeout = 20_000
@@ -48,13 +49,14 @@ class HttpsWeb(certificate: String) : Web {
     }
   }
 
-  private fun copy(from: InputStream, to: OutputStream, start: Long, total: Long, progress: (Long, Long) -> Unit): Long {
+  private fun copy(from: InputStream, to: OutputStream, start: Long, total: Long, progress: (Long, Long) -> Unit, limit: Long = Long.MAX_VALUE): Long {
     val buffer = ByteArray(64 * 1024)
     var done = start
     while (true) {
       progress(done, total)
       val n = from.read(buffer)
       if (n < 0) return done
+      if (done + n > limit) throw IOException("The file is too large")
       progress(done, total) // скасоване завантаження не повинне дописувати у файл, який уже продовжує нове
       to.write(buffer, 0, n)
       done += n
@@ -91,7 +93,11 @@ class HttpsWeb(certificate: String) : Web {
     val start = if (code == 206) have else 0L
     val length = lengthOf(c)
     val total = if (length >= 0) start + length else 0L
-    val done = c.inputStream.use { input -> FileOutputStream(file, start > 0).use { copy(input, it, start, total, progress) } }
+    val done = c.inputStream.use { input -> FileOutputStream(file, start > 0).use { copy(input, it, start, total, progress, MAX_DOWNLOAD) } }
     if (total > 0 && done != total) throw IOException("Connection closed at $done of $total")
+  }
+
+  private companion object {
+    const val MAX_DOWNLOAD = 512L * 1024 * 1024
   }
 }

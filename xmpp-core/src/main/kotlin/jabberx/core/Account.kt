@@ -61,7 +61,7 @@ class Account(
   private val afterSync = ArrayList<() -> Unit>()
   private val loading = HashMap<Long, ArrayList<() -> Unit>>()
 
-  private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate), this)
+  private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate, setOf(row.jid.substringAfter('@'), row.host).filter { it.isNotEmpty() }.toSet()), this)
   private val downloads = Downloads(store, files, emit) { message(it) }
   internal val groups = Groups(this)
   private val folders = Folders(this)
@@ -649,7 +649,16 @@ class Account(
   /** Чи не повинен файл завантажуватися без прохання людини: це відкрило б нашу IP-адресу серверові, який вибрав незнайомець. */
   private fun isFileOfStranger(id: Int): Boolean {
     val rows = store.messagesWithFile(id)
-    return rows.isNotEmpty() && rows.all { !it.outgoing && it.chatId > 0 && it.chatId != me.id && store.peer(it.chatId)?.inRoster != true }
+    return rows.isNotEmpty() && rows.all { m ->
+      when {
+        m.outgoing || m.chatId == me.id -> false
+        m.chatId > 0 -> store.peer(m.chatId)?.inRoster != true
+        else -> {
+          val sender = if (m.sender == 0L) null else store.peer(m.sender)
+          sender == null || sender.id != me.id && (sender.kind != Store.PERSON || !sender.inRoster)
+        }
+      }
+    }
   }
 
   internal fun content(m: MessageRow): TdApi.MessageContent {

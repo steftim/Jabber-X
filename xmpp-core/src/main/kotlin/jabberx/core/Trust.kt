@@ -14,18 +14,22 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /** Перевірка сертифікатів: системна, а також за відбитком [pinned], який користувач підтвердив під час входу. */
-class Trust(private val pinned: String) {
+class Trust(private val pinned: String, private val pinnedHosts: Set<String> = emptySet()) {
   /** Відбиток сертифіката, який не пройшов останню перевірку. */
   @Volatile var rejected: String? = null
 
   private fun fingerprint(certificate: X509Certificate) =
     MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { "%02x".format(it) }
 
-  private fun isPinned(leaf: X509Certificate?) = leaf != null && pinned.isNotEmpty() && fingerprint(leaf) == pinned
+  private fun allowsPinned(host: String) =
+    pinnedHosts.isEmpty() || pinnedHosts.any { host.equals(it, true) || host.endsWith(".$it", true) }
+
+  private fun isPinned(leaf: X509Certificate?, host: String) =
+    leaf != null && pinned.isNotEmpty() && allowsPinned(host) && fingerprint(leaf) == pinned
 
   val hostnameVerifier = HostnameVerifier { host, session ->
     val leaf = session.peerCertificates.firstOrNull() as? X509Certificate
-    isPinned(leaf) || HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session).also {
+    isPinned(leaf, host) || HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session).also {
       if (!it) rejected = leaf?.let(::fingerprint)
     }
   }
@@ -56,7 +60,7 @@ class Trust(private val pinned: String) {
       override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
       override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = system.checkClientTrusted(chain, authType)
       override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-        if (isPinned(chain.firstOrNull())) return
+        if (isPinned(chain.firstOrNull(), domain)) return
         try {
           check.checkServerTrusted(chain, authType, domain)
         } catch (e: CertificateException) {
