@@ -27,10 +27,10 @@ internal object OmemoXml {
 
   fun read(e: StandardExtensionElement): Sealed? {
     val header = e.getFirstElement("header", NS) ?: return null
-    val device = header.getAttributeValue("sid")?.toIntOrNull() ?: return null
+    val device = header.getAttributeValue("sid")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
     val iv = bytes(header.getFirstElement("iv", NS)?.text) ?: return null
     val keys = header.getElements("key", NS).orEmpty().mapNotNull { k ->
-      val id = k.getAttributeValue("rid")?.toIntOrNull() ?: return@mapNotNull null
+      val id = k.getAttributeValue("rid")?.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
       Sealed.Key(id, k.getAttributeValue("prekey").let { it == "true" || it == "1" }, bytes(k.text) ?: return@mapNotNull null)
     }
     return Sealed(device, keys, iv, bytes(e.getFirstElement("payload", NS)?.text))

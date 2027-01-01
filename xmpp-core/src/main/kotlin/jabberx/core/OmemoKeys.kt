@@ -208,6 +208,8 @@ internal class OmemoKeys(private val store: Store) : SignalProtocolStore, KeyRin
         }
         val payload = s.payload ?: return Opened.Empty
         if (secret.size < 16) return Opened.Unreadable(false, "bad key")
+        // Виняток тут зупинив би всю сторінку архіву (SEC-26)
+        if (s.iv.size !in 12..16) return Opened.Unreadable(false, "bad iv")
         return try {
           // У давніх клієнтів мітка справжності лежить наприкінці самого тексту
           Opened.Text(String(cipher(Cipher.DECRYPT_MODE, secret.copyOf(16), s.iv).doFinal(payload + secret.drop(16)), Charsets.UTF_8))

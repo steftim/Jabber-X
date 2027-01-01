@@ -922,6 +922,15 @@ class AccountTest {
     act(device.send("виправлене", replaces = "o1")); assertTrue("виправлене" in history(c.id)); assertFalse("справжнє" in history(c.id))
   }
 
+  @Test fun brokenOmemoDoesNotStopTheArchive() {
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB)
+    val s = bob.seal("x"); val broken = bob.send(null, sealed = Sealed(s.device, s.keys, ByteArray(0), s.payload))
+    transport.listener.onMessage(broken); settle(); assertEquals(Omemo.UNREADABLE, history(c.id).first())
+    act(bob.send("далі")); assertEquals("далі", history(c.id).first())
+    fun read(sid: String, rid: String) = OmemoXml.read(JingleTest.parse("<encrypted xmlns='${OmemoXml.NS}'><header sid='$sid'><key rid='$rid'>AAAA</key><iv>AAAAAAAAAAAAAAAA</iv></header></encrypted>"))
+    assertNull(read("0", "1")); assertNull(read("-5", "1")); assertTrue(read("1", "-1")!!.keys.isEmpty())
+  }
+
   @Test fun openPgpKeyMovesBetweenDevices() {
     val bob = PgpPerson(BOB); signInEncrypted(); val c = chat(BOB); request(CreatePgpKey()); val mine = PgpCrypto.fingerprint(bob.mine())
     val text = (request(ExportPgpKey("пароль")) as TdApi.Text).text; assertTrue("PRIVATE KEY" in text)
