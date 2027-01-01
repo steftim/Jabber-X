@@ -1004,6 +1004,8 @@ class Account(
         val m = if (raw.sealed == null) raw else stack(raw.sealed.scheme.mode).open(raw, isHistory) ?: continue
         if (m.deliveredId.isNotEmpty() || m.displayedId.isNotEmpty()) marks += m
         if (m.isAction && changes.apply(m, origin, batch)) {
+          // Conversations чекає підтвердження й на виправлення
+          if (!isHistory && !m.outgoing && !m.isRoom) store.peer(m.peer)?.let { confirm(it, m) }
           // Прибране ще до показу зникає мовчки
           for ((chatId, id) in batch.removed.toList()) if (fresh.removeAll { it.chatId == chatId && it.id == id }) {
             batch.removed -= chatId to id
@@ -1070,6 +1072,12 @@ class Account(
   /** Повідомлення, вміст яких з'ясувався аж тепер. */
   private val revealed = ArrayList<Pair<Long, Long>>()
 
+  private fun confirm(peer: PeerRow, m: ChatMessage) {
+    if (!m.wantsReceipt || !peer.inRoster || m.stanzaId.isEmpty()) return
+    // Зашифрована станза не повинна залежати від долі цієї транзакції
+    if (m.encryption == Omemo.PQ) receipts += peer to m.stanzaId else transport?.sendDelivered(peer.jid, m.stanzaId)
+  }
+
   private fun insert(peer: PeerRow, m: ChatMessage, origin: Origin, neighbors: MutableMap<Long, Long>): MessageRow? {
     val isHistory = origin == Origin.HISTORY
     val neighbor = neighbors[peer.id]
@@ -1102,10 +1110,7 @@ class Account(
     val isSeen = outgoing || isHistory || (peer.id in openChats && isAppOnline)
     val notify = notificationsEnabled && !isSeen && !isMuted(chat)
     store.setListed(peer.id, true)
-    if (m.wantsReceipt && !outgoing && !isHistory && peer.inRoster && m.stanzaId.isNotEmpty()) {
-      // Зашифрована станза не повинна залежати від долі цієї транзакції
-      if (m.encryption == Omemo.PQ) receipts += peer to m.stanzaId else transport?.sendDelivered(peer.jid, m.stanzaId)
-    }
+    if (!outgoing && !isHistory) confirm(peer, m)
     val added = store.addMessage(peer.id, time, m.stanzaId, outgoing, Store.DONE, m.body,
       if (notify) store.nextNotificationId() else 0, (sent / 1000).toInt(), m.archiveId, m.markable, isHistory,
       sender = if (outgoing) 0 else author?.id ?: 0, media = m.attachment?.let(::mediaOf),

@@ -360,6 +360,13 @@ class AccountTest {
     assertTrue((bob.open(transport.actions.last()) as Opened.Text).message!!.extensions.any { it.elementName == "retract" })
   }
 
+  @Test fun editsAreConfirmed() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    act(action(body = "привіт", id = "a")); act(action(body = "вітаю", replaces = "a", id = "b").copy(wantsReceipt = true))
+    assertEquals("вітаю", history(c.id).single()); assertEquals(listOf("b"), transport.delivered)
+    act(action(body = "добридень", replaces = "a", id = "c").copy(wantsReceipt = true, outgoing = true)); assertEquals(listOf("b"), transport.delivered)
+  }
+
   @Test fun postQuantumMessagesAreChangedOnlyByTheirKey() {
     val bob = PqDevice(BOB).publish(); val other = PqDevice(BOB, "bob2").publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
     act(bob.say("перше", id = "a"))
