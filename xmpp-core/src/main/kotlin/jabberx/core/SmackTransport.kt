@@ -29,6 +29,7 @@ import org.jivesoftware.smackx.chat_markers.element.ChatMarkersElements
 import org.jivesoftware.smackx.csi.ClientStateIndicationManager
 import org.jivesoftware.smackx.delay.packet.DelayInformation
 import org.jivesoftware.smackx.disco.ServiceDiscoveryManager
+import org.jivesoftware.smackx.disco.packet.DiscoverInfo
 import org.jivesoftware.smackx.hints.element.StoreHint
 import org.jivesoftware.smackx.httpfileupload.HttpFileUploadManager
 import org.jivesoftware.smackx.mam.element.MamElements
@@ -199,6 +200,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     // Підтвердження надсилає ядро: лише контактам і лише для збережених повідомлень
     DeliveryReceiptManager.getInstanceFor(c).autoReceiptMode = DeliveryReceiptManager.AutoReceiptMode.disabled
     ServiceDiscoveryManager.getInstanceFor(c).apply {
+      // Без цього інші клієнти показують назву бібліотеки
+      setIdentity(DiscoverInfo.Identity("client", "JabberX", "phone"))
       addFeature(ChatMarkersElements.NAMESPACE)
       addFeature("jabber:x:conference")
       for (f in listOf(Annotations.REPLACE, Annotations.REACTIONS, Annotations.REPLY, Annotations.RETRACT, Annotations.STYLING)) addFeature(f)
