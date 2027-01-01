@@ -518,7 +518,7 @@
   <string name="PasscodeInvalidPin">Invalid PIN</string>
   <string name="PasscodeInvalidPattern">Invalid Pattern</string>
 
-  <string name="ChangePasscodeInfo">When a passcode is set, a lock icon appears above your chat list. Tap it to lock your JabberX app.\n\nNote: if you forget your passcode, you\'ll need to log out or reinstall the app. All your Secret Chats will be lost.</string>
+  <string name="ChangePasscodeInfo">When a passcode is set, a lock icon appears above your chat list. Tap it to lock your JabberX app.\n\nNote: if you forget your passcode, you\'ll need to log out or reinstall the app. Encryption keys and message history will be lost.</string>
   <string name="AutoLock">Auto-Lock</string>
   <string name="AutoLockDisabled">Disabled</string>
   <string name="AutoLockInstant">Instant</string>
@@ -3465,21 +3465,21 @@
 
   <string name="email_metadata">App version: %1$s\nLanguage: %2$s\nSystem Language: %3$s\nSystem Version: %4$s</string>
 
-  <string name="SignOutHint2">Are you sure you want to log out as %1$s?\n\nNote that you can seamlessly use JabberX on all your devices at once.\n\nRemember, logging out kills all your Secret Chats. Downloaded media will be erased from this device.</string>
-  <string name="RemoveAccountHint2">Sign out as %1$s? All secret chats on this account will be lost. Downloaded media will be erased from this device.</string>
+  <string name="SignOutHint2">Are you sure you want to log out as %1$s?\n\nNote that you can use JabberX on several devices at once.\n\nEncryption keys, message history and downloaded media will be erased from this device.</string>
+  <string name="RemoveAccountHint2">Sign out as %1$s? Encryption keys, message history and downloaded media will be erased from this device.</string>
 
   <string name="SignOutAlt">Alternative options</string>
   <string name="SignOutAltAddAccount">Add another account</string>
-  <string name="SignOutAltAddAccountHint">Set up multiple phone numbers and easily switch between them.</string>
+  <string name="SignOutAltAddAccountHint">Add several accounts and easily switch between them.</string>
   <string name="SignOutAltPasscode">Set a Passcode</string>
   <string name="SignOutAltPasscodeHint">Lock the app with a passcode so that others can\'t open it.</string>
   <string name="SignOutAltClearCache">Clear Cache</string>
-  <string name="SignOutAltClearCacheHint">Free up disk space on your device; your media will stay in the cloud.</string>
+  <string name="SignOutAltClearCacheHint">Free up disk space without logging out.</string>
   <string name="SignOutAltChangeNumber">Change Phone Number</string>
   <string name="SignOutAltChangeNumberHint">Move your contacts, groups, messages and media to a new number.</string>
   <string name="SignOutAltHelp">Contact Support</string>
   <string name="SignOutAltHelpHint">Tell us about any issues; logging out doesn\'t usually help.</string>
-  <string name="SignOutAltHint2">Remember, logging out kills all your Secret Chats. Downloaded media will be erased from this device.</string>
+  <string name="SignOutAltHint2">Logging out erases encryption keys, message history and downloaded media from this device. To keep them, save a copy of messages and keys first.</string>
   <string name="DeleteAccountSignOutAltHint2">Sign out without deleting the account. You can sign back in using the same phone number to access your chats.</string>
   <string name="DeleteAccountHelpHint">Tell us about any issues; after you delete the account, we won\'t be able to restore any data you lose in the process.</string>
 
@@ -4077,8 +4077,8 @@
   <string name="EraseDatabaseDone">All data successfully erased.</string>
   <string name="EraseDatabaseError">Unable to delete files.</string>
   <string name="EraseDatabaseProgress">Erasing all data… Please wait, this may take some time. \nDon\'t close the app.</string>
-  <string name="EraseDatabaseWarn">**Warning!**\n\nSecret Chats will be lost. All media will need to be downloaded again.</string>
-  <string name="EraseDatabaseWarn2">**No, seriously.**\n\nAre you sure you want to clear Local Database, delete all downloaded media files and kill all Secret Chats?</string>
+  <string name="EraseDatabaseWarn">**Warning!**\n\nContinue only if you have a copy of your messages and keys. All media will need to be downloaded again.</string>
+  <string name="EraseDatabaseWarn2">**No, seriously.**\n\nAre you sure you want to clear the local database, with its messages and encryption keys, and delete all downloaded files?</string>
   <string name="EraseDatabaseMultiUser">This action does not affect other accounts.</string>
   <string name="EraseDatabaseWait">Please wait until the previous operation is completed.</string>
 
