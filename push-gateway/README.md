@@ -36,7 +36,7 @@ It forwards no text, sender or address, only an empty encrypted "wake up", and s
 |---|---|
 | `COMPONENT_JID`, `COMPONENT_SECRET` | required, the same as on the server |
 | `XMPP_HOST`, `XMPP_PORT` | `127.0.0.1`, `5347` |
-| `ALLOWED_DOMAINS` | domains that may use the gateway, separated by spaces; empty: any |
-| `ALLOW_PRIVATE=1` | allow plain HTTP and addresses of the local network, for a push server at home. Off by default, so that the gateway cannot be used to reach internal services |
+| `ALLOWED_DOMAINS` | domains that may use the gateway, separated by spaces; required, unless `ALLOW_ALL_DOMAINS=1` lets any server use it |
+| `ALLOW_PRIVATE=1` | allow plain HTTP and addresses of the local network, for a push server at home, and ports other than 443. Off by default, so that the gateway cannot be used to reach internal services |
 
 Tests: `docker run --rm jabberx-push python3 -m unittest test_gateway`
