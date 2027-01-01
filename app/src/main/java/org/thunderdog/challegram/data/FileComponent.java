@@ -449,6 +449,9 @@ public class FileComponent extends BaseComponent implements FileProgressComponen
             }
           }
           extension = extension.toUpperCase(Locale.ROOT);
+          if (file.expectedSize == 0) { // Senders don't always tell the size
+            return extension;
+          }
           return Lang.getString(R.string.format_fileSizeAndExtension, Strings.buildSize(file.expectedSize), extension);
         }
         return Strings.buildSize(file.expectedSize);
