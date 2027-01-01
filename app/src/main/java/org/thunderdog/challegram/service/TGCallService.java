@@ -121,7 +121,6 @@ public class TGCallService extends Service implements
   private TdApi.User user;
 
   private boolean callInitialized;
-  private @Nullable Future<byte[]> opusDnnWeights;
 
   @Override
   public int onStartCommand (Intent intent, int flags, int startId) {
@@ -389,11 +388,6 @@ public class TGCallService extends Service implements
     }
     Log.v(Log.TAG_VOIP, "TGCallService.onCreate");
     callInitialized = true;
-    opusDnnWeights = VoIP.readOpusDnnWeightsInBackground(weights -> {
-      if (opusDnnWeights == weights) {
-        checkInitiated();
-      }
-    });
     AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
     try {
       if (cpuWakelock == null) {
@@ -1899,7 +1893,6 @@ public class TGCallService extends Service implements
       tdlib.listeners().unsubscribeFromCallUpdates(call.id, callListener);
       callListener = null;
     }
-    opusDnnWeights = null;
     callInitialized = false; // FIXME?
   }
 
@@ -1919,10 +1912,6 @@ public class TGCallService extends Service implements
     }
 
     if (call == null || call.state.getConstructor() != TdApi.CallStateReady.CONSTRUCTOR || !callInitialized || tdlib == null) {
-      return;
-    }
-    if (opusDnnWeights != null && !opusDnnWeights.isDone()) {
-      // Again when they're read, see initCall
       return;
     }
 
@@ -1977,13 +1966,11 @@ public class TGCallService extends Service implements
         lastNetworkType,
         audioGainControlEnabled,
         echoCancellationStrength,
-        isMicDisabled,
-        opusDnnWeights
+        isMicDisabled
       );
     } catch (Throwable t) {
       tgcallsTemp = null;
     }
-    opusDnnWeights = null;
     final VoIPInstance tgcalls = tgcallsTemp;
 
     if (tgcalls != null) {

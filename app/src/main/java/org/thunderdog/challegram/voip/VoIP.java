@@ -196,26 +196,6 @@ public class VoIP {
     return null;
   }
 
-  private static String toHexString (byte[] array) {
-    StringBuilder result = new StringBuilder(array.length * 2);
-    for (byte b : array) {
-      result
-        .append(Character.forDigit((b >> 4) & 0xF, 16))
-        .append(Character.forDigit(b & 0xF, 16));
-    }
-    return result.toString();
-  }
-
-  private static void validateModifiedCallServer (TdApi.CallServer server) {
-    if (BuildConfig.CALLS_AVAILABLE && server.type.getConstructor() == TdApi.CallServerTypeTelegramReflector.CONSTRUCTOR) {
-      TdApi.CallServerTypeTelegramReflector telegramReflector = (TdApi.CallServerTypeTelegramReflector) server.type;
-      String myHex = N.toHexString(telegramReflector.peerTag);
-      String validHex = toHexString(telegramReflector.peerTag);
-      if (!myHex.equals(validHex))
-        throw new UnsupportedOperationException(myHex + " != " + validHex);
-    }
-  }
-
   public static boolean needModifyCallServers () {
     return isDebugOptionEnabled(
       DebugOption.DISABLE_IPV4 |
@@ -266,7 +246,6 @@ public class VoIP {
           continue;
         server = new TdApi.CallServer(server.id, "", server.ipv6Address, server.port, server.type);
       }
-      validateModifiedCallServer(server);
       switch (server.type.getConstructor()) {
         case TdApi.CallServerTypeTelegramReflector.CONSTRUCTOR:
           telegramReflectorCount++;
@@ -314,26 +293,14 @@ public class VoIP {
     return filteredCallServers.toArray(new TdApi.CallServer[0]);
   }
 
-  public static String[] getAvailableVersions (boolean allowFilter) {
-    String[] tgCallsVersions;
-    if (BuildConfig.CALLS_AVAILABLE) {
-      tgCallsVersions = N.getTgCallsVersions();
-    } else {
-      tgCallsVersions = new String[0];
-    }
+  /** The same name is in the core */
+  private static final String ENGINE = "webrtc";
 
-    Set<String> versions = new LinkedHashSet<>();
-    Set<String> restrictedTgCallsVersions = new LinkedHashSet<>() {{
-      add("11.0.0");
-    }};
-    for (String tgCallsVersion : tgCallsVersions) {
-      if (restrictedTgCallsVersions.contains(tgCallsVersion))
-        continue;
-      if (!allowFilter || !isForceDisabled(tgCallsVersion)) {
-        versions.add(tgCallsVersion);
-      }
+  public static String[] getAvailableVersions (boolean allowFilter) {
+    if (BuildConfig.CALLS_AVAILABLE && (!allowFilter || !isForceDisabled(ENGINE))) {
+      return new String[] {ENGINE};
     }
-    return versions.toArray(new String[0]);
+    return new String[0];
   }
 
   public static final int CONNECTION_MIN_LAYER = 65;
@@ -360,54 +327,6 @@ public class VoIP {
     return AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) / 2;
   }
 
-  private static @Nullable byte[] readOpusDnnWeights () {
-    final String asset = BuildConfig.OPUS_DNN_WEIGHTS_ASSET;
-    try (InputStream stream = AppContext.get().getAssets().open(asset)) {
-      byte[] weights = new byte[stream.available()];
-      new DataInputStream(stream).readFully(weights);
-      return weights;
-    } catch (IOException e) {
-      Log.e(Log.TAG_VOIP, "Unable to read %s", e, asset);
-      return null;
-    }
-  }
-
-  public static @Nullable Future<byte[]> readOpusDnnWeightsInBackground (
-    RunnableData<Future<byte[]>> onRead
-  ) {
-    if (!BuildConfig.CALLS_AVAILABLE) {
-      return null;
-    }
-    FutureTask<byte[]> task = new FutureTask<>(VoIP::readOpusDnnWeights) {
-      @Override
-      protected void done () {
-        UI.post(() -> onRead.runWithData(this));
-      }
-    };
-    new Thread(task, "OpusDnnWeights").start();
-    return task;
-  }
-
-  private static @Nullable byte[] getOpusDnnWeightsIfRead (@Nullable Future<byte[]> weights) {
-    if (weights == null) {
-      return null;
-    }
-    if (!weights.isDone()) {
-      Log.w(
-        Log.TAG_VOIP,
-        "%s isn't read yet, the call goes without DRED",
-        BuildConfig.OPUS_DNN_WEIGHTS_ASSET
-      );
-      return null;
-    }
-    try {
-      return weights.get();
-    } catch (ExecutionException | InterruptedException e) {
-      Log.e(Log.TAG_VOIP, "Unable to read %s", e, BuildConfig.OPUS_DNN_WEIGHTS_ASSET);
-      return null;
-    }
-  }
-
   public static void initialize (Context context) {
     Flavor.initializeWebRTC(context);
     int bufferSize = getNativeBufferSize(context);
@@ -423,16 +342,8 @@ public class VoIP {
     @CallNetworkType int networkType,
     boolean audioGainControlEnabled,
     int echoCancellationStrength,
-    boolean isMicDisabled,
-    @Nullable Future<byte[]> opusDnnWeightsFuture
+    boolean isMicDisabled
   ) throws IllegalArgumentException {
-    final String[] tgCallsVersions;
-    if (BuildConfig.CALLS_AVAILABLE) {
-      tgCallsVersions = N.getTgCallsVersions();
-    } else {
-      tgCallsVersions = new String[0];
-    }
-
     final VoIPLogs.Pair logFiles = VoIPLogs.getNewFile(true);
     tdlib.storeCallLogInformation(call, logFiles);
 
@@ -474,30 +385,19 @@ public class VoIP {
       isMicDisabled
     );
 
-    final byte[] opusDnnWeights = getOpusDnnWeightsIfRead(opusDnnWeightsFuture);
-
     VoIPInstance tgcalls = null;
-    for (String version : stateReady.protocol.libraryVersions) {
-      if (StringUtils.isEmpty(version)) {
-        continue;
-      }
-      if (ArrayUtils.contains(tgCallsVersions, version)) {
-        try {
-          tgcalls = new TgCallsController(
-            tdlib,
-            call,
-            configuration,
-            options,
-            connectionStateListener,
-            version,
-            opusDnnWeights
-          );
-        } catch (Throwable t) {
-          Log.i("Unknown tgcalls %s", t, version);
-        }
-      }
-      if (tgcalls != null) {
-        break;
+    if (BuildConfig.CALLS_AVAILABLE) {
+      try {
+        tgcalls = Flavor.newCallEngine(
+          AppContext.get(),
+          tdlib,
+          call,
+          configuration,
+          options,
+          connectionStateListener
+        );
+      } catch (Throwable t) {
+        Log.e(Log.TAG_VOIP, "Unable to create the engine of calls", t);
       }
     }
     if (tgcalls != null) {

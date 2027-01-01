@@ -21,8 +21,6 @@ plugins {
 
 val config = tgxConfig.config.get()
 val useLegacyPackaging = tgxConfig.useLegacyPackaging.get()
-// Without calls their native library and Opus weights are never loaded, so they are left out of the APK
-val callsAvailable = false
 val useLegacyNdk = tgxConfig.useLegacyNdk.get()
 val globalAbiFilters = tgxConfig.abiFilters.get()
 val appliedNdkVersion = if (useLegacyNdk) {
@@ -630,11 +628,10 @@ android {
           buildConfigBool("${subVariant.flavor.uppercase()}_FLAVOR", sdkIndex == subSdkIndex)
         }
 
-        // XMPP calls (Jingle) are not supported yet
-        buildConfigBool("CALLS_AVAILABLE", callsAvailable)
+        buildConfigBool("CALLS_AVAILABLE", !variant.isLegacy)
         buildConfigBool("IN_APP_UPDATES_AVAILABLE", false)
-        // The encoder is in the library of calls
-        buildConfigBool("VP9_ENCODER_AVAILABLE", callsAvailable && !variant.isLegacy)
+        // The encoder was in tgcalls, which is not built: calls use WebRTC from Maven
+        buildConfigBool("VP9_ENCODER_AVAILABLE", false)
 
         val selectedMinSdk = maxOf(
           variant.minSdk,
@@ -663,9 +660,6 @@ android {
         )
         externalNativeBuild.cmake {
           targets += "tgxjni"
-          if (callsAvailable && !variant.isLegacy) {
-            targets += "tgcallsjni"
-          }
           arguments(
             "-DANDROID_PLATFORM=android-${selectedMinSdk}",
             "-DANDROID_MIN_SDK_VERSION=${selectedMinSdk}",
@@ -862,13 +856,7 @@ android {
       }
       // Однаковий файл ліцензії в усіх частинах Bouncy Castle
       variant.packaging.resources.pickFirsts.add("META-INF/LICENSE.md")
-      if (!callsAvailable) {
-        variant.packaging.jniLibs.excludes.add("**/libtgcallsjni.so")
-      } else if (!sdkVariant.isLegacy) {
-        variant.sources.assets?.addGeneratedSourceDirectory(
-          generateOpusDnnWeightsTask, GenerateOpusDnnWeightsTask::outputDir
-        )
-      }
+      variant.packaging.jniLibs.excludes.add("**/libtgcallsjni.so")
 
       if (useLegacyPackaging) {
         variant.packaging.dex.useLegacyPackaging = true
@@ -1047,7 +1035,8 @@ dependencies {
   implementation(project(":extension:${config.extension}"))
   // TDLib: https://github.com/tdlib/td/blob/master/CHANGELOG.md
   implementation(project(":tdlib"))
-  sinceLollipopImplementation(project(":tgcalls"))
+  // WebRTC: https://github.com/webrtc-sdk/android
+  sinceLollipopImplementation(libs.webrtc)
   implementation(project(":vkryl:core"))
   implementation(project(":vkryl:leveldb"))
   implementation(project(":vkryl:android"))

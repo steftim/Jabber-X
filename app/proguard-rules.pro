@@ -42,6 +42,9 @@
 # Keep all related to VoIP
 -keep class org.thunderdog.challegram.voip.**
 -keepclassmembers class org.thunderdog.challegram.voip.** { *; }
+# WebRTC calls these from native code
+-keep class org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
 # Keep sync services
 -keep class org.thunderdog.challegram.sync.**
 

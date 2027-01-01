@@ -44,3 +44,12 @@ fun getSwirlDrawable(
   0
 
 fun initializeWebRTC(context: Context) { }
+
+fun newCallEngine(
+  context: Context,
+  tdlib: org.thunderdog.challegram.telegram.Tdlib,
+  call: org.drinkless.tdlib.TdApi.Call,
+  configuration: org.thunderdog.challegram.voip.CallConfiguration,
+  options: org.thunderdog.challegram.voip.CallOptions,
+  listener: org.thunderdog.challegram.voip.ConnectionStateListener
+): org.thunderdog.challegram.voip.VoIPInstance? = null

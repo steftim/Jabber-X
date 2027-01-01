@@ -1956,7 +1956,7 @@
   <string name="VoipOfflineAirplane">You have airplane mode enabled. Please turn it off or connect to Wi-Fi to make calls.</string>
   <string name="VoipOfflineTitle">Offline</string>
   <string name="VoipOffline">You\'re currently offline. Please connect to the Internet in order to make calls.</string>
-  <string name="NoRightToCall">Sorry, you cannot call %1$s because of their privacy settings. You can ask them to modify their setting or to call you instead.</string>
+  <string name="NoRightToCall">You cannot call %1$s: calls work only with people from your contact list.</string>
   <string name="VoipConnecting">Connecting</string>
   <string name="VoipRinging">Ringing</string>
   <string name="VoipWaiting">Waiting</string>
@@ -1979,7 +1979,7 @@
   <string name="UseLessDataAlways">Always</string>
   <string name="MicrophonePermission">Permission required</string>
   <string name="MicrophonePermissionDesc">Microphone access required in order to make calls.</string>
-  <string name="CallEmojiHint">If the emoji on %1$s\'s screen are the same, this call is 100%% secure.</string>
+  <string name="CallVerified">The key of this call is signed by a device of %1$s you trust (OMEMO).</string>
   <string name="ShowCall">Show call</string>
   <string name="VoipOngoingAlertTitle">Another call in progress</string>
   <string name="CallInProgressDesc">You currently have an ongoing call with %1$s. Would you like to hang up on that call and start a new one with %2$s?</string>

@@ -21,9 +21,6 @@ fun loadLibraries() {
   loadLibrary("cryptox")
   loadLibrary("sslx")
   loadLibrary("leveldbjni")
-  if (BuildConfig.CALLS_AVAILABLE) {
-    loadLibrary("tgcallsjni")
-  }
   loadLibrary("tgxjni")
   trace("setup") {
     N.setupLibraries()

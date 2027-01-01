@@ -684,7 +684,7 @@ public class CallController extends ViewController<CallController.Arguments> imp
       this.nameView.requestLayout();
     }
     if (emojiViewHint != null)
-      this.emojiViewHint.setText(Lang.getString(R.string.CallEmojiHint, TD.getUserSingleName(call.userId, user)));
+      this.emojiViewHint.setText(Lang.getString(R.string.CallVerified, TD.getUserSingleName(call.userId, user)));
   }
 
   @Override
@@ -1031,7 +1031,9 @@ public class CallController extends ViewController<CallController.Arguments> imp
   }
 
   private void updateEmoji () {
-    boolean emojiVisible = (call.state.getConstructor() == TdApi.CallStateReady.CONSTRUCTOR);
+    // A lock, only when the key of the call is signed by a trusted device
+    boolean emojiVisible = call.state.getConstructor() == TdApi.CallStateReady.CONSTRUCTOR &&
+      ((TdApi.CallStateReady) call.state).emojis.length > 0;
     if (emojiVisible && StringUtils.isEmpty(emojiViewSmall.getText())) {
 
       TdApi.CallStateReady ready = (TdApi.CallStateReady) call.state;
@@ -1058,7 +1060,7 @@ public class CallController extends ViewController<CallController.Arguments> imp
   }
 
   private void showEmojiTooltip () {
-    context().tooltipManager().builder(emojiViewSmall).controller(this).show(tdlib, Lang.getStringBold(R.string.CallEmojiHint, TD.getUserSingleName(call.userId, user)));
+    context().tooltipManager().builder(emojiViewSmall).controller(this).show(tdlib, Lang.getStringBold(R.string.CallVerified, TD.getUserSingleName(call.userId, user)));
   }
 
   private boolean isEmojiVisible;

@@ -26,6 +26,7 @@ import androidx.media3.decoder.flac.FlacLibrary;
 import androidx.media3.decoder.opus.OpusLibrary;
 import androidx.media3.decoder.vp9.VpxLibrary;
 
+import org.thunderdog.challegram.voip.VoIP;
 import org.thunderdog.challegram.config.Config;
 
 import java.nio.ByteBuffer;
@@ -164,8 +165,6 @@ public final class N {
   public native static void onFatalError (String msg, int cause);
 
   // Unavailable in legacy flavor
-  public static native String[] getTgCallsVersions ();
-  public static native String toHexString (byte[] array);
   public static native long createVp9Encoder (int width, int height, int bitRate);
   public static native int encodeVp9Frame (long ptr, Bitmap bitmap, long timestampMs,
                                            long durationMs, byte[][] frame);
@@ -194,13 +193,13 @@ public final class N {
       FfmpegLibrary.setLibraries();
       if (BuildConfig.DEBUG) {
         android.util.Log.v("tgx", String.format(Locale.US,
-          "leveldb %s, libopus %s, libvpx %s, ffmpeg %s, tgcalls %s",
+          "leveldb %s, libopus %s, libvpx %s, ffmpeg %s, calls %s",
           LevelDB.getVersion(),
           OpusLibrary.getVersion(),
           VpxLibrary.getVersion(),
           FfmpegLibrary.getVersion(),
           BuildConfig.CALLS_AVAILABLE ?
-            TextUtils.join("+", N.getTgCallsVersions()) :
+            TextUtils.join("+", VoIP.getAvailableVersions(false)) :
             "disabled"
         ));
       }

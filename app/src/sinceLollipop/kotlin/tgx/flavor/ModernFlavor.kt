@@ -12,7 +12,14 @@ import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import org.thunderdog.challegram.R
 import org.thunderdog.challegram.widget.SwirlView
-import org.webrtc.ContextUtils;
+import org.drinkless.tdlib.TdApi
+import org.thunderdog.challegram.telegram.Tdlib
+import org.thunderdog.challegram.voip.CallConfiguration
+import org.thunderdog.challegram.voip.CallOptions
+import org.thunderdog.challegram.voip.ConnectionStateListener
+import org.thunderdog.challegram.voip.VoIPInstance
+import org.webrtc.PeerConnectionFactory
+import tgx.voip.WebRtcCall
 
 typealias TgxApplication = Application
 
@@ -81,5 +88,16 @@ fun getSwirlDrawable(
 }
 
 fun initializeWebRTC(context: Context) {
-  ContextUtils.initialize(context);
+  PeerConnectionFactory.initialize(
+    PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions()
+  )
 }
+
+fun newCallEngine(
+  context: Context,
+  tdlib: Tdlib,
+  call: TdApi.Call,
+  configuration: CallConfiguration,
+  options: CallOptions,
+  listener: ConnectionStateListener
+): VoIPInstance? = WebRtcCall(context.applicationContext, tdlib, call, configuration, options, listener)
