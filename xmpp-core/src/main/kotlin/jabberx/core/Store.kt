@@ -213,6 +213,10 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE downloads(file INTEGER PRIMARY KEY, added INTEGER NOT NULL, completed INTEGER NOT NULL)")
       version = 15
     }
+    if (version < 16) inTransaction {
+      execSQL("CREATE TABLE gifs(file INTEGER PRIMARY KEY, width INTEGER NOT NULL, height INTEGER NOT NULL, seconds INTEGER NOT NULL, place INTEGER NOT NULL)")
+      version = 16
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -356,6 +360,13 @@ class Store(private val file: File) {
   fun download(id: Int) = one("SELECT file,added,completed FROM downloads WHERE file=?", id) { DownloadRow(it.getInt(0), it.getInt(1), it.getInt(2)) }
   fun setDownload(d: DownloadRow) = run("INSERT OR REPLACE INTO downloads(file,added,completed) VALUES(?,?,?)", d.file, d.added, d.completed)
   fun removeDownload(id: Int) = run("DELETE FROM downloads WHERE file=?", id)
+
+  // Збережені GIF, найновіші першими
+  fun gifs() = list("SELECT file,width,height,seconds FROM gifs ORDER BY place DESC") { GifRow(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) }
+  fun gif(file: Int) = one("SELECT file,width,height,seconds FROM gifs WHERE file=?", file) { GifRow(it.getInt(0), it.getInt(1), it.getInt(2), it.getInt(3)) }
+  fun addGif(g: GifRow) = run("INSERT INTO gifs(file,width,height,seconds,place) VALUES(?,?,?,?,(SELECT coalesce(max(place),0)+1 FROM gifs))", g.file, g.width, g.height, g.seconds)
+  fun touchGif(file: Int) = run("UPDATE gifs SET place=(SELECT max(place)+1 FROM gifs) WHERE file=?", file)
+  fun removeGif(file: Int) = run("DELETE FROM gifs WHERE file=?", file)
 
   fun messagesWithFile(id: Int) = list("SELECT $MESSAGE FROM messages WHERE file=?", id, map = ::messageOf)
 

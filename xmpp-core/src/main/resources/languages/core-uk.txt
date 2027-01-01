@@ -107,3 +107,5 @@ You are invited here|Вас запрошують сюди
 You are invited here: %s|Вас запрошують сюди: %s
 The server of this chat says that %s invites you here|Сервер цього чату повідомляє, що вас запрошує %s
 The server of this chat says that %s invites you here: %s|Сервер цього чату повідомляє, що вас запрошує %s: %s
+Download the GIF first|Спершу завантажте GIF
+The file is not a GIF|Це не GIF

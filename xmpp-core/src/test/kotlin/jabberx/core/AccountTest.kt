@@ -1277,6 +1277,47 @@ class AccountTest {
     assertTrue("Чужий файл не видаляється", File(directory, "звіт.pdf").exists())
   }
 
+  private fun savedGifs() = (request(TdApi.GetSavedAnimations()) as TdApi.Animations).animations.toList()
+  private fun gif(id: Int) = TdApi.InputMessageAnimation(TdApi.InputAnimation(TdApi.InputFileId(id), null, null, 0, 40, 30), null, false, false)
+
+  @Test fun gifIsSavedOnTheDeviceAndSentAgain() {
+    signIn(); val c = chat("bob@example.org")
+    assertEquals(0, savedGifs().size)
+    fun sendGif(name: String, fill: Byte): TdApi.MessageAnimation = sendFile(c.id, TdApi.InputMessageAnimation(
+      TdApi.InputAnimation(TdApi.InputFileLocal(File(directory, name).apply { writeBytes(ByteArray(10) { fill }) }.path), null, null, 0, 40, 30), null, false, false)).content as TdApi.MessageAnimation
+    val first = sendGif("a.gif", 1); val second = sendGif("b.gif", 2); val same = sendGif("c.gif", 1)
+    eventually("надсилання") { transport.sent.size == 3 }
+    for (m in listOf(first, second, same)) assertTrue(request(TdApi.AddSavedAnimation(TdApi.InputFileId(m.animation.animation.id))) is TdApi.Ok)
+    val saved = savedGifs()
+    assertEquals("Однакові не повторюються, останній перший", listOf("a.gif", "b.gif"), saved.map { it.fileName })
+    assertEquals(saved.map { it.animation.id }, seen<TdApi.UpdateSavedAnimations>().last().animationIds.toList())
+    assertEquals(40, saved[0].width); assertEquals("image/gif", saved[0].mimeType)
+    // Не залежить ані від повідомлення, ані від початкового файлу
+    request(TdApi.DeleteChatHistory(c.id, false, false)); File(directory, "a.gif").delete()
+    request(TdApi.Close()); open(); settle()
+    assertEquals(saved.map { it.animation.id }, savedGifs().map { it.animation.id })
+    // Кожне надсилання вивантажує свій файл
+    val before = transport.sent.size
+    val sent = List(2) { sendFile(c.id, gif(saved[0].animation.id)).content as TdApi.MessageAnimation }
+    assertEquals(3, (sent.map { it.animation.animation.id } + saved[0].animation.id).toSet().size)
+    eventually("надсилання") { transport.sent.size == before + 2 }
+    val path = saved[0].animation.local.path
+    assertTrue(request(TdApi.RemoveSavedAnimation(TdApi.InputFileId(saved[0].animation.id))) is TdApi.Ok)
+    assertEquals(listOf("b.gif"), savedGifs().map { it.fileName }); assertFalse(File(path).exists())
+    assertTrue("Надіслане лишається", File(sent[0].animation.animation.local.path.ifEmpty { (request(TdApi.GetFile(sent[0].animation.animation.id)) as TdApi.File).local.path }).isFile)
+    assertTrue(request(TdApi.RemoveSavedAnimation(TdApi.InputFileId(saved[0].animation.id))) is TdApi.Error)
+  }
+
+  @Test fun onlyGifsOnTheDeviceAreSaved() {
+    signIn(); roster(BOB)
+    receiveFile(BOB, "https://files.example.org/x/a.gif", "image/gif")
+    val far = (seen<TdApi.UpdateNewMessage>().last().message.content as TdApi.MessageAnimation).animation.animation.id
+    assertEquals("Download the GIF first", (request(TdApi.AddSavedAnimation(TdApi.InputFileId(far))) as TdApi.Error).message)
+    val other = sendFile(chat(BOB).id, document(TdApi.InputFileLocal(sourceFile("a.txt").path))).content as TdApi.MessageDocument
+    assertEquals("The file is not a GIF", (request(TdApi.AddSavedAnimation(TdApi.InputFileId(other.document.document.id))) as TdApi.Error).message)
+    assertEquals(0, savedGifs().size)
+  }
+
   @Test fun generatedPhotoWaitsForInterface() {
     signIn(); val c = chat("bob@example.org")
     val m = sendFile(c.id, TdApi.InputMessagePhoto().apply { photo = TdApi.InputPhoto().apply { photo = TdApi.InputFileGenerated("/x/a.png", "photo0,,,1", 0); width = 40; height = 30 } })

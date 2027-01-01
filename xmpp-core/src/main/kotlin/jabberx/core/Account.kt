@@ -63,6 +63,7 @@ class Account(
 
   private val files = Files(store, directory, emit, Core.webFactory.create(row.certificate, setOf(row.jid.substringAfter('@'), row.host).filter { it.isNotEmpty() }.toSet()), this)
   private val downloads = Downloads(store, files, emit) { message(it) }
+  private val gifs = Gifs(store, files, File(directory, "gifs"), emit) { !isClosed }
   internal val groups = Groups(this)
   private val folders = Folders(this)
   internal val omemo = Omemo(this, Scheme.OMEMO)
@@ -733,7 +734,7 @@ class Account(
       }
       is TdApi.InputMessageAnimation -> {
         val v = content.animation
-        val f = files.input(v.animation) ?: return null
+        val f = files.input(v.animation)?.let(gifs::toSend) ?: return null
         media = Media(Media.Kind.ANIMATION, f.id, v.width, v.height, v.duration)
         caption = content.caption
       }
@@ -2011,6 +2012,7 @@ class Account(
     when (q) {
       is TdApi.GetChatHistory -> history(q, reply)
       is ChangePassword -> changePassword(q, reply)
+      is TdApi.AddSavedAnimation -> files.input(q.animation)?.let { gifs.add(it.id, done) } ?: reply(notFound)
       is TdApi.SetMessageSenderBlockList -> setBlocked(q, reply)
       is OpenJid -> openJid(q, reply)
       is TdApi.SearchPublicChats -> groups.search(q.query.orEmpty()) { ids -> reply(TdApi.Chats(ids.size, ids.toLongArray())) }
@@ -2158,7 +2160,8 @@ class Account(
     is TdApi.GetInstalledStickerSets -> TdApi.StickerSets(0, emptyArray())
     is TdApi.GetTrendingStickerSets -> TdApi.TrendingStickerSets(0, emptyArray(), false)
     is TdApi.GetFavoriteStickers, is TdApi.GetRecentStickers -> TdApi.Stickers(emptyArray())
-    is TdApi.GetSavedAnimations -> TdApi.Animations(emptyArray())
+    is TdApi.GetSavedAnimations -> gifs.all()
+    is TdApi.RemoveSavedAnimation -> if (files.input(q.animation)?.let { gifs.remove(it.id) } == true) TdApi.Ok() else notFound
     is TdApi.GetEmojiCategories -> TdApi.EmojiCategories(emptyArray())
     is TdApi.GetFile -> files.file(q.fileId) ?: notFound
     is TdApi.GetRemoteFile -> q.remoteFileId.toIntOrNull()?.let(files::file) ?: notFound

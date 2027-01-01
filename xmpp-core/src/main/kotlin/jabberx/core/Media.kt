@@ -69,9 +69,11 @@ class Probe(val width: Int, val height: Int, val seconds: Int, val title: String
   companion object {
     private const val FRAME_SIZE = 320
 
-    fun read(file: File, kind: Media.Kind, frame: File): Probe? = try {
+    /** [frame]: куди записати кадр відео; null, якщо він не потрібен. */
+    fun read(file: File, kind: Media.Kind, frame: File?): Probe? = try {
       when (kind) {
-        Media.Kind.PHOTO, Media.Kind.ANIMATION -> image(file)
+        Media.Kind.PHOTO -> image(file)
+        Media.Kind.ANIMATION -> image(file) ?: video(file, frame)
         Media.Kind.VIDEO -> video(file, frame)
         Media.Kind.VOICE, Media.Kind.AUDIO -> audio(file)
         Media.Kind.FILE -> null
@@ -106,11 +108,11 @@ class Probe(val width: Int, val height: Int, val seconds: Int, val title: String
         it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty(), null)
     }
 
-    private fun video(file: File, frame: File) = retrieve(file) { r ->
+    private fun video(file: File, frame: File?) = retrieve(file) { r ->
       val w = r.int(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
       val h = r.int(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
       val turned = r.int(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
-      val saved = r.getFrameAtTime(0)?.let { b ->
+      val saved = if (frame == null) null else r.getFrameAtTime(0)?.let { b ->
         val scale = minOf(1f, FRAME_SIZE.toFloat() / maxOf(b.width, b.height))
         val small = Bitmap.createScaledBitmap(b, maxOf(1, (b.width * scale).toInt()), maxOf(1, (b.height * scale).toInt()), true)
         frame.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }

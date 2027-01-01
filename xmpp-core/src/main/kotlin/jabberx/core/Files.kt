@@ -104,6 +104,20 @@ class Files(
   /** Готовий файл, створений ядром. */
   fun local(path: String, name: String, mime: String): FileRow = store.addFile("", path, File(path).length(), name, mime)
 
+  /** Ще один такий самий файл, якого на сервері немає; null, якщо на диску немає місця. */
+  fun copyOf(f: FileRow): FileRow? {
+    val row = store.addFile("", "", f.size, f.name, f.mime)
+    try {
+      Gifs.copy(File(f.path), target(row))
+    } catch (e: IOException) {
+      Log.w(TAG, "Копія файлу: ${e.message}")
+      store.deleteFile(row.id)
+      return null
+    }
+    store.setFilePath(row.id, target(row).path, f.size)
+    return store.file(row.id)
+  }
+
   /** Файл, вибраний в інтерфейсі; null, якщо його немає. */
   fun input(input: TdApi.InputFile?, name: String = ""): FileRow? = when (input) {
     is TdApi.InputFileId -> store.file(input.id)
