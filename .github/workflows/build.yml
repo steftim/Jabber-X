@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [test, apk]
+        task: [test, apk-arm64, apk-armv7]
     defaults:
       run:
         shell: bash
@@ -84,9 +84,9 @@ jobs:
           name: test-report
           path: xmpp-core/build/reports/tests
       - name: Keep the APK
-        if: matrix.task == 'apk'
+        if: startsWith(matrix.task, 'apk')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: apk-unsigned
+          name: unsigned-${{ matrix.task }}
           path: ci-out
           if-no-files-found: error

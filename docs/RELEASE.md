@@ -1,11 +1,11 @@
 # Releases
 
-GitHub Actions builds the app and publishes the APK for arm64 in Releases.
+GitHub Actions builds the app and publishes two APKs in Releases: `arm64-v8a` for Android 13 and newer, and `lollipop-armeabi-v7a` for Android 5 and newer, which also runs on most arm64 devices with older Android.
 
-- `build.yml` runs on every push to `jabberx` and on pull requests: tests of the core and an unsigned release APK, kept as an artifact of the run.
-- `release.yml` runs on a tag like `v0.1.0`: the same build, then signing and a release with the APK, its SHA-256 and the list of commits since the previous version. Versions `0.x` are marked as pre-releases.
+- `build.yml` runs on every push to `jabberx` and on pull requests: tests of the core and unsigned release APKs, kept as artifacts of the run.
+- `release.yml` runs on a tag like `v0.1.0`: the same build, then signing and a release with the APKs, their SHA-256 and the list of commits since the previous version. Versions `0.x` are marked as pre-releases.
 
-The build never sees the signing key: a separate job, which runs no code of the build, signs the finished APK.
+The build never sees the signing key: a separate job, which runs no code of the build, signs the finished APKs.
 
 ## Once: the signing key
 

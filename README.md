@@ -1,6 +1,8 @@
 # JabberX — an XMPP client for Android
 
-JabberX works with any XMPP server and doesn't need Google services: a connection of its own delivers messages and notifications. It's under development, and there are no releases yet.
+JabberX works with any XMPP server and doesn't need Google services: a connection of its own delivers messages and notifications. It's under development.
+
+**Download:** [Releases](https://github.com/steftim/Jabber-X/releases). `arm64-v8a` is for Android 13 and newer; `lollipop-armeabi-v7a` is for Android 5 and newer, on 32-bit and most 64-bit devices.
 
 **Works now:** sign-in with JID and password, contacts (optionally listed as chats), private chats and groups (MUC), files, photos, voice messages, avatars, history of the server (MAM), several devices (Carbons), delivery and read marks, replies, edits, reactions, deletion for everyone, text formatting, UnifiedPush, chat folders. Encryption: OMEMO (on by default, with import of messages and keys from monocles chat and Conversations backups), experimental post-quantum OMEMO 2, and OpenPGP (XEP-0027).
 

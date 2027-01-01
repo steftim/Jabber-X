@@ -1,7 +1,8 @@
 #!/bin/bash
 # Збірка в чистому середовищі, з кореня репозиторію:
-#   build.sh test            тести ядра
-#   build.sh apk [v1.2.3]    непідписаний мінімізований APK для arm64 у ci-out/
+#   build.sh test                  тести ядра й перевірка, що воно не кличе методів, яких немає в Android 5
+#   build.sh apk-arm64 [v1.2.3]    непідписаний мінімізований APK у ci-out/ для Android 13 і новіших
+#   build.sh apk-armv7 [v1.2.3]    те саме для Android 5 і новіших
 set -euo pipefail
 version=${2:-}
 {
@@ -22,13 +23,17 @@ version=${2:-}
 # У стандартного сервера GitHub 4 ядра і 16 ГБ пам'яті, а gradle.properties розраховано на більше
 mkdir -p "$GRADLE_USER_HOME"
 echo 'org.gradle.jvmargs=-Xmx6G -Dkotlin.daemon.jvm.options=-Xmx3G -Dfile.encoding=UTF-8' > "$GRADLE_USER_HOME/gradle.properties"
-g() { ./gradlew --no-daemon --console=plain --max-workers=4 -Pabi=arm64 "$@"; }
+g() { ./gradlew --no-daemon --console=plain --max-workers=4 "$@"; }
+apk() {
+  g ":app:assemble$1Release" "-Pabi=$2" -PuseLegacyPackaging=true
+  rm -rf ci-out; mkdir ci-out
+  cp "app/build/outputs/apk/${1,}/release/"*.apk ci-out/
+  cp "app/build/outputs/mapping/${1,}Release/mapping.txt" "ci-out/mapping-$2.txt"
+  ls -l ci-out
+}
 case ${1:-} in
-  test) g :tdlib:testLatestDebugUnitTest ;;
-  apk)
-    g :app:assembleLatestRelease -PuseLegacyPackaging=true
-    rm -rf ci-out; mkdir ci-out
-    cp app/build/outputs/apk/latest/release/*.apk app/build/outputs/mapping/latestRelease/mapping.txt ci-out/
-    ls -l ci-out ;;
-  *) echo "build.sh test|apk [тег]" >&2; exit 1 ;;
+  test) g :tdlib:testLatestDebugUnitTest :tdlib:lintLollipopRelease -Pabi=arm64 ;;
+  apk-arm64) apk Latest arm64 ;;
+  apk-armv7) apk Lollipop arm32 ;;
+  *) echo "build.sh test|apk-arm64|apk-armv7 [тег]" >&2; exit 1 ;;
 esac
