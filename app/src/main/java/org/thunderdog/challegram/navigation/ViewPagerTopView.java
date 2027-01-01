@@ -668,6 +668,10 @@ public class ViewPagerTopView extends FrameLayoutFix implements RtlCheckListener
 
     onUpdateItems();
 
+    this.totalWidth = calculateTotalWidth();
+    this.maxStableWidth = calculateMaxStableWidth(totalWidth);
+    this.maxItemWidth = items.isEmpty() ? 0 : totalWidth / items.size();
+
     if ((int) selectionFactor >= items.size()) {
       selectionFactor--;
     }
