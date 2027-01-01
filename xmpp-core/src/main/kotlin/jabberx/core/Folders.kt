@@ -166,7 +166,7 @@ internal class Folders(private val a: Account) {
   /** Готові папки, яких людина ще не має. */
   fun recommended(): TdApi.RecommendedChatFolders {
     fun folder(name: String, describe: String, how: TdApi.ChatFolder.() -> Unit) =
-      TdApi.RecommendedChatFolder(empty(name).apply(how).also { it.icon = TdApi.ChatFolderIcon(defaultIcon(it)) }, describe)
+      TdApi.RecommendedChatFolder(empty(CoreTexts.show(name)).apply(how).also { it.icon = TdApi.ChatFolderIcon(defaultIcon(it)) }, CoreTexts.show(describe))
     val all = listOf(
       folder("Unread", "New messages from all chats.") { includeContacts = true; includeNonContacts = true; includeGroups = true; excludeRead = true },
       folder("Personal", "Only messages from people.") { includeContacts = true; includeNonContacts = true },

@@ -516,7 +516,7 @@ class Account(
     isOutgoing = m.outgoing
     sendingState = when (m.state) {
       Store.PENDING -> TdApi.MessageSendingStatePending(0)
-      Store.FAILED -> TdApi.MessageSendingStateFailed(TdApi.Error(400, m.error), true, false, false, false, 0, 0.0)
+      Store.FAILED -> TdApi.MessageSendingStateFailed(TdApi.Error(400, CoreTexts.show(m.error)), true, false, false, false, 0, 0.0)
       else -> null
     }
     canBeSaved = true
@@ -534,7 +534,8 @@ class Account(
   }
 
   internal fun content(m: MessageRow): TdApi.MessageContent {
-    if (m.service) return TdApi.MessageCustomServiceAction(m.text)
+    if (m.service) return TdApi.MessageCustomServiceAction(CoreTexts.show(m.text))
+    if (m.text in Pgp.PROBLEMS) return TdApi.MessageText(plain(CoreTexts.show(m.text)), null, null)
     val media = m.media
     // Завантаження відкриває нашу IP-адресу власникові сервера, тому від незнайомців показується саме посилання
     val f = if (media != null && (m.outgoing || m.chatId < 0 || m.chatId == me.id || store.peer(m.chatId)?.inRoster == true)) files.file(media.file) else null
@@ -1649,6 +1650,9 @@ class Account(
         // Користувач відкрив застосунок: чекати на таймер немає сенсу
         if (isAppOnline && !isConnected) { attempt = 0; connect() }
       }
+      // Написи ядра в списку чатів застосунок пам'ятає, тож мусить отримати їх новою мовою
+      Session.LANGUAGE -> store.chats().filter { it.listed && it.id in knownChats }.mapNotNull { store.lastMessage(it.id) }
+        .filter { it.service || it.text in Pgp.PROBLEMS }.forEach { emitLastMessage(it.chatId) }
       "notification_group_size_max" -> (value as? TdApi.OptionValueInteger)?.let { groupSizeMax = maxOf(1, it.value.toInt()) }
       "notification_group_count_max" -> (value as? TdApi.OptionValueInteger)?.let { notificationsEnabled = it.value > 0 }
     }

@@ -15,7 +15,8 @@ fun interface Receiver {
  *
  * Відповідає за вхід, вихід і параметри; усе, що потребує входу, робить [Account].
  */
-class Session(private val updates: Receiver) {
+class Session(receiver: Receiver) {
+  private val updates = Receiver { receiver.receive(CoreTexts.show(it)) }
   private var state: TdApi.AuthorizationState = TdApi.AuthorizationStateWaitTdlibParameters()
   private var connection: TdApi.ConnectionState = TdApi.ConnectionStateReady()
   private var hasNetwork = true
@@ -37,7 +38,8 @@ class Session(private val updates: Receiver) {
     updates.receive(TdApi.UpdateAuthorizationState(state))
   }
 
-  fun handle(query: TdApi.Function<*>, reply: Receiver) {
+  fun handle(query: TdApi.Function<*>, receiver: Receiver) {
+    val reply = Receiver { receiver.receive(CoreTexts.show(it)) }
     if (isClosed) {
       reply.receive(TdApi.Error(500, "Request aborted"))
       return
@@ -70,6 +72,7 @@ class Session(private val updates: Receiver) {
       is TdApi.SetOption -> {
         setOption(query.name, query.value ?: TdApi.OptionValueEmpty())
         if (query.name == "language_pack_database_path") (query.value as? TdApi.OptionValueString)?.value?.let(Languages::open)
+        if (query.name == LANGUAGE) CoreTexts.use((query.value as? TdApi.OptionValueString)?.value.orEmpty())
         account?.onOption(query.name, query.value)
         reply.receive(TdApi.Ok())
       }
@@ -242,6 +245,7 @@ class Session(private val updates: Receiver) {
   }
 
   companion object {
+    const val LANGUAGE = "language_pack_id"
     const val VERSION = "0.1.0"
     const val COMMIT = "jabberx"
   }

@@ -2030,6 +2030,22 @@ class AccountTest {
     try { Backup.open(out, "інший", ME); fail() } catch (_: Backup.WrongPassphrase) { }
   }
 
+  @Test fun coreSpeaksTheLanguageOfTheInterface() {
+    fun language(id: String) = request(TdApi.SetOption("language_pack_id", TdApi.OptionValueString(id)))
+    try {
+      signIn(); transport.listener.onBookmarks(listOf(Bookmark("new@rooms.example.org", "Нова", "alice", "", true)), false); settle(); val room = chat("new@rooms.example.org").id
+      language("uk")
+      assertEquals("Ви приєдналися до групи", (seen<TdApi.UpdateChatLastMessage>().last { it.chatId == room }.lastMessage!!.content as TdApi.MessageCustomServiceAction).text)
+      assertEquals("Хибна адреса", (request(OpenJid("не адреса", "", false)) as TdApi.Error).message)
+      // Мова відома ще до відкриття бази, а оновлення чату раніше за сам чат зупиняє застосунок
+      request(TdApi.Close()); open(TdApi.SetOption("language_pack_id", TdApi.OptionValueString("uk")))
+      val first = updates.indexOfFirst { it is TdApi.UpdateNewChat && it.chat.id == room }
+      assertTrue(first >= 0 && updates.take(first).none { it is TdApi.UpdateChatLastMessage && it.chatId == room })
+      language("en")
+      assertEquals("Invalid address", (request(OpenJid("не адреса", "", false)) as TdApi.Error).message)
+    } finally { CoreTexts.use("") }
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

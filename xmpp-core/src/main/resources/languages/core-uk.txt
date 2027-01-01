@@ -1,0 +1,81 @@
+You joined the group|Ви приєдналися до групи
+You created the group|Ви створили групу
+You were removed from the group|Вас вилучили з групи
+You were removed from the group: %s|Вас вилучили з групи: %s
+The group was deleted|Групу видалено
+The group was deleted: %s|Групу видалено: %s
+You left the group on another device|Ви вийшли з групи на іншому пристрої
+Can’t join the group: %s|Не вдалося приєднатися до групи: %s
+The nickname is taken|Псевдонім зайнято
+The group does not let you in|Група вас не впускає
+You are not in the group|Вас немає в групі
+Connection lost|З'єднання втрачено
+Connection closed|З'єднання закрито
+No connection|Немає з'єднання
+Not supported|Не підтримується
+The server does not respond.|Сервер не відповідає.
+The server did not respond|Сервер не відповів
+The server does not support groups|Сервер не підтримує груп
+The address of this person is hidden|Адресу цієї людини приховано
+The server rejected the password for %s. Log out and log in again with the new password.|Сервер не прийняв пароль для %s. Вийдіть і ввійдіть знову з новим паролем.
+The certificate of %s has changed and is not trusted, so the app stays offline. New fingerprint (SHA-256):%s|Сертифікат %s змінився, і довіри до нього немає, тому застосунок не з'єднується. Новий відбиток (SHA-256):%s
+Wrong address or password|Неправильна адреса або пароль
+Invalid address|Хибна адреса
+Already signing in|Вхід уже триває
+server not found|сервер не знайдено
+server is not responding|сервер не відповідає
+🔒 This message is encrypted and can’t be read on this device.|🔒 Це повідомлення зашифроване, і на цьому пристрої його не прочитати.
+🔒 This message came from a device you don’t trust.|🔒 Це повідомлення надійшло з пристрою, якому ви не довіряєте.
+🔒 This message is encrypted with OpenPGP, and there is no key for it on this device.|🔒 Це повідомлення зашифроване OpenPGP, а ключа до нього на цьому пристрої немає.
+🔒 This message has a wrong OpenPGP signature, so it was not written by this person.|🔒 У цього повідомлення хибний підпис OpenPGP, отже, написала його не ця людина.
+🔒 This message is signed with an OpenPGP key you don’t trust.|🔒 Це повідомлення підписане ключем OpenPGP, якому ви не довіряєте.
+Post-quantum encryption does not work on this device.|Постквантове шифрування на цьому пристрої не працює.
+This group is open to anyone or hides addresses, so messages in it can’t be encrypted. You can turn encryption off for this chat.|Ця група відкрита для всіх або приховує адреси, тому повідомлення в ній шифрувати не можна. Шифрування для цього чату можна вимкнути.
+The server of %s does not respond, so it is unknown whether the message can be encrypted. Try again later.|Сервер %s не відповідає, тому невідомо, чи можна зашифрувати повідомлення. Спробуйте пізніше.
+The server of %s does not let you see their encryption keys. They may be visible to contacts only.|Сервер %s не показує вам ключів шифрування. Можливо, їх видно лише контактам.
+You don’t trust any device of %s.|Ви не довіряєте жодному пристрою %s.
+The encryption keys of %s are not available. Try again or turn encryption off for this chat.|Ключі шифрування %s недоступні. Спробуйте знову або вимкніть шифрування для цього чату.
+Messages to yourself are not encrypted.|Повідомлення самому собі не шифруються.
+Encryption is not available in this chat.|У цьому чаті шифрування недоступне.
+New keys need your confirmation before a message can be sent.|Перш ніж надсилати, треба підтвердити нові ключі.
+The new encryption key has not been confirmed.|Новий ключ шифрування не підтверджено.
+The message could not be encrypted|Не вдалося зашифрувати повідомлення
+You have no OpenPGP key yet. Create or import one in the encryption settings.|У вас ще немає ключа OpenPGP. Створіть або імпортуйте його в налаштуваннях шифрування.
+You have no OpenPGP key yet|У вас ще немає ключа OpenPGP
+You don’t have the OpenPGP key of %s. Ask them to send it to this chat, or add it in the encryption settings.|У вас немає ключа OpenPGP від %s. Попросіть надіслати його в цей чат або додайте в налаштуваннях шифрування.
+You don’t trust any OpenPGP key of %s.|Ви не довіряєте жодному ключу OpenPGP від %s.
+There is no OpenPGP public key here that can be used for encryption|Тут немає відкритого ключа OpenPGP, придатного для шифрування
+This is not a private OpenPGP key|Це не закритий ключ OpenPGP
+Open the chat with the owner of the key to add it|Щоб додати ключ, відкрийте чат із його власником
+The key can’t be used|Цей ключ використати не можна
+Download the file first: it is encrypted, and this chat is not|Спершу завантажте файл: він зашифрований, а цей чат ні
+The file could not be prepared|Не вдалося підготувати файл
+The file does not exist|Файлу не існує
+The file no longer exists|Файлу вже немає
+The file can’t be saved|Не вдалося зберегти файл
+The file can’t be read|Не вдалося прочитати файл
+The file is damaged|Файл пошкоджено
+The file is too large: the server allows %s MB|Файл завеликий: сервер дозволяє %s МБ
+The server does not support file sharing|Сервер не підтримує надсилання файлів
+Upload failed|Не вдалося надіслати файл
+Upload refused|Сервер не прийняв файл
+The photo can’t be used|Це фото використати не можна
+You can’t react to this message|На це повідомлення не можна реагувати
+This message can’t be edited|Це повідомлення не можна змінити
+This message can’t be sent|Це повідомлення не можна надіслати
+The backup can’t be read|Не вдалося прочитати копію
+The backup can’t be saved|Не вдалося зберегти копію
+The backup is damaged|Копію пошкоджено
+This backup belongs to %s|Ця копія належить %s
+This is not a backup, or its version is not supported|Це не резервна копія, або її версія не підтримується
+Backups protected by a recovery key are not supported. Make one protected by the password of the account|Копії, захищені ключем відновлення, не підтримуються. Створіть копію, захищену паролем облікового запису
+Too many folders|Забагато папок
+The folder needs a name|Папці потрібна назва
+Unread|Непрочитані
+New messages from all chats.|Нові повідомлення з усіх чатів.
+Personal|Особисті
+Only messages from people.|Лише повідомлення від людей.
+Groups|Групи
+Only messages from groups.|Лише повідомлення з груп.
+The XMPP server does not support push notifications (XEP-0357).|Сервер XMPP не підтримує push-сповіщень (XEP-0357).
+The XMPP server has no push gateway.|Сервер XMPP не має push-шлюзу.

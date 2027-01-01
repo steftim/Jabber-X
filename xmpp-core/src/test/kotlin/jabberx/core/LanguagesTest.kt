@@ -54,6 +54,22 @@ class LanguagesTest {
   }
   private fun text2(id: String) = Languages.handle(TdApi.GetLanguagePackInfo(id)) as? TdApi.LanguagePackInfo
 
+  /** Змінений у коді напис без цієї перевірки мовчки втратив би переклад */
+  @Test fun coreTextsAreTranslated() {
+    val code = File("src/main/kotlin/jabberx/core").walk().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
+    for ((from, to) in CoreTexts.read("uk")) {
+      from.split("%s").map { it.removeSuffix(": ") }.filter { it.length > 2 }.forEach { assertTrue("Немає в коді: $it", it in code) }
+      assertEquals(from, from.split("%s").size, to.split("%s").size)
+    }
+    try {
+      CoreTexts.use("uk")
+      assertEquals("Ви не довіряєте жодному пристрою Боб.", CoreTexts.show("You don’t trust any device of Боб."))
+      assertEquals("Не вдалося приєднатися до групи: Псевдонім зайнято", CoreTexts.show("Can’t join the group: The nickname is taken"))
+      assertEquals("Щось інше", CoreTexts.show("Щось інше"))
+      CoreTexts.use("../uk"); assertEquals("No connection", CoreTexts.show("No connection"))
+    } finally { CoreTexts.use("") }
+  }
+
   /** Хибний заповнювач у перекладі ламає рядок на екрані, тож звіряємо з англійськими */
   @Test fun translationKeepsPlaceholders() {
     val source = File("../app/src/main/res/values/strings.xml")
