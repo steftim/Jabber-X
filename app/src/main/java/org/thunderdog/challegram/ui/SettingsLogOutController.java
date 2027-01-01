@@ -109,7 +109,7 @@ public class SettingsLogOutController extends RecyclerViewController<Integer> im
     @Type int type = getType();
 
     TGFoundChat chat = new TGFoundChat(tdlib.account());
-    chat.setForcedSubtitle(Strings.formatPhone(tdlib.account().getPhoneNumber()));
+    chat.setForcedSubtitle(tdlib.account().getAddress());
     items.add(new ListItem(ListItem.TYPE_CHAT_BETTER).setData(chat));
     items.add(new ListItem(ListItem.TYPE_SEPARATOR));
     items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_addAccount, R.drawable.baseline_person_add_24, R.string.SignOutAltAddAccount));

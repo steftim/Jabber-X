@@ -585,6 +585,17 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
     return info != null && info.isPremium();
   }
 
+  /** Saved, so that accounts that are not running can be told apart too. */
+  public String getAddress () {
+    return Settings.instance().getString(Settings.accountInfoPrefix(id) + "address", "");
+  }
+
+  void setAddress (String address) {
+    if (!StringUtils.isEmpty(address)) {
+      Settings.instance().putString(Settings.accountInfoPrefix(id) + "address", address);
+    }
+  }
+
   public String getPhoneNumber () {
     TdApi.User user = getUser();
     if (user != null)
@@ -748,7 +759,7 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
     if (context.hasAccountWithName(firstName, lastName, id) != TdlibAccount.NO_ID) {
       if (!StringUtils.isEmpty(username))
         return name + " (@" + username + ")";
-      return name + " (" + Strings.formatPhone(phoneNumber) + ")";
+      return name + " (" + getAddress() + ")";
     }
     return name;
   }
@@ -786,7 +797,8 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
     if (!StringUtils.isEmpty(lastName)) {
       return TD.getUserName(firstName, lastName);
     }
-    return firstName + " " + Strings.formatPhone(phoneNumber);
+    String address = getAddress();
+    return StringUtils.isEmpty(address) ? firstName : address;
   }
 
 }

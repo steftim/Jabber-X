@@ -10112,6 +10112,9 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
       case "my_id":
         onUpdateMyUserId(Td.longValue(update.value));
         break;
+      case "my_address":
+        account().setAddress(Td.stringValue(update.value));
+        break;
       case "authentication_token": {
         final String token = Td.stringValue(update.value);
         if (!StringUtils.isEmpty(token)) {

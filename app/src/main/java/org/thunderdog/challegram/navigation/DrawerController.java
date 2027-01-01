@@ -328,7 +328,7 @@ public class DrawerController extends ViewController<Void> implements
           view.setUnreadCount(badge.getCount(), badge.isMuted(), isUpdate);
           view.setAvatar(account);
           view.setEmojiStatus(account);
-          view.setText(Lang.getDebugString(account.getName(), account.isDebug()));
+          view.setText(Lang.getDebugString(account.getLongName(), account.isDebug()));
           view.setCustomControllerProvider(DrawerController.this);
           view.setPreviewActionListProvider(DrawerController.this);
         } else if (itemId == R.id.btn_settings && settingsClickBait != null) {

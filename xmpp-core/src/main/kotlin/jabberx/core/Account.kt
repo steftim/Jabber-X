@@ -90,6 +90,7 @@ class Account(
   /** Перед AuthorizationStateReady: інтерфейс має знати власного користувача. */
   fun announceSelf() {
     emit(TdApi.UpdateOption("my_id", TdApi.OptionValueInteger(me.id)))
+    emit(TdApi.UpdateOption("my_address", TdApi.OptionValueString(me.jid)))
     announceUser(me)
   }
 
