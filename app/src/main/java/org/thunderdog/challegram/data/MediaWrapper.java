@@ -1423,6 +1423,10 @@ public class MediaWrapper implements FileProgressComponent.SimpleListener, FileP
         } else {
           textShort = null;
         }
+      } else if (animation != null) {
+        // Senders don't always tell the size
+        text = fileProgress.getTotalSize() > 0 ? Lang.getString(R.string.Gif) + ", " + textShort : Lang.getString(R.string.Gif);
+        textShort = null;
       }
     }
 
