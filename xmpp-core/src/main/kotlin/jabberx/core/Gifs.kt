@@ -65,6 +65,11 @@ class Gifs(private val store: Store, private val files: Files, private val direc
 
   companion object {
     const val GIF = "image/gif"
+    private const val SECONDS_MAX = 30
+    private const val SIZE_MAX = 10L shl 20
+
+    /** Інші програми й сам Telegram надсилають GIF коротким відео без звуку. */
+    fun isGif(isSilent: Boolean, seconds: Int, size: Long) = isSilent && seconds < SECONDS_MAX && size < SIZE_MAX
 
     private fun digest(file: File): String {
       val sha = MessageDigest.getInstance("SHA-256")

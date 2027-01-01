@@ -831,10 +831,13 @@ class Account(
       val probe = Probe.read(File(file.path), media.kind, frame) ?: return@work
       CoreThread.post {
         if (isClosed) return@post
+        val isGif = media.kind == Media.Kind.VIDEO && Gifs.isGif(probe.isSilent, probe.seconds, file.size)
+        if (isGif) downloads.remove(file.id, false)
         val thumbnail = probe.frame?.let { files.local(it.path, it.name, "image/jpeg").id } ?: media.thumbnail
         for (old in store.messagesWithFile(file.id)) {
           val m = old.media ?: continue
           store.setMedia(old, m.copy(
+            kind = if (isGif) Media.Kind.ANIMATION else m.kind,
             width = if (probe.width > 0) probe.width else m.width, height = if (probe.height > 0) probe.height else m.height,
             seconds = if (probe.seconds > 0) probe.seconds else m.seconds, thumbnail = thumbnail,
             title = m.title.ifEmpty { probe.title }, performer = m.performer.ifEmpty { probe.performer },

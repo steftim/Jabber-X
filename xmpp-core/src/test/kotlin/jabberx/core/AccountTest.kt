@@ -1321,6 +1321,7 @@ class AccountTest {
   @Test fun gifSentAsFilePlays() {
     signIn(); val c = chat(BOB)
     assertTrue(sendFile(c.id, document(TdApi.InputFileLocal(sourceFile("a.gif").path))).content is TdApi.MessageAnimation)
+    assertTrue(Gifs.isGif(true, 5, 1000)); assertFalse(Gifs.isGif(false, 5, 1000)); assertFalse(Gifs.isGif(true, 60, 1000)); assertFalse(Gifs.isGif(true, 5, 50L shl 20))
   }
 
   @Test fun generatedPhotoWaitsForInterface() {

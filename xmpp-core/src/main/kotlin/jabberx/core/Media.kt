@@ -65,7 +65,7 @@ data class Media(
 }
 
 /** Те, чого не повідомив відправник: розміри, тривалість, кадр для відео. Читає готовий файл, блокує. */
-class Probe(val width: Int, val height: Int, val seconds: Int, val title: String, val performer: String, val frame: File?) {
+class Probe(val width: Int, val height: Int, val seconds: Int, val title: String, val performer: String, val frame: File?, val isSilent: Boolean = false) {
   companion object {
     private const val FRAME_SIZE = 320
 
@@ -118,7 +118,7 @@ class Probe(val width: Int, val height: Int, val seconds: Int, val title: String
         frame.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }
         frame
       }
-      Probe(if (turned) h else w, if (turned) w else h, r.seconds(), "", "", saved)
+      Probe(if (turned) h else w, if (turned) w else h, r.seconds(), "", "", saved, r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == null)
     }
   }
 }
