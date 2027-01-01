@@ -194,7 +194,7 @@ interface TransportListener {
   fun onOccupant(room: String, occupant: Occupant)
   fun onOccupantLeft(room: String, nick: String)
   fun onRoomSubject(room: String, subject: String)
-  fun onInvitation(room: String, from: String, reason: String, password: String)
+  fun onInvitation(room: String, from: String, reason: String, password: String, isDirect: Boolean = true)
   /** [isAll]: повний список після входу, а не одна зміна. Кімнати й стрічки [areFeeds] зберігаються окремо. */
   fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean = false)
   fun onBookmarkRemoved(room: String)

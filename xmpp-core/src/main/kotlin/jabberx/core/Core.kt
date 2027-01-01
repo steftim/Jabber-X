@@ -133,9 +133,9 @@ class EventRelay : TransportListener {
   override fun onBlocked(jids: Set<String>) = relay { it.onBlocked(jids) }
   override fun onJingle(request: JingleRequest, reply: (String?) -> Unit) = relay { it.onJingle(request, reply) }
   override fun onRoomSubject(room: String, subject: String) = relay { it.onRoomSubject(room, subject) }
-  override fun onInvitation(room: String, from: String, reason: String, password: String) {
+  override fun onInvitation(room: String, from: String, reason: String, password: String, isDirect: Boolean) {
     Core.stayAwake(10_000)
-    relay { it.onInvitation(room, from, reason, password) }
+    relay { it.onInvitation(room, from, reason, password, isDirect) }
   }
   override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean) = relay { it.onBookmarks(bookmarks, isAll, areFeeds) }
   override fun onBookmarkRemoved(room: String) = relay { it.onBookmarkRemoved(room) }

@@ -519,15 +519,21 @@ internal class Groups(private val a: Account) {
     if (live(id).isJoined) announceInfo(id)
   }
 
-  fun onInvitation(room: String, from: String, reason: String, password: String) {
+  fun onInvitation(room: String, from: String, reason: String, password: String, isDirect: Boolean = true) {
+    // У опосередкованому запрошенні XEP-0045 поле invite.from не засвідчене відправником і може бути підроблене (SEC-01)
+    if (!isDirect) return
+    val target = Address.normalize(room) ?: return
+    if (target == a.me.jid) return
+    // Запрошення не повинне затирати наявний особистий чат чи власний запис (SEC-12)
+    if (store.peer(target)?.let { !it.isRoom && (it.inRoster || store.lastMessage(it.id) != null || it.id == a.me.id) } == true) return
     val inviter = a.peerFor(from.ifEmpty { return })
-    if (inviter.isRoom || idOf(room)?.let { store.room(it)!!.wanted } == true) return
+    if (inviter.isRoom || a.isBlocked(inviter) || idOf(target)?.let { store.room(it)!!.wanted } == true) return
     if (!inviter.inRoster) {
       // Незнайомець не повинен мати змоги додати до кімнати без згоди
-      val text = "$from invites you to the ${if (isChannelAddress(room)) "channel" else "group"} $room." + (if (reason.isEmpty()) "" else "\n$reason") + "\nTo join, add this address."
+      val text = "$from invites you to the ${if (isChannelAddress(target)) "channel" else "group"} $target." + (if (reason.isEmpty()) "" else "\n$reason") + "\nTo join, add this address."
       return a.addIncomingText(from, text)
     }
-    val id = register(room, "", password)
+    val id = register(target, "", password)
     a.addService(id, "${a.displayName(inviter)} " + say(id, "added you to the group", "added you to the channel"), notify = true)
     join(id)
   }

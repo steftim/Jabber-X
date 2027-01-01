@@ -166,13 +166,15 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     if (m.type == Message.Type.error) return false
     val invite = MUCUser.from(m)?.invite
     if (invite != null && m.from != null) {
-      listener.onInvitation(m.from.asBareJid().toString(), invite.from?.asBareJid()?.toString().orEmpty(), invite.reason.orEmpty(), MUCUser.from(m)?.password.orEmpty())
+      if (m.type != Message.Type.groupchat) {
+        listener.onInvitation(m.from.asBareJid().toString(), invite.from?.asBareJid()?.toString().orEmpty(), invite.reason.orEmpty(), MUCUser.from(m)?.password.orEmpty(), isDirect = false)
+      }
       return true
     }
     val direct = GroupChatInvitation.from(m)
     if (direct != null && m.from != null && m.type != Message.Type.groupchat) {
       if (m.from.asBareJid().toString() != ownJid) {
-        listener.onInvitation(direct.roomAddress.toString(), m.from.asBareJid().toString(), direct.reason.orEmpty(), direct.password.orEmpty())
+        listener.onInvitation(direct.roomAddress.toString(), m.from.asBareJid().toString(), direct.reason.orEmpty(), direct.password.orEmpty(), isDirect = true)
       }
       return true
     }

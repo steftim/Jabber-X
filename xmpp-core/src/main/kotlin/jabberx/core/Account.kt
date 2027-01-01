@@ -462,7 +462,7 @@ class Account(
   /** Заблоковані адреси; домен блокує всіх на ньому. */
   private var blocked: Set<String> = store.blocked().toSet()
 
-  private fun isBlocked(p: PeerRow) = !p.isRoom && (p.jid in blocked || p.jid.substringBefore('/').substringAfter('@') in blocked)
+  internal fun isBlocked(p: PeerRow) = !p.isRoom && (p.jid in blocked || p.jid.substringBefore('/').substringAfter('@') in blocked)
 
   private fun blockList(p: PeerRow) = if (isBlocked(p)) TdApi.BlockListMain() else null
 
@@ -1826,7 +1826,7 @@ class Account(
   override fun onOccupant(room: String, occupant: Occupant) = groups.onOccupant(room, occupant)
   override fun onOccupantLeft(room: String, nick: String) = groups.onOccupantLeft(room, nick)
   override fun onRoomSubject(room: String, subject: String) = groups.onSubject(room, subject)
-  override fun onInvitation(room: String, from: String, reason: String, password: String) = groups.onInvitation(room, from, reason, password)
+  override fun onInvitation(room: String, from: String, reason: String, password: String, isDirect: Boolean) = groups.onInvitation(room, from, reason, password, isDirect)
   override fun onBookmarks(bookmarks: List<Bookmark>, isAll: Boolean, areFeeds: Boolean) = groups.onBookmarks(bookmarks, isAll, areFeeds)
   override fun onBookmarkRemoved(room: String) = groups.onBookmarkRemoved(room)
 
