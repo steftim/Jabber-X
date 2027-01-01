@@ -11,11 +11,17 @@ internal object Emojis {
   const val SIZE = 192
   const val DEFAULT = "👍"
 
-  private val ALL = ("👍 👎 ❤️ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤️‍🔥 🌚 🌭 💯 🤣 ⚡️ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 " +
+  private val ALL = ("👍 👎 ❤️ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊️ 🤡 🥱 🥴 😍 🐳 ❤️‍🔥 🌚 🌭 💯 🤣 ⚡️ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 " +
     "😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍️ 🤗 🫡 🎅 🎄 ☃️ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷 😡 😂 ✅ ❌ ❗️ ❓").split(' ')
 
   /** Лише ті, які вміє намалювати цей пристрій. */
   val active: List<String> by lazy { Paint().let { p -> ALL.filter { hasGlyph(p, it) } }.ifEmpty { ALL } }
+
+  private val FULL = ALL.associateBy(::bare)
+  private fun bare(emoji: String) = emoji.replace("\uFE0F", "")
+
+  /** Той самий знак буває з ознакою кольорового вигляду (U+FE0F) і без неї; застосунок свою прибирає, а інші клієнти ні. */
+  fun full(emoji: String) = FULL[bare(emoji)] ?: emoji
 
   /** String.codePoints() з'явився лише в Android 7. */
   fun points(text: String): List<Int> = ArrayList<Int>().also { var i = 0; while (i < text.length) { val c = text.codePointAt(i); it.add(c); i += Character.charCount(c) } }

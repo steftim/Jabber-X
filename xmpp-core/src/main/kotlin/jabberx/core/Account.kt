@@ -1923,8 +1923,8 @@ class Account(
     }
     is TdApi.GetMessageAvailableReactions -> withMessage(q.chatId, q.messageId) { changes.available(it) }
     is TdApi.GetMessageAddedReactions -> withMessage(q.chatId, q.messageId) { changes.added(it, q.reactionType, q.offset.orEmpty(), q.limit) }
-    is TdApi.AddMessageReaction -> react(q.chatId, q.messageId) { it + listOfNotNull((q.reactionType as? TdApi.ReactionTypeEmoji)?.emoji) }
-    is TdApi.RemoveMessageReaction -> react(q.chatId, q.messageId) { it - (q.reactionType as? TdApi.ReactionTypeEmoji)?.emoji.orEmpty() }
+    is TdApi.AddMessageReaction -> react(q.chatId, q.messageId) { it + listOfNotNull((q.reactionType as? TdApi.ReactionTypeEmoji)?.emoji?.let(Emojis::full)) }
+    is TdApi.RemoveMessageReaction -> react(q.chatId, q.messageId) { it - Emojis.full((q.reactionType as? TdApi.ReactionTypeEmoji)?.emoji.orEmpty()) }
     is TdApi.SetMessageReactions -> react(q.chatId, q.messageId) { q.reactionTypes.filterIsInstance<TdApi.ReactionTypeEmoji>().map { it.emoji } }
     is TdApi.SendMessage -> when {
       store.peer(q.chatId) == null -> notFound

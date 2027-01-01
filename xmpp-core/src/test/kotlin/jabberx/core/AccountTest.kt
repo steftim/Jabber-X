@@ -932,11 +932,11 @@ class AccountTest {
   @Test fun reactionsOfBothSides() {
     signIn(); receive(BOB, "a", "новина"); val c = chat(BOB); val m = rows(c.id).single(); updates.clear()
     act(action(reactsTo = "a", reactions = listOf("❤️")))
-    request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("❤️"), false, true))
+    request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("❤"), false, true))
     request(TdApi.AddMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("🔥"), false, true))
     assertEquals(setOf(Triple("❤️", 2, true), Triple("🔥", 1, true)), reactionsOf(rows(c.id).single()).toSet())
     assertEquals(listOf("❤️", "🔥"), transport.actions.last().reactions); assertEquals("a", transport.actions.last().reactsTo)
-    request(TdApi.RemoveMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("❤️")))
+    request(TdApi.RemoveMessageReaction(c.id, m.id, TdApi.ReactionTypeEmoji("❤")))
     act(action(reactsTo = "a"))
     assertEquals(listOf(Triple("🔥", 1, true)), reactionsOf(rows(c.id).single()))
     assertEquals(1, (request(TdApi.GetMessageAddedReactions(c.id, m.id, null, "", 10)) as TdApi.AddedReactions).totalCount)

@@ -63,7 +63,7 @@ internal object Annotations {
       MessageCorrectExtension.from(m)?.idInitialMessage.orEmpty(),
       retracts.orEmpty(), oldModerated != null || retract?.getFirstElement("moderated", MODERATE) != null,
       reactions?.id().orEmpty(),
-      reactions?.getElements("reaction", REACTIONS).orEmpty().map { it.text.orEmpty().trim() }.filter(::isReaction).distinct().take(MAX_REACTIONS),
+      reactions?.getElements("reaction", REACTIONS).orEmpty().map { Emojis.full(it.text.orEmpty().trim()) }.filter(::isReaction).distinct().take(MAX_REACTIONS),
       m.child("occupant-id", OCCUPANT)?.id().orEmpty(),
       m.getExtensionElement("unstyled", STYLING) != null, range,
     )

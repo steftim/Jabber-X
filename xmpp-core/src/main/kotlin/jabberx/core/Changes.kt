@@ -9,7 +9,7 @@ class OutboxRow(val chatId: Long, val kind: Kind, val target: String, val stanza
   enum class Kind { EDIT, REACT, RETRACT }
 }
 
-class ReactionRow(val target: String, val sender: Long, val emojis: List<String>, val millis: Long, val encryption: Int = 0)
+data class ReactionRow(val target: String, val sender: Long, val emojis: List<String>, val millis: Long, val encryption: Int = 0)
 
 /** Виправлення або видалення повідомлення, якого ще немає в базі: архів читається від нових до старих. */
 class WaitingRow(
@@ -150,7 +150,7 @@ internal class Changes(private val a: Account) {
 
   /** Останні реакції кожного; після виправлення на те саме повідомлення посилаються різними номерами. */
   private fun reactions(m: MessageRow): List<ReactionRow> = store.reactions(m).filter { isReactionSafe(m, it.encryption) }
-    .groupBy { it.sender }.map { (_, all) -> all.maxBy { it.millis } }.filter { it.emojis.isNotEmpty() }.sortedBy { it.millis }
+    .groupBy { it.sender }.map { (_, all) -> all.maxBy { it.millis } }.map { r -> r.copy(emojis = r.emojis.map(Emojis::full).distinct()) }.filter { it.emojis.isNotEmpty() }.sortedBy { it.millis }
 
   fun interaction(m: MessageRow): TdApi.MessageInteractionInfo? {
     val all = reactions(m).ifEmpty { return null }
@@ -164,7 +164,7 @@ internal class Changes(private val a: Account) {
   }
 
   fun added(m: MessageRow, type: TdApi.ReactionType?, offset: String, limit: Int): TdApi.AddedReactions {
-    val wanted = (type as? TdApi.ReactionTypeEmoji)?.emoji
+    val wanted = (type as? TdApi.ReactionTypeEmoji)?.emoji?.let(Emojis::full)
     val all = reactions(m).sortedByDescending { it.millis }.flatMap { r ->
       r.emojis.filter { wanted == null || it == wanted }
         .map { TdApi.AddedReaction(TdApi.ReactionTypeEmoji(it), TdApi.MessageSenderUser(r.sender), r.sender == a.me.id, (r.millis / 1000).toInt()) }
