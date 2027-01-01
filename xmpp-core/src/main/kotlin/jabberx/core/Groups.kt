@@ -697,7 +697,10 @@ internal class Groups(private val a: Account) {
 
   private fun loadRecent(id: Long) = a.queryArchive(before = "", room = jid(id)) { page, _ ->
     if (page == null) return@queryArchive show(id)
+    val wasEmpty = store.countMessages(id) == 0
     a.ingestOlder(page.messages, id)
+    // Порожній чат уже відкрито, і сам застосунок історії вдруге не попросить
+    if (wasEmpty && id in a.openChats) store.history(id, 0, 0, 100).reversed().forEach { a.emit(TdApi.UpdateNewMessage(a.message(it))) }
     show(id)
     if (page.last.isNotEmpty()) store.setRoomArchive(id, page.last)
     if (page.first.isNotEmpty()) store.setArchiveFirst(id, page.first)

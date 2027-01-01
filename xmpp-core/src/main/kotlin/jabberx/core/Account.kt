@@ -33,7 +33,7 @@ class Account(
   private val onlinePeers = HashSet<Long>()
   private val knownUsers = HashSet<Long>()
   private val knownChats = HashSet<Long>()
-  private val openChats = HashSet<Long>()
+  internal val openChats = HashSet<Long>()
   private var isAppOnline = false
 
   internal var transport: Transport? = null
@@ -509,7 +509,7 @@ class Account(
 
   private fun plain(text: String) = TdApi.FormattedText(text, emptyArray())
 
-  private fun message(m: MessageRow) = TdApi.Message().apply {
+  internal fun message(m: MessageRow) = TdApi.Message().apply {
     id = m.id
     chatId = m.chatId
     isChannelPost = Store.isChannel(m.chatId)

@@ -1703,6 +1703,16 @@ class AccountTest {
     assertTrue(seen<TdApi.UpdateUser>().none { it.user.id < 0 })
   }
 
+  @Test fun openGroupShowsItsFirstHistory() {
+    signIn()
+    val chat = (request(TdApi.SearchPublicChats("про кот", null)) as TdApi.Chats).chatIds.single()
+    request(TdApi.OpenChat(chat))
+    val room = "cats@rooms.example.org"
+    archive.add(ChatMessage(room, false, "h1", "1", "старе", clock(), true, isRoom = true, nick = "bob"))
+    request(TdApi.JoinChat(chat)); settle()
+    assertEquals(listOf("старе"), seen<TdApi.UpdateNewMessage>().map { it.message }.filter { it.chatId == chat }.mapNotNull { (it.content as? TdApi.MessageText)?.text?.text })
+  }
+
   @Test fun messageBeforeJoiningIsTakenFromArchive() {
     signIn(); val c = chat(ROOM); inRoom(ROOM, "bob", "раз")
     heldRoom = ROOM; request(TdApi.Close()); open()
