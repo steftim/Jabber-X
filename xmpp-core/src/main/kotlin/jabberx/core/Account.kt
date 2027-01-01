@@ -1544,48 +1544,54 @@ class Account(
 
   private fun importBackup(q: ImportBackup, reply: (TdApi.Object) -> Unit) = files.work {
     val result = try {
-      val backup = Backup.open(File(q.path), q.passphrase, me.jid)
-      val contents = backup.contents
-      // Групу додає закладка або сама людина; сама лише історія не привід до неї приєднуватися
-      val missing = inCore { contents.chats.values.filter { (jid, isRoom) -> isRoom && store.peer(jid.substringBefore('/'))?.isRoom != true } }
-      var count = 0
-      val batch = ArrayList<ChatMessage>()
-      fun flush() {
-        if (batch.isEmpty()) return
-        val page = batch.sortedBy { it.millis }
-        batch.clear()
-        count += inCore {
-          val before = store.countMessages()
-          ingest(page, Origin.HISTORY)
-          store.countMessages() - before + revealed.size
-        }
-      }
-      val restored = RestoredFiles()
-      try {
-        backup.messages { row ->
-          Backup.message(row, contents.chats)?.let { m ->
-            batch += m
-            row["relativeFilePath"]?.let { if (m.attachment != null) restored.urls[it] = m.attachment.url }
+      Backup.open(File(q.path), q.passphrase, me.jid).use { backup ->
+        val contents = backup.contents
+        // Групу додає закладка або сама людина; сама лише історія не привід до неї приєднуватися
+        val missing = inCore { contents.chats.values.filter { (jid, isRoom) -> isRoom && store.peer(jid.substringBefore('/'))?.isRoom != true } }
+        var count = 0
+        val batch = ArrayList<ChatMessage>()
+        fun flush() {
+          if (batch.isEmpty()) return
+          val page = batch.sortedBy { it.millis }
+          batch.clear()
+          count += inCore {
+            val before = store.countMessages()
+            ingest(page, Origin.HISTORY)
+            store.countMessages() - before + revealed.size
           }
-          if (batch.size >= 500) flush()
         }
-        flush()
-        if (restored.urls.isNotEmpty()) backup.attachments(restored::add)
-        restored.finish()
-      } finally {
-        restored.drop()
+        val restored = RestoredFiles()
+        try {
+          backup.messages { row ->
+            Backup.message(row, contents.chats)?.let { m ->
+              batch += m
+              row["relativeFilePath"]?.let { if (m.attachment != null) restored.urls[it] = m.attachment.url }
+            }
+            if (batch.size >= 500) flush()
+          }
+          flush()
+          if (restored.urls.isNotEmpty()) backup.attachments(restored::add)
+          restored.finish()
+        } finally {
+          restored.drop()
+        }
+        val hasKeys = inCore {
+          for ((jid, id, pqKey) in contents.pqPins) if (store.pin(jid, id) == null) store.setPin(jid, id, pqKey)
+          for ((jid, id) in contents.distrusted) for (table in listOf(store.omemo, store.pq)) {
+            table.devices(jid).filter { it.identity != null && it.identity.contentEquals(id) && it.trust != KeyTrust.VERIFIED }
+              .forEach { table.setDevice(DeviceRow(it.jid, it.device, it.identity, KeyTrust.DISTRUSTED, it.isActive, it.seen)) }
+          }
+          val records = contents.records + contents.keys?.records().orEmpty()
+          // Кожен вид ключів додається окремо
+          val added = listOf(omemo, pq).map { it.addOld(records) }.any { it }
+          val isPgpAdded = contents.pgp?.let(pgp::restore) == true
+          // В архіві лежить зашифрованим те, що надійшло після копії, і те, чого старий пристрій не встиг отримати до неї
+          if (added) readAgain(minOf(contents.header.millis, store.firstWithText(Omemo.UNREADABLE) ?: Long.MAX_VALUE))
+          if (isPgpAdded) store.firstWithText(Pgp.NO_KEY)?.let(::readAgain)
+          added || isPgpAdded
+        }
+        BackupResult(count, hasKeys, missing.size, restored.count)
       }
-      val hasKeys = inCore {
-        val records = contents.records + contents.keys?.records().orEmpty()
-        // Кожен вид ключів додається окремо
-        val added = listOf(omemo, pq).map { it.addOld(records) }.any { it }
-        val isPgpAdded = contents.pgp?.let(pgp::restore) == true
-        // В архіві лежить зашифрованим те, що надійшло після копії, і те, чого старий пристрій не встиг отримати до неї
-        if (added) readAgain(minOf(contents.header.millis, store.firstWithText(Omemo.UNREADABLE) ?: Long.MAX_VALUE))
-        if (isPgpAdded) store.firstWithText(Pgp.NO_KEY)?.let(::readAgain)
-        added || isPgpAdded
-      }
-      BackupResult(count, hasKeys, missing.size, restored.count)
     } catch (e: Throwable) {
       Log.w(TAG, "Копію не прочитано: ${e.javaClass.simpleName}: ${e.message}")
       if (e is Backup.WrongPassphrase) TdApi.Error(ImportBackup.ERROR_PASSPHRASE, "Wrong passphrase") else invalid(e.message ?: "The backup can’t be read")

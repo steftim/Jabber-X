@@ -20,7 +20,9 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.SecureRandom
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -50,7 +52,9 @@ internal object Backup {
   class Record(val device: Int, val kind: Store.OldKind, val name: String, val id: Int, val data: ByteArray)
   /** Усе, крім самих повідомлень. */
   class Contents(val header: Header, val keys: Keys?, /** Адреси чатів та чи є вони групами. */ val chats: Map<String, Pair<String, Boolean>>,
-    val records: List<Record> = emptyList(), /** Закритий ключ OpenPGP. */ val pgp: ByteArray? = null)
+    val records: List<Record> = emptyList(), /** Закритий ключ OpenPGP. */ val pgp: ByteArray? = null,
+    /** Відхилені ключі співрозмовників (jid, identity). */ val distrusted: List<Pair<String, ByteArray>> = emptyList(),
+    /** Закріплені постквантові ключі співрозмовників (jid, identity, pqKey). */ val pqPins: List<Triple<String, ByteArray, ByteArray>> = emptyList())
 
   /** Таблиці, яких інші клієнти не мають. monocles їх пропускає, Conversations через них відкидає всю копію. */
   const val KEYS = "jabberx_keys"
@@ -64,6 +68,24 @@ internal object Backup {
   private const val ARGON = 4
   private const val RECOVERY = 5
   private const val APP = "JabberX"
+  private const val MAX_DECOMPRESSED = 512L * 1024 * 1024
+
+  private class BoundedInputStream(input: InputStream, private val limit: Long) : FilterInputStream(input) {
+    private var read = 0L
+    override fun read(): Int {
+      val b = super.read()
+      if (b >= 0 && ++read > limit) throw IOException("The backup is too large")
+      return b
+    }
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      val n = super.read(b, off, len)
+      if (n > 0) {
+        read += n
+        if (read > limit) throw IOException("The backup is too large")
+      }
+      return n
+    }
+  }
 
   fun header(file: File) = DataInputStream(file.inputStream().buffered()).use(::header)
 
@@ -99,8 +121,8 @@ internal object Backup {
   private fun cipher(encrypts: Boolean, key: ByteArray, iv: ByteArray) =
     GCMBlockCipher.newInstance(AESEngine.newInstance()).apply { init(encrypts, AEADParameters(KeyParameter(key), 128, iv)) }
 
-  /** Відкрита копія: [contents] уже перевірено до останнього байта. */
-  class Opened(private val file: File, private val key: ByteArray, val contents: Contents) {
+  /** Відкрита копія: приватна копія файлу вже повністю перевірена GCM до останнього байта (SEC-13). */
+  class Opened(private val file: File, private val key: ByteArray, val contents: Contents) : java.io.Closeable {
     /** Повідомлення в тому порядку, в якому вони записані. */
     fun messages(each: (Map<String, String?>) -> Unit) = rows(file, key) { table, row -> if (table == "messages") each(row) }
 
@@ -111,40 +133,75 @@ internal object Backup {
     fun attachments(each: (String, Int, ByteArray?) -> Unit) = rows(file, key) { table, row ->
       if (table == "files") row["path"]?.let { each(it, row["sequence"]?.toIntOrNull() ?: 0, row["content"]?.let { text -> Base64.decode(text, Base64.DEFAULT) }) }
     }
+
+    override fun close() { file.delete() }
+  }
+
+  private fun hexToBytes(hex: String): ByteArray? {
+    if (hex.length % 2 != 0 || hex.isEmpty()) return null
+    return try { ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() } } catch (_: NumberFormatException) { null }
   }
 
   fun open(file: File, passphrase: String, own: String): Opened {
-    val header = header(file)
-    if (!header.jid.equals(own, true)) throw ForeignAccount(header.jid)
-    val key = key(header.version, passphrase, header.salt, header.jid)
-    val chats = HashMap<String, Pair<String, Boolean>>()
-    val preKeys = HashMap<Int, ByteArray>()
-    val signed = HashMap<Int, ByteArray>()
-    val sessions = ArrayList<Session>()
-    val records = ArrayList<Record>()
-    var pgp: ByteArray? = null
-    var identity: ByteArray? = null
-    var device = 0
-    rows(file, key) { table, row ->
-      fun blob() = Base64.decode(row.getValue("key"), Base64.DEFAULT)
-      fun post(kind: Store.OldKind, name: String = "", column: String = "id") { records += Record(device, kind, name, if (column.isEmpty()) 0 else row.getValue(column)!!.toInt(), blob()) }
-      when (table) {
-        "accounts" -> device = row["keys"]?.let { JSONObject(it).optString("axolotl_reg_id") }?.toIntOrNull() ?: 0
-        "conversations" -> row["contactJid"]?.let { chats[row.getValue("uuid")!!] = it to (row["mode"] == "1") }
-        "prekeys" -> preKeys[row.getValue("id")!!.toInt()] = blob()
-        "signed_prekeys" -> signed[row.getValue("id")!!.toInt()] = blob()
-        "sessions" -> sessions += Session(row.getValue("name")!!, row.getValue("device_id")!!.toInt(), blob())
-        // monocles має два власні ключі: назва другого, для PQ-OMEMO2, містить нульовий символ
-        "identities" -> if (row["ownkey"] == "1") { if ('\u0000' in row["name"].orEmpty()) post(Store.OldKind.PQ_IDENTITY, column = "") else identity = blob() }
-        "omemo2_prekeys" -> post(Store.OldKind.PQ_PRE)
-        "omemo2_signed_prekeys" -> post(Store.OldKind.PQ_SIGNED)
-        "kyber_prekeys" -> post(Store.OldKind.PQ_KEM)
-        "omemo2_sessions" -> post(Store.OldKind.PQ_SESSION, row.getValue("name")!!, "device_id")
-        KEYS -> Store.OldKind.entries.firstOrNull { it.name == row["kind"] }?.let { records += Record(row.getValue("device")!!.toInt(), it, row["name"].orEmpty(), row.getValue("id")!!.toInt(), blob()) }
-        PGP -> pgp = blob()
+    // Копіюємо у тимчасовий приватний файл, щоб уникнути підміни між проходами (TOCTOU, SEC-13)
+    val snapshot = File.createTempFile("jabberx-backup-", ".ceb")
+    try {
+      file.inputStream().use { input -> snapshot.outputStream().use { input.copyTo(it) } }
+      val header = header(snapshot)
+      if (!header.jid.equals(own, true)) throw ForeignAccount(header.jid)
+      val key = key(header.version, passphrase, header.salt, header.jid)
+      val chats = HashMap<String, Pair<String, Boolean>>()
+      val preKeys = HashMap<Int, ByteArray>()
+      val signed = HashMap<Int, ByteArray>()
+      val sessions = ArrayList<Session>()
+      val records = ArrayList<Record>()
+      val distrusted = ArrayList<Pair<String, ByteArray>>()
+      val pqPins = ArrayList<Triple<String, ByteArray, ByteArray>>()
+      var pgp: ByteArray? = null
+      var identity: ByteArray? = null
+      var device = 0
+      var innerAccount: String? = null
+      rows(snapshot, key) { table, row ->
+        fun blob() = Base64.decode(row.getValue("key"), Base64.DEFAULT)
+        fun post(kind: Store.OldKind, name: String = "", column: String = "id") { records += Record(device, kind, name, if (column.isEmpty()) 0 else row.getValue(column)!!.toInt(), blob()) }
+        when (table) {
+          "accounts" -> {
+            device = row["keys"]?.let { JSONObject(it).optString("axolotl_reg_id") }?.toIntOrNull() ?: 0
+            val user = row["username"].orEmpty(); val server = row["server"].orEmpty()
+            if (user.isNotEmpty() && server.isNotEmpty()) innerAccount = "$user@$server"
+          }
+          "conversations" -> row["contactJid"]?.let { chats[row.getValue("uuid")!!] = it to (row["mode"] == "1") }
+          "prekeys" -> preKeys[row.getValue("id")!!.toInt()] = blob()
+          "signed_prekeys" -> signed[row.getValue("id")!!.toInt()] = blob()
+          "sessions" -> sessions += Session(row.getValue("name")!!, row.getValue("device_id")!!.toInt(), blob())
+          // monocles має два власні ключі: назва другого, для PQ-OMEMO2, містить нульовий символ
+          "identities" -> if (row["ownkey"] == "1") {
+            if ('\u0000' in row["name"].orEmpty()) post(Store.OldKind.PQ_IDENTITY, column = "") else identity = blob()
+          } else if (row["trust"] in setOf("UNTRUSTED", "COMPROMISED", "2", "3")) {
+            val jid = row["name"].orEmpty().substringBefore('/')
+            val idBytes = row["key"]?.let { Base64.decode(it, Base64.DEFAULT) }
+            if (jid.isNotEmpty() && idBytes != null) distrusted += jid to idBytes
+          }
+          "omemo2_pq_identities" -> {
+            val jid = row["name"].orEmpty().substringBefore('/')
+            val idBytes = row["fingerprint"]?.let(::hexToBytes)
+            val pqKey = row["pq_key"]?.let { Base64.decode(it, Base64.DEFAULT) }
+            if (jid.isNotEmpty() && idBytes != null && pqKey != null) pqPins += Triple(jid, idBytes, pqKey)
+          }
+          "omemo2_prekeys" -> post(Store.OldKind.PQ_PRE)
+          "omemo2_signed_prekeys" -> post(Store.OldKind.PQ_SIGNED)
+          "kyber_prekeys" -> post(Store.OldKind.PQ_KEM)
+          "omemo2_sessions" -> post(Store.OldKind.PQ_SESSION, row.getValue("name")!!, "device_id")
+          KEYS -> Store.OldKind.entries.firstOrNull { it.name == row["kind"] }?.let { records += Record(row.getValue("device")!!.toInt(), it, row["name"].orEmpty(), row.getValue("id")!!.toInt(), blob()) }
+          PGP -> pgp = blob()
+        }
       }
+      if (innerAccount != null && !innerAccount!!.equals(own, true)) throw ForeignAccount(innerAccount!!)
+      return Opened(snapshot, key, Contents(header, identity?.takeIf { device > 0 }?.let { Keys(device, it, preKeys, signed, sessions) }, chats, records.filter { it.device > 0 }, pgp, distrusted, pqPins))
+    } catch (e: Throwable) {
+      snapshot.delete()
+      throw e
     }
-    return Opened(file, key, Contents(header, identity?.takeIf { device > 0 }?.let { Keys(device, it, preKeys, signed, sessions) }, chats, records.filter { it.device > 0 }, pgp))
   }
 
   /** Читає файл до кінця: лише тоді відомо, що його не змінювали. */
@@ -155,7 +212,7 @@ internal object Backup {
       try {
         val opened = CipherInputStream(input, cipher(false, key, header.iv))
         // Без правильного ключа не вийде й перших байтів стиснутого потоку
-        val unzipped = try { GZIPInputStream(opened) } catch (_: ZipException) { throw WrongPassphrase() } catch (_: EOFException) { throw WrongPassphrase() }
+        val unzipped = BoundedInputStream(try { GZIPInputStream(opened) } catch (_: ZipException) { throw WrongPassphrase() } catch (_: EOFException) { throw WrongPassphrase() }, MAX_DECOMPRESSED)
         val json = JsonReader(unzipped.bufferedReader())
         json.beginArray()
         while (json.hasNext()) {
