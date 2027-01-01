@@ -77,6 +77,7 @@ class AnnotationsTest {
     assertEquals(7200000L, file("book.opus", "audio/ogg", 20000000, 7200000).millis)
     for (name in listOf("0b2f4a1e-7f0d-7788-a956-d6296b1eab9e.m4a", "20270101_022014.m4a", "2027-01-01-02-20-14-123.m4a")) assertEquals(name, Media.Kind.VOICE, Media.kindOf("audio/mp4", name))
     for (name in listOf("Пісня.m4a", "01 - Artist.m4a", "file")) assertEquals(name, Media.Kind.AUDIO, Media.kindOf("audio/mp4", name))
+    assertEquals(listOf("file-sharing", "x"), Attachments.write(note).map { it.elementName })
     assertEquals(Media.Kind.AUDIO, Media.kindOf("audio/mpeg", "20270101_022014.mp3"))
   }
 }

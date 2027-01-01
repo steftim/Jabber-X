@@ -38,9 +38,10 @@ internal object Attachments {
     if (a.millis > 0) file.addElement(child("length", a.millis))
     val source = StandardExtensionElement.builder("url-data", URL_DATA).addAttribute("target", a.url).build()
     return listOf(
-      StandardExtensionElement.builder("x", OOB).addElement("url", a.url).build(),
       StandardExtensionElement.builder("file-sharing", SFS).addAttribute("disposition", "inline").addElement(file.build())
         .addElement(StandardExtensionElement.builder("sources", SFS).addElement(source).build()).build(),
+      // Саме другим: monocles бере перший опис і до назви та виду файлу після простого посилання вже не доходить
+      StandardExtensionElement.builder("x", OOB).addElement("url", a.url).build(),
     )
   }
 }
