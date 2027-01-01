@@ -36,6 +36,10 @@ data class Media(
         getString("wave"), getString("title"), getString("performer"), getInt("thumb"))
     }
 
+    // Записувач Conversations і monocles пише m4a, а назву дає за вмістом, номером чи часом. Музика зветься інакше
+    private val RECORDED = setOf("audio/mp4", "audio/x-m4a", "audio/aac", "audio/amr", "audio/3gpp", "audio/webm")
+    private val GENERATED = Regex("[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{32,}|(zb2rh|qm|bafk)[0-9a-z]{40,}|[0-9_-]{8,}([_-][0-9a-z]{1,4})?")
+
     /** У XMPP немає ознаки «голосове», тож її дають формат запису або назва, яку ставлять інші клієнти. */
     fun kindOf(mime: String, name: String): Kind {
       val lower = name.lowercase()
@@ -45,6 +49,7 @@ data class Media(
         mime.startsWith("video/") -> Kind.VIDEO
         mime.startsWith("audio/") -> when {
           mime == "audio/ogg" || mime == "audio/opus" || lower.startsWith("voice") || lower.startsWith("recording") -> Kind.VOICE
+          mime in RECORDED && GENERATED.matches(lower.substringBeforeLast('.')) -> Kind.VOICE
           else -> Kind.AUDIO
         }
         else -> Kind.FILE

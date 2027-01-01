@@ -65,4 +65,18 @@ class AnnotationsTest {
     assertEquals(listOf("👍", "🎉"), again(Outgoing("b@example.org", "n", false, reactsTo = "7", reactions = listOf("👍", "🎉"))).reactions)
     assertEquals("7", again(Outgoing("b@example.org", "n", false, retracts = "7")).retracts)
   }
+
+  @Test fun recordsOfOtherClientsAreVoice() {
+    fun file(name: String, mime: String, size: Int, length: Long) = parse("<message xmlns='jabber:client' type='chat'><body>https://example.org/f</body><file-sharing xmlns='urn:xmpp:sfs:0'>" +
+      "<file xmlns='urn:xmpp:file:metadata:0'><name>$name</name><media-type>$mime</media-type><size>$size</size><length>$length</length></file>" +
+      "<sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://example.org/f'/></sources></file-sharing></message>").let { Attachments.read(it, it.body)!! }
+    // monocles 2.3.2: назва за вмістом, тривалість помножена на тисячу
+    val note = file("zb2rhXJYXktstm29xhsR9BsWLBF1Ckshg7uxvFLKU12yc1cCT.m4a", "audio/mp4", 53180, 14251000)
+    assertEquals(14251L, note.millis); assertEquals(Media.Kind.VOICE, Media.kindOf(note.mime, note.name))
+    assertEquals(14000L, file("voice-message.opus", "audio/ogg", 30000, 14000).millis)
+    assertEquals(7200000L, file("book.opus", "audio/ogg", 20000000, 7200000).millis)
+    for (name in listOf("0b2f4a1e-7f0d-7788-a956-d6296b1eab9e.m4a", "20270101_022014.m4a", "2027-01-01-02-20-14-123.m4a")) assertEquals(name, Media.Kind.VOICE, Media.kindOf("audio/mp4", name))
+    for (name in listOf("Пісня.m4a", "01 - Artist.m4a", "file")) assertEquals(name, Media.Kind.AUDIO, Media.kindOf("audio/mp4", name))
+    assertEquals(Media.Kind.AUDIO, Media.kindOf("audio/mpeg", "20270101_022014.mp3"))
+  }
 }

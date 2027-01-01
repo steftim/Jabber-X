@@ -21,8 +21,12 @@ internal object Attachments {
     val file = sharing?.getFirstElement("file", FILE)
     fun text(name: String) = file?.getFirstElement(name, FILE)?.text?.trim().orEmpty()
     val name = SyncFunctions.cleanFileName(text("name")).ifEmpty { Media.nameOf(url.substringBefore('#')) }
-    return Attachment(url, name, text("media-type").lowercase().ifEmpty { SyncFunctions.mimeType(name) }, text("size").toLongOrNull()?.coerceAtLeast(0) ?: 0L,
-      text("width").toIntOrNull() ?: 0, text("height").toIntOrNull() ?: 0, text("length").toLongOrNull() ?: 0L)
+    val size = text("size").toLongOrNull()?.coerceAtLeast(0) ?: 0L
+    val length = text("length").toLongOrNull()?.coerceAtLeast(0) ?: 0L
+    // monocles надсилає тривалість звуку помноженою на тисячу; запису на кілька байтів за секунду не буває
+    val millis = if (size > 0 && length / 1000 > size / 60) length / 1000 else length
+    return Attachment(url, name, text("media-type").lowercase().ifEmpty { SyncFunctions.mimeType(name) }, size,
+      text("width").toIntOrNull() ?: 0, text("height").toIntOrNull() ?: 0, millis)
   }
 
   /** Просте посилання читають усі клієнти, а докладний опис лише нові. */

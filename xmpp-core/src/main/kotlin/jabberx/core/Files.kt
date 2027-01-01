@@ -118,7 +118,8 @@ class Files(
     val conversion = input.conversion.orEmpty()
     val original = SyncFunctions.cleanFileName(wanted.ifEmpty { input.originalPath.orEmpty().substringAfterLast('/') })
     val name = when {
-      conversion.startsWith("voice") -> "voice-message.ogg"
+      // «.ogg» Conversations і monocles не вважають звуком
+      conversion.startsWith("voice") -> "voice-message.opus"
       conversion.startsWith("round") || conversion.startsWith("video") -> "video.mp4"
       conversion.startsWith("photo") || conversion.startsWith("avatar") -> "photo.jpg"
       conversion.contains("thumb") -> "thumbnail.jpg"
