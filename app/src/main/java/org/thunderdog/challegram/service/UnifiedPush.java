@@ -18,6 +18,7 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.thunderdog.challegram.BuildConfig;
 import org.thunderdog.challegram.Log;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
@@ -199,11 +200,18 @@ public final class UnifiedPush {
       if (action == null || !action.startsWith(CONNECTOR) || token == null || token.isEmpty() || !token.equals(get(context, KEY_TOKEN))) {
         return;
       }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        String sender = getSentFromPackage();
+        if (sender != null && !sender.equals(get(context, KEY_PACKAGE))) {
+          return;
+        }
+      }
       SharedPreferences prefs = prefs(context);
       switch (action.substring(CONNECTOR.length())) {
         case "NEW_ENDPOINT": {
           String endpoint = intent.getStringExtra("endpoint");
-          if (endpoint == null) {
+          if (endpoint == null || endpoint.length() > 1000 ||
+            !(endpoint.startsWith("https://") || BuildConfig.DEBUG && endpoint.startsWith("http://"))) {
             return;
           }
           if (!endpoint.equals(prefs.getString("endpoint", ""))) {

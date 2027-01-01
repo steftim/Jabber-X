@@ -368,7 +368,7 @@ public class TdlibNotificationUtils {
 
   @Nullable
   static PendingIntent newBroadcastIntent (int requestCode, Intent intent) {
-    return newBroadcastIntent(requestCode, intent, Intents.mutabilityFlags(true));
+    return newBroadcastIntent(requestCode, intent, Intents.mutabilityFlags(false));
   }
 
   @Nullable
@@ -400,7 +400,7 @@ public class TdlibNotificationUtils {
     return newActivityIntent(
       notificationId,
       newCoreIntent(accountId, forLocalChatId, specificMessageId),
-      Intents.mutabilityFlags(true)
+      Intents.mutabilityFlags(false)
     );
   }
 

@@ -43,6 +43,7 @@ import org.thunderdog.challegram.core.Background;
 import org.thunderdog.challegram.core.BaseThread;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.core.WatchDog;
+import org.thunderdog.challegram.unsorted.Passcode;
 import org.thunderdog.challegram.core.WatchDogContext;
 import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.player.AudioController;
@@ -195,6 +196,8 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
       return;
     boolean isHiding = action == ExternalAction.MARK_AS_HIDDEN ||
       action == ExternalAction.MARK_ALL_AS_HIDDEN;
+    if (!isHiding && Passcode.instance().isLocked())
+      return;
     int reason = isHiding ? Tdlib.StartReason.NONE : Tdlib.StartReason.NOTIFICATION_ACTION;
     performSyncTask(context, extras.accountId, "external:" + action, reason, (tdlib, onDone) -> {
       tdlib.incrementNotificationReferenceCount();
@@ -220,7 +223,7 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
   }
 
   public static void performExternalReply (Context context, CharSequence text, TdlibNotificationExtras extras) {
-    if (extras == null || extras.messageIds == null)
+    if (extras == null || extras.messageIds == null || Passcode.instance().isLocked())
       return;
     if (StringUtils.isEmpty(text))
       return;

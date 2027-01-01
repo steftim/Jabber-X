@@ -670,7 +670,7 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
   }
 
   private PendingIntent valueOfPlayer (int accountId) {
-    return PendingIntent.getActivity(this, 0, Intents.valueOfPlayer(accountId), Intents.mutabilityFlags(true));
+    return PendingIntent.getActivity(this, 0, Intents.valueOfPlayer(accountId), Intents.mutabilityFlags(false));
   }
 
   private Notification buildNotification () {

@@ -784,6 +784,8 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
       return openNotificationSettings(intent);
     }
 
+    // Перевіряємо код-пароль до обробки будь-яких внутрішніх дій (SEC-14)
+    checkPasscode(false);
     if (isPasscodeShowing()) {
       addPasscodeListener(new PasscodeListener() {
         @Override
@@ -801,11 +803,14 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
       Log.i("handleIntent action=%s intent=%s fromCreate=%b stackSize=%d", action, intent, fromCreate, navigation != null ? navigation.getStackSize() : -1);
     }
 
-    // Custom
+    // Custom (лише довірені внутрішні інтенти з токеном застосунку, SEC-14)
 
     if (action.startsWith(Intents.ACTION_OPEN_MAIN)) {
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
       int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
-      if (accountId == TdlibAccount.NO_ID) {
+      if (accountId == TdlibAccount.NO_ID || !TdlibManager.instance().hasAccount(accountId)) {
         if (action.length() > Intents.ACTION_OPEN_MAIN.length() + 1) {
           accountId = StringUtils.parseInt(action.substring(Intents.ACTION_OPEN_MAIN.length() + 1));
           if (!TdlibManager.instance().hasAccount(accountId)) {
@@ -817,7 +822,11 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
         }
         Log.w("Received unknown accountId: %s", action);
       }
-      Tdlib tdlib = TdlibManager.instanceForAccountId(accountId).account(accountId).tdlib();
+      TdlibAccount target = TdlibManager.instanceForAccountId(accountId).account(accountId);
+      if (target == null) {
+        return false;
+      }
+      Tdlib tdlib = target.tdlib();
       tdlib.awaitInitialization(() -> {
         tdlib.incrementUiReferenceCount();
         handler.post(() -> {
@@ -829,7 +838,13 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     }
 
     if (action.startsWith(Intents.ACTION_OPEN_CHAT)) {
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
       int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
+      if (accountId == TdlibAccount.NO_ID || !TdlibManager.instance().hasAccount(accountId)) {
+        return false;
+      }
       long chatId = intent.getLongExtra("chat_id", 0);
       if (chatId == 0) {
         long localChatId = intent.getLongExtra("local_id", 0);
@@ -838,7 +853,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
         }
       }
       long messageId = intent.getLongExtra("message_id", 0);
-      if (accountId != TdlibAccount.NO_ID && chatId != 0) {
+      if (chatId != 0) {
         openMessagesController(accountId, chatId, messageId);
         return true;
       } else {
@@ -848,6 +863,9 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     }
 
     if (action.startsWith(Intents.ACTION_OPEN_LOGS)) {
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
       SettingsBugController c = new SettingsBugController(this, account.tdlib());
       if (navigation.isEmpty()) {
         navigation.initController(c);
@@ -858,19 +876,27 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     }
 
     if (Intents.ACTION_LOCATION_RESOLVE.equals(action)) {
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
       resolveLiveLocationError(true);
       return true;
     }
 
     if (Intents.ACTION_LOCATION_VIEW.equals(action)) {
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
       openLiveLocation();
       return true;
     }
 
     if (Intents.ACTION_OPEN_CALL.equals(action)) {
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
       openCallController(intent.getBooleanExtra(Intents.KEY_OPEN_CHAT, false));
-      if (intent.getBooleanExtra(Intents.KEY_ANSWER_CALL, false) &&
-        Intents.isCallBackTrusted(intent)) {
+      if (intent.getBooleanExtra(Intents.KEY_ANSWER_CALL, false)) {
         // Only a resumed activity asks for the microphone, and an intent comes before onResume
         if (getActivityState() == UI.State.RESUMED) {
           answerIncomingCall(intent);
@@ -882,7 +908,14 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     }
 
     if (action.startsWith(Intents.ACTION_OPEN_PLAYER)) {
-      openPlayerController(intent.getIntExtra("account_id", TdlibAccount.NO_ID));
+      if (!Intents.isCallBackTrusted(intent)) {
+        return false;
+      }
+      int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
+      if (accountId == TdlibAccount.NO_ID || !TdlibManager.instance().hasAccount(accountId)) {
+        return false;
+      }
+      openPlayerController(accountId);
       return true;
     }
 

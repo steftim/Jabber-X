@@ -715,6 +715,7 @@ public class Intents {
     secureIntent(intent, false);
     intent.setAction(Intents.ACTION_OPEN_CALL);
     intent.putExtra(KEY_OPEN_CHAT, openChat);
+    intent.putExtra(KEY_CALL_BACK_TOKEN, callBackToken());
     return intent;
   }
 
@@ -758,6 +759,7 @@ public class Intents {
     secureIntent(intent, false);
     intent.setAction(Intents.ACTION_OPEN_PLAYER + "." + accountId);
     intent.putExtra("account_id", accountId);
+    intent.putExtra(KEY_CALL_BACK_TOKEN, callBackToken());
     return intent;
   }
 
@@ -765,6 +767,7 @@ public class Intents {
     Intent intent = new Intent(UI.getContext(), MainActivity.class);
     secureIntent(intent, false);
     intent.setAction(resolveError ? ACTION_LOCATION_RESOLVE : ACTION_LOCATION_VIEW);
+    intent.putExtra(KEY_CALL_BACK_TOKEN, callBackToken());
     return intent;
   }
 
@@ -782,6 +785,7 @@ public class Intents {
     intent.putExtra("account_id", accountId);
     intent.putExtra("local_id", localChatId);
     intent.putExtra("message_id", specificMessageId);
+    intent.putExtra(KEY_CALL_BACK_TOKEN, callBackToken());
     // intent.setFlags(32768);
     return intent;
   }
@@ -799,6 +803,7 @@ public class Intents {
     secureIntent(intent, true);
     intent.setAction(Intents.ACTION_OPEN_MAIN + "." + accountId);
     intent.putExtra("account_id", accountId);
+    intent.putExtra(KEY_CALL_BACK_TOKEN, callBackToken());
     // intent.setFlags(32768);
     return intent;
   }

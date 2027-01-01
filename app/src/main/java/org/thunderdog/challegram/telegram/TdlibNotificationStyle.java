@@ -366,7 +366,7 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
       Intent replyIntent = new Intent(AppContext.get(), TGWearReplyReceiver.class);
       Intents.secureIntent(replyIntent, true);
       TdlibNotificationExtras.put(replyIntent, tdlib, group, needReplyToMessage, allMessageIds, allUserIds);
-      replyPendingIntent = TdlibNotificationUtils.newBroadcastIntent(notificationId, replyIntent);
+      replyPendingIntent = TdlibNotificationUtils.newBroadcastIntent(notificationId, replyIntent, Intents.mutabilityFlags(true));
     }
     if (replyPendingIntent != null) {
       RemoteInput remoteInput = new RemoteInput.Builder(TGBaseReplyReceiver.EXTRA_VOICE_REPLY).setLabel(Lang.getString(R.string.Reply)).build();
@@ -384,7 +384,7 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
       Intent intent = new Intent(AppContext.get(), TGMessageReceiver.class);
       styleIntent(Intents.ACTION_MESSAGE_READ, intent, tdlib, group, needReplyToMessage, allMessageIds, allUserIds);
       try {
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(AppContext.get(), notificationId, intent, Intents.mutabilityFlags(true));
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(AppContext.get(), notificationId, intent, Intents.mutabilityFlags(false));
         readAction = new NotificationCompat.Action.Builder(R.drawable.baseline_done_all_24_white, Lang.getString(R.string.ActionRead), pendingIntent)
           .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
           .setShowsUserInterface(hideOnAndroidAuto)
@@ -415,7 +415,7 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
       Intent muteIntent = new Intent(AppContext.get(), TGMessageReceiver.class);
       styleIntent(Intents.ACTION_MESSAGE_MUTE, muteIntent, tdlib, group, needReplyToMessage, allMessageIds, allUserIds);
       try {
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(AppContext.get(), notificationId, muteIntent, Intents.mutabilityFlags(true));
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(AppContext.get(), notificationId, muteIntent, Intents.mutabilityFlags(false));
         muteAction = new NotificationCompat.Action.Builder(R.drawable.baseline_volume_off_24_white, muteText, pendingIntent)
           .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
           .setShowsUserInterface(hideOnAndroidAuto)
@@ -429,7 +429,7 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
       styleIntent(Intents.ACTION_MESSAGE_UNMUTE, unmuteIntent, tdlib, group, needReplyToMessage, allMessageIds, allUserIds);
 
       try {
-        PendingIntent pendingIntent = PendingIntent.getBroadcast(AppContext.get(), notificationId, unmuteIntent, Intents.mutabilityFlags(true));
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(AppContext.get(), notificationId, unmuteIntent, Intents.mutabilityFlags(false));
         unmuteAction = new NotificationCompat.Action.Builder(R.drawable.baseline_volume_up_24_white, unmuteText, pendingIntent)
           .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_UNMUTE)
           .setShowsUserInterface(hideOnAndroidAuto)
