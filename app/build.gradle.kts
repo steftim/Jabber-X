@@ -418,6 +418,7 @@ android {
     applicationId = config.applicationId
     targetSdk = config.build.targetSdkVersion
     multiDexEnabled = true
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     resValue("string", "AppName", config.applicationName)
     resValue("string", "account_type", "${config.applicationId}.sync.account")
@@ -1193,6 +1194,10 @@ dependencies {
   compileOnly(libs.androidx.room.latest)
   compileOnly(libs.annotations.jsr305)
   compileOnly(libs.annotations.kotlin)
+
+  // Startup of the app and its services: app/src/androidTest
+  androidTestImplementation(libs.junit)
+  androidTestImplementation(libs.androidx.test.runner)
 
   if (hasTests) {
     testImplementation(libs.bundles.unit.test)
