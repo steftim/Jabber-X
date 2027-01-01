@@ -1290,6 +1290,10 @@ class AccountTest {
     // Фото, якого сервер не віддає, поступається літері й не запитується знову
     enter("хтось", "", "private"); request(TdApi.DownloadFile(photo(hidden)!!.small.id, 1, 0, 0, false)); settle()
     assertNull(photo(hidden)); enter("хтось", "", "private"); assertNull(photo(hidden))
+    // Контакт, який не показує нам статусу, фото напряму не надсилає
+    transport.listener.onRoster(listOf(RosterItem("dora@example.org", "", false))); settle()
+    enter("dora", "dora@example.org", "ghi"); inRoom(ROOM, "dora", "від Дори", author = "dora@example.org")
+    assertNotNull(photo(sender()))
     // Контакт оголошує фото сам
     roster("bob@example.org"); transport.listener.onAvatar("bob@example.org", "pep:bob@example.org:own", false)
     enter("bob", "bob@example.org", "other"); inRoom(ROOM, "bob", "від боба", author = "bob@example.org")

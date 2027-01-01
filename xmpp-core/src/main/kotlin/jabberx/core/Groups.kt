@@ -223,10 +223,10 @@ internal class Groups(private val a: Account) {
     return if (showAvatar(room, o, p)) store.peer(p.id)!! else p
   }
 
-  /** Фото учасника, оголошене в кімнаті. Контакти оголошують його нам самі, і воно точніше. */
+  /** Фото учасника, оголошене в кімнаті. Контакти, які показують нам свій статус, оголошують його самі, і воно точніше. */
   private fun showAvatar(room: Long, o: Occupant, p: PeerRow): Boolean {
     val hash = o.avatar ?: return false
-    if (p.inRoster || p.id == a.me.id) return false
+    if (p.inRoster && p.subscribed || p.id == a.me.id) return false
     a.onAvatar(p.jid, if (hash.isEmpty()) "" else "vcard:${o.jid.ifEmpty { "${jid(room)}/${o.nick}" }}:$hash", true)
     return true
   }
