@@ -1639,9 +1639,10 @@ public class RecordAudioVideoController implements
       throw new IllegalStateException();
     }
     roundKey = "round" + SystemClock.uptimeMillis() + "_" + System.currentTimeMillis() + "_" + Math.random();
+    final String key = roundKey;
     tdlib.client().send(new TdApi.PreliminaryUploadFile(new TdApi.InputFileGenerated(null, roundKey, 0), ChatId.isSecret(targetChatId) ? new TdApi.FileTypeSecret() : new TdApi.FileTypeVideoNote(), 1), object -> {
       if (object.getConstructor() == TdApi.File.CONSTRUCTOR) {
-        setRoundGenerationFile((TdApi.File) object);
+        setRoundGenerationFile(key, (TdApi.File) object);
       } else {
         UI.showError(object);
       }
@@ -1710,9 +1711,9 @@ public class RecordAudioVideoController implements
   }
 
   @AnyThread
-  private void setRoundGenerationFile (final TdApi.File file) {
+  private void setRoundGenerationFile (final String key, final TdApi.File file) {
     UI.post(() -> {
-      if (!StringUtils.isEmpty(roundKey) && StringUtils.equalsOrBothEmpty(file.local.path, roundOutputPath)) {
+      if (key.equals(roundKey)) {
         setRoundFile(file);
       } else {
         tdlib.client().send(new TdApi.CancelPreliminaryUploadFile(file.id), tdlib.silentHandler());
