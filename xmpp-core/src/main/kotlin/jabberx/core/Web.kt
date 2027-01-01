@@ -1,5 +1,6 @@
 package jabberx.core
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -28,7 +29,7 @@ interface Web {
 /** Сервер відповів відмовою: повторювати той самий запит немає сенсу. */
 class HttpException(val code: Int) : IOException("HTTP $code")
 
-class HttpsWeb(certificate: String, pinnedHosts: Set<String> = emptySet()) : Web {
+class HttpsWeb(certificate: String, pinnedHosts: Set<String> = emptySet()) : Web, Releases.Source {
   private val trust = Trust(certificate, pinnedHosts)
 
   private inline fun <T> open(address: String, block: (HttpsURLConnection) -> T): T {
@@ -69,6 +70,19 @@ class HttpsWeb(certificate: String, pinnedHosts: Set<String> = emptySet()) : Web
   override fun size(url: String): Long = open(url) { c ->
     c.requestMethod = "HEAD"
     if (c.responseCode in 200..299) maxOf(0L, lengthOf(c)) else 0L
+  }
+
+  override fun text(url: String, limit: Int): String = open(url) { c ->
+    if (c.responseCode !in 200..299) throw HttpException(c.responseCode)
+    val out = ByteArrayOutputStream()
+    c.inputStream.use { copy(it, out, 0, 0, { _, _ -> }, limit.toLong()) }
+    out.toString("UTF-8")
+  }
+
+  override fun redirect(url: String): String? = open(url) { c ->
+    c.requestMethod = "HEAD"
+    if (c.responseCode !in 300..399) return@open null
+    URL(URL(url), c.getHeaderField("Location") ?: throw HttpException(c.responseCode)).toString()
   }
 
   override fun put(slot: Slot, file: File, mime: String, progress: (Long, Long) -> Unit) = open(slot.putUrl) { c ->
