@@ -90,6 +90,7 @@ class AccountTest {
     override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) {
       joins.add("$room/$nick")
       when {
+        room == heldRoom -> {}
         "closed" in room -> listener.onRoomLeft(room, RoomExit.DENIED, "members only")
         "busy" in room && nick == "alice" -> listener.onRoomLeft(room, RoomExit.CONFLICT, "")
         else -> {
@@ -213,6 +214,9 @@ class AccountTest {
     }
 
   /** [before]: запити, що приходять раніше за параметри. */
+  /** Кімната, яка ще не відповіла на вхід. */
+  private var heldRoom = ""
+
   private fun open(vararg before: TdApi.Function<*>) {
     updates.clear()
     session = Session { u ->
@@ -1502,6 +1506,15 @@ class AccountTest {
     assertEquals(listOf("раз"), history(c.id))
     // Кімната з тим самим номером не стає контактом
     assertTrue(seen<TdApi.UpdateUser>().none { it.user.id < 0 })
+  }
+
+  @Test fun messageBeforeJoiningIsTakenFromArchive() {
+    signIn(); val c = chat(ROOM); inRoom(ROOM, "bob", "раз")
+    heldRoom = ROOM; request(TdApi.Close()); open()
+    // Сервер досилає непідтверджене ще до входу в кімнату, коли невідомо, хто його автор
+    inRoom(ROOM, "bob", "раннє"); assertEquals(listOf("раз"), history(c.id))
+    heldRoom = ""; transport.listener.onOffline(null); transport.listener.onOnline(false); settle()
+    assertEquals(listOf("раннє", "раз"), history(c.id)); assertEquals(2, chat(ROOM).unreadCount)
   }
 
   @Test fun firstLoginLoadsRecentSilently() {

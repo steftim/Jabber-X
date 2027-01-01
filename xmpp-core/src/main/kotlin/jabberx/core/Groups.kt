@@ -633,7 +633,9 @@ internal class Groups(private val a: Account) {
 
   fun onMessage(m: ChatMessage) {
     val id = idOf(m.peer) ?: return
-    if (store.room(id)?.wanted != true) return
+    val room = store.room(id)?.takeIf { it.wanted } ?: return
+    // ejabberd досилає непідтверджене ще до входу в кімнату. Хто автор, тоді невідомо, тож і не розшифрувати; архів віддасть це повністю
+    if (!isJoined(id) && room.hasArchive && m.archiveId.isNotEmpty()) return
     a.ingest(listOf(m), Account.Origin.LIVE)
     if (live(id).isCaughtUp && m.archiveId.isNotEmpty()) store.setRoomArchive(id, m.archiveId)
   }
