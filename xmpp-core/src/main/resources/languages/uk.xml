@@ -2267,6 +2267,9 @@
   <string name="RingtoneTelegramCall">Дзвінок JabberX</string>
   <string name="Calls">Дзвінки</string>
   <string name="OutgoingCall">Вихідний дзвінок</string>
+  <string name="VideoCall">Відеодзвінок</string>
+  <string name="OutgoingVideoCall">Вихідний відеодзвінок</string>
+  <string name="IncomingVideoCall">Вхідний відеодзвінок</string>
   <string name="IncomingCall">Вхідний дзвінок</string>
   <string name="CallOngoingIncoming">Триває дзвінок</string>
   <string name="CallOngoingOutgoing">Вихідний дзвінок</string>

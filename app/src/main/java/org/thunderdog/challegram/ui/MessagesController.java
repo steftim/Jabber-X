@@ -2240,6 +2240,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (tdlib.ui().processLeaveButton(this, null, getChatId(), id, null)) {
       return;
     }
+    if (id == R.id.btn_phone_call || id == R.id.btn_video_call) {
+      tdlib.context().calls().makeCall(this, tdlib.chatUserId(getChatId()), null, id == R.id.btn_video_call);
+      return;
+    }
     if (id == R.id.btn_copyLink || id == R.id.btn_share) {
       tdlib.client().send(new TdApi.GetBackgroundUrl(getArgumentsStrict().wallpaperObject.name, TGBackground.makeBlurredBackgroundType(getArgumentsStrict().wallpaperObject.type, backgroundParamsView != null && backgroundParamsView.isBlurred())), result -> {
         if (result.getConstructor() == TdApi.HttpUrl.CONSTRUCTOR) {
@@ -4514,6 +4518,14 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (!manager.isTotallyEmpty() && (Config.USE_SECRET_SEARCH || !isSecretChat()) && !messagesHidden) {
       ids.append(R.id.btn_search);
       strings.append(R.string.Search);
+    }
+
+    TdApi.UserFullInfo callee = BuildConfig.CALLS_AVAILABLE && ChatId.isPrivate(chat.id) ? tdlib.cache().userFull(tdlib.chatUserId(chat.id)) : null;
+    if (callee != null && callee.canBeCalled) {
+      ids.append(R.id.btn_phone_call);
+      strings.append(R.string.Call);
+      ids.append(R.id.btn_video_call);
+      strings.append(R.string.VideoCall);
     }
 
     if ((!tdlib.isChannel(chat.id) || (status != null && !TD.isLeft(status))) && !tdlib.isSelfChat(chat.id)) {

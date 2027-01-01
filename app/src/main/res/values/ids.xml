@@ -422,7 +422,6 @@
   <item type="id" name="btn_bio" />
   <item type="id" name="btn_logout" />
   <item type="id" name="btn_deleteAccount" />
-  <item type="id" name="btn_camera" />
   <item type="id" name="btn_viewScheduled" />
   <item type="id" name="btn_takePhoto" />
   <item type="id" name="btn_takeVideo" />
@@ -1263,6 +1262,9 @@
   <item type="id" name="btn_phone_copy" />
   <item type="id" name="btn_phone_share" />
   <item type="id" name="btn_phone_call" />
+  <item type="id" name="btn_video_call" />
+  <item type="id" name="btn_camera" />
+  <item type="id" name="btn_switchCamera" />
   <item type="id" name="btn_telegram_call" />
   <item type="id" name="btn_username_copy" />
   <item type="id" name="btn_username_edit" />

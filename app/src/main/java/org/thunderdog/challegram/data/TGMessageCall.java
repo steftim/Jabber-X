@@ -65,7 +65,7 @@ public class TGMessageCall extends TGMessage {
     this.callIconId = CallItem.getSubtitleIcon(callRaw, isOutgoing());
     this.callIconColorId = CallItem.getSubtitleIconColorId(callRaw);
     boolean isFullSubtitle = useBubbles() || callRaw.duration > 0;
-    String title = Lang.getString(isFullSubtitle ? TD.getCallName(callRaw, isOutgoing(), true) : isOutgoing() ? R.string.OutgoingCall : R.string.IncomingCall);
+    String title = Lang.getString(isFullSubtitle ? TD.getCallName(callRaw, isOutgoing(), true) : TD.getCallName(new TdApi.MessageCall(callRaw.uniqueId, callRaw.isVideo, new TdApi.CallDiscardReasonHungUp(), callRaw.duration), isOutgoing(), true));
     String subtitle = CallItem.getSubtitle(msg, isFullSubtitle, 1);
     if (useBubbles()) {
       StringBuilder b = new StringBuilder();
@@ -157,7 +157,7 @@ public class TGMessageCall extends TGMessage {
             return false;
           }
           performClickSoundFeedback();
-          tdlib.context().calls().makeCall(controller(), userId, null);
+          tdlib.context().calls().makeCall(controller(), userId, null, callRaw.isVideo);
           return true;
         }
         break;

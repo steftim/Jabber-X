@@ -622,7 +622,11 @@ debugCall id:long debug:string = Ok;
   }
 
   public void makeCallDelayed (final ViewController<?> context, final long userId, @Nullable final TdApi.UserFullInfo userFull, final boolean needPrompt) {
-    UI.post(() -> makeCall(context, userId, userFull, needPrompt), 180l);
+    makeCallDelayed(context, userId, userFull, needPrompt, false);
+  }
+
+  private void makeCallDelayed (final ViewController<?> context, final long userId, @Nullable final TdApi.UserFullInfo userFull, final boolean needPrompt, final boolean isVideo) {
+    UI.post(() -> makeCall(context, userId, userFull, needPrompt, isVideo), 180l);
   }
 
   public boolean hasActiveCall () {
@@ -645,16 +649,20 @@ debugCall id:long debug:string = Ok;
   }
 
   public void makeCall (final ViewController<?> context,final long userId, @Nullable TdApi.UserFullInfo userFull) {
-    makeCall(context, userId, userFull, Settings.instance().needOutboundCallsPrompt());
+    makeCall(context, userId, userFull, false);
   }
 
-  public void makeCall (final ViewController<?> context, final long userId, @Nullable TdApi.UserFullInfo userFull, final boolean needPrompt) {
+  public void makeCall (final ViewController<?> context, final long userId, @Nullable TdApi.UserFullInfo userFull, final boolean isVideo) {
+    makeCall(context, userId, userFull, Settings.instance().needOutboundCallsPrompt(), isVideo);
+  }
+
+  public void makeCall (final ViewController<?> context, final long userId, @Nullable TdApi.UserFullInfo userFull, final boolean needPrompt, final boolean isVideo) {
     if (userId == 0) {
       return;
     }
     if (Looper.myLooper() != Looper.getMainLooper()) {
       final TdApi.UserFullInfo userFullFinal = userFull;
-      UI.post(() -> makeCall(context, userId, userFullFinal, needPrompt));
+      UI.post(() -> makeCall(context, userId, userFullFinal, needPrompt, isVideo));
       return;
     }
     if (userFull == null) {
@@ -692,7 +700,7 @@ debugCall id:long debug:string = Ok;
           hangUp(pendingCallTdlib, pendingCall.id, () -> {
             if (!signal[0]) {
               signal[0] = true;
-              makeCall(context, userId, userFullFinal, false);
+              makeCall(context, userId, userFullFinal, false, isVideo);
             }
           });
           UI.post(() -> {
@@ -736,16 +744,16 @@ debugCall id:long debug:string = Ok;
         if (error != null) {
           UI.showError(error);
         } else {
-          makeCall(context, userId, remoteUserFull, needPrompt);
+          makeCall(context, userId, remoteUserFull, needPrompt, isVideo);
         }
       });
       return;
     }
     if (needPrompt) {
       final TdApi.UserFullInfo userFullFinal = userFull;
-      context.showOptions(Lang.getStringBold(R.string.CallX, context.tdlib().cache().userName(userId)), new int[]{R.id.btn_phone_call, R.id.btn_cancel}, new String[]{Lang.getString(R.string.Call), Lang.getString(R.string.Cancel)}, null, new int[]{R.drawable.baseline_call_24, R.drawable.baseline_cancel_24}, (itemView, id) -> {
+      context.showOptions(Lang.getStringBold(R.string.CallX, context.tdlib().cache().userName(userId)), new int[]{R.id.btn_phone_call, R.id.btn_cancel}, new String[]{Lang.getString(isVideo ? R.string.VideoCall : R.string.Call), Lang.getString(R.string.Cancel)}, null, new int[]{isVideo ? R.drawable.baseline_videocam_24 : R.drawable.baseline_call_24, R.drawable.baseline_cancel_24}, (itemView, id) -> {
         if (id == R.id.btn_phone_call) {
-          makeCallDelayed(context, userId, userFullFinal, false);
+          makeCallDelayed(context, userId, userFullFinal, false, isVideo);
         }
         return true;
       });
@@ -755,14 +763,14 @@ debugCall id:long debug:string = Ok;
     final TdApi.UserFullInfo grantedUserFull = userFull;
     Runnable onGranted = () -> {
       if (!Passcode.instance().isLocked()) {
-        makeCall(context, userId, grantedUserFull, false);
+        makeCall(context, userId, grantedUserFull, false, isVideo);
       }
     };
     if (!checkRecordPermissions(context.context(), context.tdlib(), null, onGranted)) {
       return;
     }
     context.context().closeAllMedia(false);
-    context.tdlib().send(new TdApi.CreateCall(userId, VoIP.getProtocol(), false), (callId, error) -> {
+    context.tdlib().send(new TdApi.CreateCall(userId, VoIP.getProtocol(), isVideo), (callId, error) -> {
       if (error != null) {
         Log.e(Log.TAG_VOIP, "Failed to create call: %s", TD.toErrorString(error));
         UI.showError(error);

@@ -1926,6 +1926,9 @@
   <string name="SuggestInvitingUserCommon_one">%2$s is not on JabberX yet. Would you like to invite them via SMS? They may have up to %1$s contact on JabberX.</string>
   <string name="SuggestInvitingUserCommon_other">%2$s is not on JabberX yet. Would you like to invite them via SMS? They may have up to %1$s contacts on JabberX.</string>
   <string name="OutgoingCall">Outgoing Call</string>
+  <string name="VideoCall">Video Call</string>
+  <string name="OutgoingVideoCall">Outgoing Video Call</string>
+  <string name="IncomingVideoCall">Incoming Video Call</string>
   <string name="IncomingCall">Incoming Call</string>
   <string name="CallOngoingIncoming">Ongoing Call</string>
   <string name="CallOngoingOutgoing">Outgoing Call</string>

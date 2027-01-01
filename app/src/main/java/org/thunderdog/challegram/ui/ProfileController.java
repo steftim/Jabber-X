@@ -599,6 +599,11 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     IntList ids = new IntList(4);
     StringList strings = new StringList(4);
 
+    if (BuildConfig.CALLS_AVAILABLE && userFull != null && userFull.canBeCalled) {
+      ids.append(R.id.btn_video_call);
+      strings.append(R.string.VideoCall);
+    }
+
     if (isBot) {
       if (TD.canEditBot(user)) {
         ids.append(R.id.more_btn_edit);
@@ -693,6 +698,10 @@ public class ProfileController extends ViewController<ProfileController.Args> im
 
   @Override
   public void onMoreItemPressed (int id) {
+    if (id == R.id.btn_video_call) {
+      tdlib.context().calls().makeCall(this, user.id, userFull, true);
+      return;
+    }
     if (tdlib.ui().processLeaveButton(this, null, getChatId(), id, null)) {
       return;
     }

@@ -15,9 +15,11 @@
 package org.thunderdog.challegram.voip;
 
 import android.os.SystemClock;
+import android.view.ViewGroup;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.telegram.Tdlib;
@@ -139,4 +141,14 @@ public abstract class VoIPInstance implements Destroyable {
   // called from TDLib
 
   public abstract void handleIncomingSignalingData (byte[] buffer);
+
+  // Video, on the main thread
+
+  /**
+   * Shows the pictures of a video call inside of the given views, or stops showing them.
+   * The camera works only while the own picture is shown.
+   */
+  public void showVideo (@Nullable ViewGroup remote, @Nullable ViewGroup own) { }
+  public void setCameraEnabled (boolean isEnabled) { }
+  public void switchCamera () { }
 }

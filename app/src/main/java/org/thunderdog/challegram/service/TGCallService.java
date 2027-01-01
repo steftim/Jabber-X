@@ -762,6 +762,10 @@ public class TGCallService extends Service implements
     }
   }
 
+  public @Nullable VoIPInstance getEngine (int callId) {
+    return call != null && call.id == callId ? tgcalls : null;
+  }
+
   public long getConnectionId () {
     return tgcalls != null ? tgcalls.getConnectionId() : 0;
   }
@@ -866,7 +870,7 @@ public class TGCallService extends Service implements
       SensorManager sm = (SensorManager) getSystemService(SENSOR_SERVICE);
       Sensor proximity = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY);
       try {
-        if (proximity != null) {
+        if (proximity != null && !call.isVideo) {
           proximityWakelock = ((PowerManager) getSystemService(Context.POWER_SERVICE)).newWakeLock(PROXIMITY_SCREEN_OFF_WAKE_LOCK, "tgx:voip-proximity");
           sm.registerListener(this, proximity, SensorManager.SENSOR_DELAY_NORMAL);
         }
@@ -1982,6 +1986,16 @@ public class TGCallService extends Service implements
       };
       tdlib.listeners().subscribeToCallUpdates(call.id, callListener);
       this.tgcalls = tgcalls;
+      if (call.isVideo && hasEarpiece() && !isHeadsetPlugged && !isBluetoothHeadsetConnected()) {
+        // Nobody holds a video call at the ear
+        CallSettings settings = tdlib.cache().getCallSettings(call.id);
+        if (settings == null) {
+          settings = new CallSettings(tdlib, call.id);
+        }
+        if (!settings.isSpeakerModeEnabled()) {
+          settings.setSpeakerMode(CallSettings.SPEAKER_MODE_SPEAKER_DEFAULT);
+        }
+      }
     } else {
       hangUp();
     }

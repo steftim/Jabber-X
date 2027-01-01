@@ -2,6 +2,7 @@ package tgx.voip
 
 import android.content.Context
 import android.media.MediaRecorder
+import android.view.ViewGroup
 import org.drinkless.tdlib.TdApi
 import org.json.JSONException
 import org.json.JSONObject
@@ -18,15 +19,20 @@ import org.thunderdog.challegram.voip.annotation.CallState
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnection.PeerConnectionState
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsReport
+import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -55,6 +61,7 @@ class WebRtcCall(
   private var connection: PeerConnection? = null
   private var audioSource: AudioSource? = null
   private var audioTrack: AudioTrack? = null
+  private val video = if (settings.optBoolean("isVideo")) CallVideo(context) else null
 
   private var hasRemote = false
   private val remoteCandidates = ArrayList<IceCandidate>()
@@ -109,7 +116,12 @@ class WebRtcCall(
       .setUseHardwareNoiseSuppressor(!configuration.enableNoiseSuppressor && JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported())
       .createAudioDeviceModule()
     audioModule = audio
-    val factory = PeerConnectionFactory.builder().setAudioDeviceModule(audio).createPeerConnectionFactory()
+    val factory = PeerConnectionFactory.builder().setAudioDeviceModule(audio).apply {
+      if (video != null) {
+        setVideoEncoderFactory(DefaultVideoEncoderFactory(video.egl.eglBaseContext, true, true))
+        setVideoDecoderFactory(DefaultVideoDecoderFactory(video.egl.eglBaseContext))
+      }
+    }.createPeerConnectionFactory()
     this.factory = factory
     val connection = factory.createPeerConnection(rtcConfiguration(), observer) ?: throw IllegalStateException("no connection")
     this.connection = connection
@@ -118,6 +130,7 @@ class WebRtcCall(
       it.setEnabled(!options.isMicDisabled)
       connection.addTrack(it, listOf(STREAM))
     }
+    if (video != null) connection.addTrack(video.createTrack(factory), listOf(STREAM))
     send("ready")
     if (isInitiator) offer(false)
     thread.scheduleWithFixedDelay({ run("stats") { this.connection?.getStats(::onStats) } }, 2, 2, TimeUnit.SECONDS)
@@ -216,6 +229,10 @@ class WebRtcCall(
     override fun onRemoveStream(stream: MediaStream) { }
     override fun onDataChannel(channel: DataChannel) { }
     override fun onRenegotiationNeeded() { }
+    override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
+      val track = receiver.track()
+      if (track?.kind() == MediaStreamTrack.VIDEO_TRACK_KIND) video?.setRemoteTrack(track as VideoTrack)
+    }
   }
 
   private fun onState(state: PeerConnectionState) {
@@ -255,7 +272,7 @@ class WebRtcCall(
     fun number(name: String) = (pair[name] as? Number)?.toDouble() ?: 0.0
     stats = Stats(number("bytesSent").toLong(), number("bytesReceived").toLong())
     all.forEach {
-      if (it.type == "inbound-rtp" || it.type == "media-source") note("${it.type} ${it.members["kind"]}: level ${it.members["audioLevel"]}, frames ${it.members["framesPerSecond"]}, bytes ${it.members["bytesReceived"]}")
+      if (it.type == "inbound-rtp" || it.type == "media-source") note(SEEN_STATS.mapNotNull { name -> it.members[name]?.let { value -> "$name $value" } }.joinToString(", ", it.type + ": "))
     }
     val delay = number("currentRoundTripTime")
     run("bars") { if (isConnected) UI.post { handleSignalBarsChange(if (delay < .2) 4 else if (delay < .4) 3 else if (delay < .8) 2 else 1) } }
@@ -264,6 +281,9 @@ class WebRtcCall(
   // VoIPInstance
 
   override fun handleMicDisabled(isDisabled: Boolean) = run("microphone") { audioTrack?.setEnabled(!isDisabled) }
+  override fun showVideo(remote: ViewGroup?, own: ViewGroup?) { video?.show(remote, own) }
+  override fun setCameraEnabled(isEnabled: Boolean) { video?.setCameraEnabled(isEnabled) }
+  override fun switchCamera() { video?.switchCamera() }
   override fun handleAudioOutputGainControlEnabled(isEnabled: Boolean) { }
   override fun handleEchoCancellationStrengthChange(strength: Int) { }
   override fun handleNetworkTypeChange(@CallNetworkType type: Int) { }
@@ -282,12 +302,14 @@ class WebRtcCall(
   }
 
   override fun performDestroy() {
+    video?.close()
     try {
       thread.execute {
         isOver = true
         connection?.dispose()
         audioTrack?.dispose()
         audioSource?.dispose()
+        video?.dispose()
         factory?.dispose()
         audioModule?.release()
         connection = null
@@ -299,5 +321,6 @@ class WebRtcCall(
   private companion object {
     const val STREAM = "my-media-stream"
     const val RECONNECT_SECONDS = 30L
+    val SEEN_STATS = arrayOf("kind", "audioLevel", "packetsReceived", "packetsLost", "bytesReceived", "framesReceived", "framesDecoded", "keyFramesDecoded", "pliCount", "framesPerSecond", "frameWidth", "frameHeight", "decoderImplementation")
   }
 }
