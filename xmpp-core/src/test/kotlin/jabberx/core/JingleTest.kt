@@ -25,6 +25,12 @@ class JingleTest {
     assertEquals(listOf("0" to "audio", "1" to "video"), Jingle.names(sdp))
   }
 
+  @Test fun signalNamesItsDeviceAndMedia() {
+    val s = CallSignal.read(parse("<proceed xmlns='${Jingle.MESSAGE}' id='7'><device xmlns='${Jingle.SEALED_DTLS}' id='42'/><description xmlns='${Jingle.RTP}' media='audio'/></proceed>"), "b@c/d", false)!!
+    assertEquals("proceed 7 42 [audio]", "${s.action} ${s.sid} ${s.device} ${s.media}")
+    assertNull(CallSignal.read(parse("<proceed xmlns='${Jingle.MESSAGE}'/>"), "b@c/d", false))
+  }
+
   @Test fun directionsDependOnTheSide() {
     val sent = Jingle.contents(OFFER.replace("a=sendrecv", "a=sendonly"), true)
     assertTrue("senders='initiator'" in sent)

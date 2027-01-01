@@ -420,9 +420,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
 
   private fun signal(message: Message): CallSignal? {
     val e = message.extensions.firstOrNull { it.namespace == Jingle.MESSAGE } as? StandardExtensionElement ?: return null
-    val media = e.getElements("description", Jingle.RTP).orEmpty().mapNotNull { it.getAttributeValue("media")?.lowercase() }
-    return CallSignal(e.elementName, e.getAttributeValue("id")?.ifEmpty { null } ?: return null, message.from?.toString().orEmpty(), media,
-      e.getFirstElement("device")?.getAttributeValue("id")?.toIntOrNull(), message.from?.equals(connection.user) == true)
+    return CallSignal.read(e, message.from?.toString().orEmpty(), message.from?.equals(connection.user) == true)
   }
 
   override fun sendCall(to: String, action: String, sid: String, media: List<String>, device: Int?, reason: String) = run("sendCall") {

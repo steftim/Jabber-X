@@ -19,7 +19,15 @@ class CallSignal(
   val device: Int? = null,
   /** Надіслав саме цей пристрій. */
   val isSelf: Boolean = false,
-)
+) {
+  companion object {
+    fun read(e: StandardExtensionElement, from: String, isSelf: Boolean): CallSignal? {
+      val media = e.getElements("description", Jingle.RTP).orEmpty().mapNotNull { it.getAttributeValue("media")?.lowercase() }
+      return CallSignal(e.elementName, e.getAttributeValue("id")?.ifEmpty { null } ?: return null, from, media,
+        e.getFirstElement("device", Jingle.SEALED_DTLS)?.getAttributeValue("id")?.toIntOrNull(), isSelf)
+    }
+  }
+}
 
 /** Запит сеансу Jingle. */
 class JingleRequest(val from: String, val action: String, val sid: String, val reason: String, val jingle: StandardExtensionElement)
@@ -263,7 +271,7 @@ internal class Calls(private val a: Account) {
     }
   }
 
-  private fun ready(call: Call, settings: String) = TdApi.CallStateReady(TdApi.CallProtocol(true, false, 0, 0, arrayOf(ENGINE)), emptyArray(), "", ByteArray(0),
+  private fun ready(call: Call, settings: String) = TdApi.CallStateReady(TdApi.CallProtocol(true, false, 0, 0, arrayOf(ENGINE)), emptyArray(), "{}", ByteArray(0),
     if (call.isVerified) arrayOf("🔒") else emptyArray(), true, false, settings)
 
   /** Розмову перевірено: відбиток її ключа підписав пристрій, якому людина довіряє. */
