@@ -64,6 +64,7 @@ import org.jivesoftware.smack.provider.ProviderManager
 import org.jivesoftware.smack.parsing.StandardExtensionElementProvider
 import org.jivesoftware.smack.xml.XmlPullParser
 import org.jxmpp.JxmppContext
+import org.minidns.dnsname.DnsName
 import java.util.Collections
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
@@ -82,7 +83,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   private val trust = Trust(credentials.certificate)
   private val tls = TlsSocket()
   @Volatile private var guard = credentials.guard
-  init { GuardedConnection.prepare(); Annotations.register(); ProviderManager.addIQProvider("services", EXTERNAL, ServicesProvider) }
+  init { GuardedConnection.prepare(); DirectTls.prepare(); Annotations.register(); ProviderManager.addIQProvider("services", EXTERNAL, ServicesProvider) }
 
   private val ownJid = JidCreate.entityBareFrom(credentials.jid)
   /** Відповіді архіву, які ще надходять: за номером запиту. */
@@ -161,7 +162,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   }
 
   private fun logIn() {
-    if (!connection.isConnected) { tls.socket = null; connection.connect() }
+    if (!connection.isConnected) { tls.reset(); connection.connect() }
     val rule = guard.rule
     connection.chooseBinding(rule)
     val binding = connection.binding
@@ -180,13 +181,14 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     }
     val method = connection.usedSaslMechansism.orEmpty()
     guard = Guard(guard.isScram || method.startsWith("SCRAM"), if (binding.isUsed) Guard.Rule.REQUIRED else if (rule == Guard.Rule.NEW) Guard.Rule.TRY else rule)
-    listener.onGuard(guard, listOfNotNull(method, tls.socket?.session?.protocol).joinToString(", "))
+    listener.onGuard(guard, listOfNotNull(method, tls.socket?.session?.protocol?.let { if (tls.isDirect) "direct $it" else it }).joinToString(", "))
   }
 
   override fun resetGuard() = run("resetGuard") { guard = Guard(rule = Guard.Rule.TRY) }
 
   private fun createConnection(): GuardedConnection {
     val jid = JidCreate.entityBareFrom(credentials.jid)
+    val domain = try { DnsName.from(jid.domain.toString()).ace } catch (_: RuntimeException) { jid.domain.toString() }
     val config = XMPPTCPConnectionConfiguration.builder()
       .setXmppDomain(jid.asDomainBareJid())
       .setUsernameAndPassword(jid.localpart.asUnescapedString(), credentials.password)
@@ -195,6 +197,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       .setCustomX509TrustManager(trust.manager(jid.domain.toString()))
       .setHostnameVerifier(trust.hostnameVerifier)
       .setSslContextFactory(tls::context)
+      .setEnabledSSLProtocols(TlsSocket.PROTOCOLS)
+      .setSocketFactory(DirectTls.Factory(domain, if (credentials.host.isEmpty()) 0 else credentials.port, trust, tls))
       .apply { for (name in Scram.PLUS_NAMES + Scram.NAMES + SASLMechanism.PLAIN) addEnabledSaslMechanism(name) }
       .setConnectTimeout(20_000)
       .setSendPresence(false)

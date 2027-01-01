@@ -1,11 +1,16 @@
 package jabberx.core
 
+import org.jivesoftware.smack.ConnectionConfiguration
 import org.jivesoftware.smack.SmackException
+import org.jivesoftware.smack.util.dns.DNSResolver
+import org.jivesoftware.smack.util.rce.RemoteConnectionEndpointLookupFailure
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.minidns.dnsname.DnsName
+import org.minidns.record.SRV
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -40,6 +45,18 @@ class GuardTest {
   }
 
   @Test fun endPointIsCertificateHash() = Trust.letsEncrypt().forEach { assertEquals(if ("384" in it.sigAlgName) 48 else 32, Binding.endPoint(it)!!.size) }
+
+  /** Записи прямого TLS стають поруч зі звичайними, а відсутність звичайних їм не заважає. */
+  @Test fun directTlsJoinsUsualServers() {
+    val records = hashMapOf("_xmpp-client._tcp.example.org" to listOf(SRV(5, 0, 5222, "xmpp.example.org")), "_xmpps-client._tcp.example.org" to listOf(SRV(1, 0, 443, "tls.example.org"), SRV(1, 0, 0, ".")))
+    val resolver = DirectTls.Resolver(object : DNSResolver(false) {
+      override fun lookupSrvRecords0(name: DnsName, failures: MutableList<RemoteConnectionEndpointLookupFailure>, mode: ConnectionConfiguration.DnssecMode) = records[name.ace.trimEnd('.')].orEmpty()
+    })
+    fun find() = resolver.lookupSrvRecords(DnsName.from("_xmpp-client._tcp.example.org"), ArrayList(), ConnectionConfiguration.DnssecMode.disabled).map { it.port }.sorted()
+    assertEquals(listOf(443, 5222), find())
+    records["_xmpp-client._tcp.example.org"] = listOf(SRV(0, 0, 0, ".")); assertEquals(listOf(443), find())
+    records.remove("_xmpps-client._tcp.example.org"); assertEquals(listOf(0), find())
+  }
 
   @Test fun guardIsRemembered() {
     for (rule in Guard.Rule.entries) for (scram in listOf(true, false)) assertEquals(Guard(scram, rule), Guard.parse(Guard(scram, rule).toString()))

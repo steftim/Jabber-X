@@ -118,6 +118,10 @@ internal class BindingTypes(val types: List<String>) : ExtensionElement {
 /** Запам'ятовує сокет TLS, якого Smack не показує. */
 internal class TlsSocket {
   @Volatile var socket: SSLSocket? = null
+  /** TLS почався ще до XMPP, і Smack про нього не знає. */
+  @Volatile var isDirect = false
+
+  fun reset() { socket = null; isDirect = false }
 
   fun context(): SSLContext {
     val real = SSLContext.getInstance("TLS") // ініціалізує Smack
@@ -144,6 +148,11 @@ internal class TlsSocket {
     override fun createSocket(host: InetAddress?, port: Int) = keep(real.createSocket(host, port))
     override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = keep(real.createSocket(address, port, localAddress, localPort))
   }
+
+  companion object {
+    /** Старіші мають відомі вади. */
+    val PROTOCOLS = arrayOf("TLSv1.3", "TLSv1.2")
+  }
 }
 
 /** З'єднання Smack, яке знає про прив'язку. */
@@ -152,6 +161,8 @@ internal class GuardedConnection(configuration: XMPPTCPConnectionConfiguration, 
     private set
 
   val mechanisms: Collection<String> get() = super.getFeature<Mechanisms>(Mechanisms.QNAME)?.mechanisms.orEmpty()
+
+  override fun isSecureConnection() = tls.isDirect || super.isSecureConnection()
 
   /** Після кожного з'єднання, перед входом. */
   fun chooseBinding(rule: Guard.Rule) {
