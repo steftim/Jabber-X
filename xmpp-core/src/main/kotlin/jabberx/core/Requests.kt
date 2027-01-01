@@ -173,6 +173,19 @@ class UpdateContactsFound(@JvmField val count: Int) : TdApi.Update() {
   companion object { const val CONSTRUCTOR = 0x6a780019 }
 }
 
+// Канали
+
+/** Створює канал: кімнату, де пишуть лише автори. Відповідь: Chat. */
+class CreateChannel(
+  @JvmField val title: String,
+  @JvmField val description: String,
+  /** Канал видно в каталозі сервера. */
+  @JvmField val isListed: Boolean,
+) : TdApi.Function<TdApi.Chat>() {
+  override fun getConstructor() = 0x6a78001d
+  override fun toString() = "CreateChannel { isListed = $isListed }"
+}
+
 // Резервна копія
 
 /**

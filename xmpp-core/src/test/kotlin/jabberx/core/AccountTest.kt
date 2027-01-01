@@ -81,7 +81,10 @@ class AccountTest {
     /** Скільки наступних запитів про кімнату лишити без відповіді. */
     var unknownRooms = 0
     override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
-      done(if (unknownRooms-- > 0) null else if ("@rooms." in room) RoomInfo("Кімната", "", true, "private" in room, false, true, "private" in room) else null)
+      done(if (unknownRooms-- > 0) null else if ("@rooms." in room) RoomInfo("Кімната", "", true, "private" in room, false, true, "private" in room, isModerated(room), 7) else null)
+    private fun isModerated(room: String) = "channel" in room || "moderated" in room
+    /** Ким ми є в каналах. */
+    var channelRank = Rank.NONE
     override fun roomService(done: (String?) -> Unit) = done("rooms.example.org")
     override fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long) {
       joins.add("$room/$nick")
@@ -91,8 +94,10 @@ class AccountTest {
         else -> {
           listener.onOccupant(room, Occupant("bob", "bob@example.org", Rank.OWNER, true))
           if ("private" !in room) listener.onOccupant(room, Occupant("хтось", "", Rank.NONE, true))
-          listener.onOccupant(room, Occupant(nick, "alice@example.org", Rank.MEMBER, true))
-          listener.onRoomJoined(room, nick, "@rooms." in room && room.substringBefore('@').length == 16)
+          val isNew = "@rooms." in room && room.substringBefore('@').removePrefix("channel-").length == 16
+          val rank = if (isNew && "channel" in room) Rank.OWNER else if (isModerated(room)) channelRank else Rank.MEMBER
+          listener.onOccupant(room, Occupant(nick, "alice@example.org", rank, rank < Rank.NONE))
+          listener.onRoomJoined(room, nick, isNew)
         }
       }
     }
@@ -939,6 +944,66 @@ class AccountTest {
     assertTrue(properties(rows(chat("new@rooms.example.org").id).first()).canBeDeletedForAllUsers)
   }
 
+  private val CHANNEL = "channel-news@rooms.example.org"
+  private fun channelOf(chatId: Long) = request(TdApi.GetSupergroup((request(TdApi.GetChat(chatId)) as TdApi.Chat).type.let { (it as TdApi.ChatTypeSupergroup).supergroupId })) as TdApi.Supergroup
+  private fun title(chatId: Long) = (rows(chatId).first().content as TdApi.MessageCustomServiceAction).text
+
+  @Test fun channelIsReadOnlyAndOpen() {
+    signInEncrypted(); val c = chat(CHANNEL); val g = channelOf(c.id)
+    assertTrue(c.id < -1_000_000_000_000L); assertTrue(g.isChannel && g.status is TdApi.ChatMemberStatusMember)
+    assertEquals(7, g.memberCount)
+    // Інтерфейс відповідає запитом на кожне оновлення, тож без змін оновлень бути не повинно
+    request(TdApi.GetSupergroupFullInfo(g.id)); val updates = seen<TdApi.UpdateSupergroupFullInfo>().size
+    assertTrue(updates > 0); request(TdApi.GetSupergroupFullInfo(g.id)); assertEquals(updates, seen<TdApi.UpdateSupergroupFullInfo>().size)
+    act(action(CHANNEL, nick = "bob", body = "новина", id = "n", number = "901"))
+    val m = rows(c.id).first()
+    assertTrue(m.isChannelPost); assertEquals(c.id, (m.senderId as TdApi.MessageSenderChat).chatId); assertEquals("", m.authorSignature)
+    assertEquals(0, (request(TdApi.GetMessageAvailableReactions(c.id, m.id, 8)) as TdApi.AvailableReactions).topReactions.size)
+    // Сповіщення каналу закриваються так само, як інші
+    assertEquals(1, seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }.addedNotifications.size)
+    val n = seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }; request(TdApi.RemoveNotificationGroup(n.notificationGroupId, Int.MAX_VALUE))
+    assertEquals(1, seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }.removedNotificationIds.size)
+    request(TdApi.Close()); open(); assertEquals(c.id, chat(CHANNEL).id)
+  }
+
+  @Test fun channelIsCreatedForAuthorsOnly() {
+    signInEncrypted()
+    val c = request(CreateChannel("Новини", "Про все", false)) as TdApi.Chat
+    val form = transport.configured.first()
+    assertEquals(listOf("1", "0", "0", "moderators"), listOf("moderatedroom", "membersonly", "publicroom", "whois").map { form["muc#roomconfig_$it"] })
+    assertEquals("You created the channel", title(c.id)); assertTrue(channelOf(c.id).status is TdApi.ChatMemberStatusCreator)
+    val info = request(TdApi.GetSupergroupFullInfo(channelOf(c.id).id)) as TdApi.SupergroupFullInfo
+    assertEquals("Про все", info.description); assertTrue(info.inviteLink!!.inviteLink.startsWith("xmpp:channel-") && info.inviteLink!!.inviteLink.endsWith("?join"))
+    sentByMe(c.id, "перша"); assertNull(transport.sealed.firstOrNull()); assertEquals("перша", transport.sent.last().third)
+    val carol = chat("carol@example.org").id
+    val rights = TdApi.ChatAdministratorRights().apply { canPostMessages = true }
+    request(TdApi.SetChatMemberStatus(c.id, TdApi.MessageSenderUser(carol), TdApi.ChatMemberStatusAdministrator(true, rights)))
+    assertEquals("carol@example.org" to Rank.MEMBER, transport.ranks.last()); assertEquals("carol@example.org", transport.invited.last())
+    assertTrue((request(TdApi.GetChatMember(c.id, TdApi.MessageSenderUser(chat("dave@example.org").id))) as TdApi.ChatMember).status is TdApi.ChatMemberStatusLeft)
+    val dave = chat("dave@example.org").id; val before = transport.ranks.size
+    request(TdApi.AddChatMember(c.id, dave, 0)); assertEquals(before, transport.ranks.size); assertEquals("dave@example.org", transport.invited.last())
+    rights.canInviteUsers = true
+    request(TdApi.SetChatMemberStatus(c.id, TdApi.MessageSenderUser(carol), TdApi.ChatMemberStatusAdministrator(true, rights)))
+    assertEquals(Rank.ADMIN, transport.ranks.last().second)
+    request(TdApi.SetChatMemberStatus(c.id, TdApi.MessageSenderUser(carol), TdApi.ChatMemberStatusMember(0)))
+    assertEquals(Rank.NONE, transport.ranks.last().second)
+  }
+
+  @Test fun foreignChannelIsRecognizedInside() {
+    signIn()
+    val c = chat("moderated@rooms.example.org")
+    assertTrue(c.type is TdApi.ChatTypeSupergroup); assertEquals("You joined the channel", title(c.id))
+    assertEquals(c.id, chat("moderated@rooms.example.org").id)
+    // Керована кімната, де голос має кожен, лишається групою
+    transport.channelRank = Rank.MEMBER
+    assertTrue(chat("moderated2@rooms.example.org").type is TdApi.ChatTypeBasicGroup)
+    // Автор каналу, створеного в JabberX, бачить канал
+    val own = chat("channel-two@rooms.example.org")
+    assertTrue((channelOf(own.id).status as TdApi.ChatMemberStatusAdministrator).rights.canPostMessages)
+    request(TdApi.LeaveChat(c.id)); assertTrue(channelOf(c.id).status is TdApi.ChatMemberStatusLeft)
+    request(TdApi.JoinChat(c.id)); assertTrue(channelOf(c.id).status is TdApi.ChatMemberStatusAdministrator)
+  }
+
   @Test fun strangerReactionCreatesNothing() {
     signIn(); updates.clear()
     act(action("mallory@example.org", reactsTo = "a", reactions = listOf("👍"))); act(action("mallory@example.org", retracts = "a"))
@@ -1373,7 +1438,7 @@ class AccountTest {
     assertEquals(setOf(room, c, d), shownIn(people)); assertEquals("Groups", list.chatFolders.last().icon.name)
     request(TdApi.DeleteChatFolder(people, null)); assertEquals(emptySet<Long>(), shownIn(people)); assertEquals(2, seen<TdApi.UpdateChatFolders>().last().chatFolders.size)
     assertTrue(request(TdApi.GetChatFolder(people)) is TdApi.Error)
-    assertEquals(listOf("Unread", "Personal"), (request(TdApi.GetRecommendedChatFolders()) as TdApi.RecommendedChatFolders).chatFolders.map { it.folder.name.text.text })
+    assertEquals(listOf("Unread", "Personal", "Channels"), (request(TdApi.GetRecommendedChatFolders()) as TdApi.RecommendedChatFolders).chatFolders.map { it.folder.name.text.text })
   }
 
   @Test fun connectsWhenOnlineComesFirst() {

@@ -192,6 +192,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
       form?.getField("muc#roominfo_description")?.firstValue.orEmpty(),
       info.containsFeature("urn:xmpp:mam:2"), info.containsFeature("muc_membersonly"), info.containsFeature("muc_passwordprotected"),
       info.containsFeature(Annotations.MODERATE), info.containsFeature("muc_nonanonymous"),
+      info.containsFeature("muc_moderated"), form?.getField("muc#roominfo_occupants")?.firstValue?.toIntOrNull() ?: 0,
     )
   }
 
@@ -199,7 +200,7 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
     val form = reply?.let { DataForm.from(it as StanzaView) }
     if (form == null) return@ask done(error ?: "The room has no settings")
     val fields = form.fields.filter { it.type != FormField.Type.fixed && it.fieldName != null }.joinToString("") { f ->
-      val list = values[f.fieldName]?.let(::listOf) ?: f.rawValues.map { it.value.toString() }
+      val list = values[f.fieldName]?.split(SEPARATOR) ?: f.rawValues.map { it.value.toString() }
       "<field var='${esc(f.fieldName)}'>${list.joinToString("") { "<value>${esc(it)}</value>" }}</field>"
     }
     ask(room, IQ.Type.set, "query", OWNER, "<x xmlns='jabber:x:data' type='submit'>$fields</x>") { _, e -> done(e) }
@@ -209,8 +210,8 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
 
   fun members(room: String, done: (Map<String, Rank>) -> Unit) {
     val found = java.util.concurrent.ConcurrentHashMap<String, Rank>()
-    val left = java.util.concurrent.atomic.AtomicInteger(3)
-    for (a in arrayOf(MUCAffiliation.owner, MUCAffiliation.admin, MUCAffiliation.member)) {
+    val left = java.util.concurrent.atomic.AtomicInteger(4)
+    for (a in arrayOf(MUCAffiliation.owner, MUCAffiliation.admin, MUCAffiliation.member, MUCAffiliation.outcast)) {
       ask(MUCAdmin().apply { addItem(MUCItem(a)) }, room, IQ.Type.get) { reply, _ ->
         (reply as? MUCAdmin)?.items?.forEach { item -> item.jid?.let { found[it.asBareJid().toString()] = rank(item.affiliation) } }
         if (left.decrementAndGet() == 0) done(found)
@@ -396,6 +397,8 @@ internal class Rooms(private val connection: XMPPTCPConnection, private val ownJ
         e.getFirstElement("password", BOOKMARKS)?.text.orEmpty(), e.getAttributeValue("autojoin").let { it == "true" || it == "1" })
     }
 
+    /** Між кількома значеннями одного поля налаштувань. */
+    const val SEPARATOR = '\u001f'
     const val MUC = "http://jabber.org/protocol/muc"
     private const val OWNER = "$MUC#owner"
     private const val ADMIN = "$MUC#admin"

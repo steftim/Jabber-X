@@ -5,7 +5,7 @@ import org.drinkless.tdlib.TdApi
 import java.security.SecureRandom
 
 /**
- * Кімнати XMPP у вигляді звичайних груп Telegram. Частина [Account], викликається в [CoreThread].
+ * Кімнати XMPP у вигляді звичайних груп Telegram, а ті, де пишуть лише автори, у вигляді каналів. Частина [Account], викликається в [CoreThread].
  *
  * Кімната пам'ятає нас лише доти, доки триває з'єднання, тому після кожного входу до неї треба приєднатися знову.
  * Список кімнат зберігається в закладках на сервері, спільних для всіх пристроїв.
@@ -28,6 +28,8 @@ internal class Groups(private val a: Account) {
     var isAsked = false
     var hasMembers = false
     var isPrivate = false
+    var isModerated = false
+    var present = 0
     /** Пропущеного немає: нові повідомлення продовжують відому частину архіву. */
     var isCaughtUp = false
     var attempts = 0
@@ -40,7 +42,7 @@ internal class Groups(private val a: Account) {
     var creation: Creation? = null
   }
 
-  private class Creation(val title: String, val invited: List<PeerRow>)
+  private class Creation(val title: String, val invited: List<PeerRow>, val description: String = "", val isListed: Boolean = false)
 
   private val live = HashMap<Long, Live>()
   private fun live(id: Long) = live.getOrPut(id, ::Live)
@@ -65,6 +67,12 @@ internal class Groups(private val a: Account) {
   private val allRights = TdApi.ChatPermissions(true, true, true, true, true, true, true, false, false, true, false, false, false, false, false, false)
   private val noRights = TdApi.ChatPermissions()
 
+  private fun isChannel(id: Long) = Store.isChannel(id)
+  /** Інтерфейс знає канал за цим номером. */
+  private fun supergroup(id: Long) = Store.CHANNELS - id
+
+  private fun say(id: Long, group: String, channel: String) = if (isChannel(id)) channel else group
+
   fun permissions(id: Long) = if (live[id]?.canSpeak == false) noRights else allRights
 
   private fun status(rank: Rank): TdApi.ChatMemberStatus = when (rank) {
@@ -76,8 +84,24 @@ internal class Groups(private val a: Account) {
     else -> TdApi.ChatMemberStatusMember(0)
   }
 
+  /** У каналі пише лише той, кого записано учасником; читачі в кімнаті не записані ніде. */
+  private fun channelStatus(id: Long, rank: Rank): TdApi.ChatMemberStatus {
+    val mine = store.room(id)!!.affiliation
+    return when (rank) {
+      Rank.OWNER -> TdApi.ChatMemberStatusCreator(false, true)
+      Rank.ADMIN -> TdApi.ChatMemberStatusAdministrator(mine == Rank.OWNER, TdApi.ChatAdministratorRights().apply {
+        canManageChat = true; canChangeInfo = true; canPostMessages = true; canInviteUsers = true; canRestrictMembers = true; canPromoteMembers = true
+        canDeleteMessages = live[id]?.hasModeration == true
+      })
+      Rank.MEMBER -> TdApi.ChatMemberStatusAdministrator(mine <= Rank.ADMIN, TdApi.ChatAdministratorRights().apply { canManageChat = true; canPostMessages = true })
+      Rank.OUTCAST -> TdApi.ChatMemberStatusBanned(0)
+      Rank.NONE -> TdApi.ChatMemberStatusMember(0)
+    }
+  }
+
   private fun myStatus(r: RoomRow) = when {
     !r.wanted -> if (r.affiliation == Rank.OUTCAST) TdApi.ChatMemberStatusBanned(0) else TdApi.ChatMemberStatusLeft()
+    isChannel(r.id) -> channelStatus(r.id, live[r.id].let { l -> if (l?.isJoined != true || r.affiliation < Rank.MEMBER) r.affiliation else if (l.canSpeak) Rank.MEMBER else Rank.NONE })
     live[r.id]?.canSpeak == false -> TdApi.ChatMemberStatusRestricted(true, 0, noRights)
     else -> status(r.affiliation)
   }
@@ -99,11 +123,71 @@ internal class Groups(private val a: Account) {
   fun group(id: Long): TdApi.BasicGroup {
     val r = store.room(id)!!
     val l = live[id]
-    val present = l?.occupants?.values.orEmpty().count { it.jid.isEmpty() || it.jid !in l!!.members }
-    return TdApi.BasicGroup(-id, maxOf(1, l?.members.orEmpty().size + present), myStatus(r), r.wanted, 0)
+    val written = l?.members.orEmpty().filterValues { it < Rank.NONE }
+    val present = l?.occupants?.values.orEmpty().count { it.jid.isEmpty() || it.jid !in written }
+    return TdApi.BasicGroup(-id, maxOf(1, written.size + present), myStatus(r), r.wanted, 0)
   }
 
-  fun announce(id: Long) = a.emit(TdApi.UpdateBasicGroup(group(id)))
+  fun channel(id: Long): TdApi.Supergroup {
+    val r = store.room(id)!!
+    return TdApi.Supergroup().apply {
+      this.id = supergroup(id)
+      status = myStatus(r)
+      memberCount = countReaders(id)
+      isChannel = true
+    }
+  }
+
+  /** Читачів, яких немає в мережі, не знає й сам сервер. */
+  private fun countReaders(id: Long) = live[id]?.let { l -> maxOf(l.present, members(id).count { it.rank != Rank.OUTCAST }) } ?: 0
+
+
+  fun announce(id: Long) = a.emit(if (isChannel(id)) TdApi.UpdateSupergroup(channel(id)) else TdApi.UpdateBasicGroup(group(id)))
+
+  private fun announceInfo(id: Long) {
+    if (isChannel(id)) requestedInfo(id) else a.emit(TdApi.UpdateBasicGroupFullInfo(-id, fullInfo(id)))
+  }
+
+  /** Що інтерфейс уже знає про канал. На кожне оновлення він питає знову, тож сповіщаємо лише про справжні зміни. */
+  private val told = HashMap<Long, List<Any?>>()
+
+  fun requestedInfo(id: Long) = channelInfo(id).also {
+    val now = listOf(store.peer(id)?.avatar, it.description, it.memberCount, it.administratorCount, it.bannedCount, it.canGetMembers)
+    if (told.put(id, now) != now) a.emit(TdApi.UpdateSupergroupFullInfo(supergroup(id), it))
+  }
+
+  fun channelInfo(id: Long) = TdApi.SupergroupFullInfo().apply {
+    val l = live[id]
+    photo = store.peer(id)?.let(a::chatPhoto)
+    description = store.room(id)!!.description
+    memberCount = countReaders(id)
+    administratorCount = l?.members.orEmpty().values.count { it < Rank.NONE }
+    bannedCount = l?.members.orEmpty().values.count { it == Rank.OUTCAST }
+    canGetMembers = store.room(id)!!.let { it.wanted && it.affiliation <= Rank.ADMIN }
+    isAllHistoryAvailable = true
+    outgoingPaidMessageStarCount = 0
+    botCommands = emptyArray()
+    inviteLink = link(id)
+  }
+
+  private fun link(id: Long) = TdApi.ChatInviteLink().apply {
+    inviteLink = "xmpp:${jid(id)}?join"; name = ""; isPrimary = true
+    creatorUserId = a.me.id
+  }
+
+  fun channelMembers(id: Long, filter: TdApi.SupergroupMembersFilter?, offset: Int, limit: Int): TdApi.ChatMembers {
+    val query = (filter as? TdApi.SupergroupMembersFilterSearch)?.query ?: (filter as? TdApi.SupergroupMembersFilterContacts)?.query ?: (filter as? TdApi.SupergroupMembersFilterBanned)?.query
+    val found = if (filter is TdApi.SupergroupMembersFilterBanned) live[id]?.members.orEmpty().filterValues { it == Rank.OUTCAST }.map { Member(a.peerFor(it.key), it.value) } else members(id).filter {
+      when (filter) {
+        is TdApi.SupergroupMembersFilterAdministrators -> it.rank < Rank.NONE
+        is TdApi.SupergroupMembersFilterContacts -> it.peer.inRoster
+        is TdApi.SupergroupMembersFilterRestricted, is TdApi.SupergroupMembersFilterBots -> false
+        else -> true
+      }
+    }
+    val matching = found.filter { query.isNullOrBlank() || a.matches(it.peer, query) }
+    return TdApi.ChatMembers(matching.size, matching.drop(maxOf(0, offset)).take(limit).map { member(id, it) }.toTypedArray())
+  }
 
   fun fullInfo(id: Long): TdApi.BasicGroupFullInfo {
     val members = members(id)
@@ -111,17 +195,18 @@ internal class Groups(private val a: Account) {
       photo = store.peer(id)?.let(a::chatPhoto)
       description = store.room(id)!!.description
       creatorUserId = members.firstOrNull { it.rank == Rank.OWNER }?.peer?.id ?: 0
-      this.members = members.map(::member).toTypedArray()
+      this.members = members.map { member(id, it) }.toTypedArray()
       botCommands = emptyArray()
+      inviteLink = link(id)
     }
   }
 
-  private fun member(m: Member) = TdApi.ChatMember(TdApi.MessageSenderUser(m.peer.id), "", 0, 0, status(m.rank))
+  private fun member(id: Long, m: Member) = TdApi.ChatMember(TdApi.MessageSenderUser(m.peer.id), "", 0, 0, if (isChannel(id)) channelStatus(id, m.rank) else status(m.rank))
 
   private fun membersChanged(id: Long) {
     announce(id)
     a.showEncryption(id)
-    a.emit(TdApi.UpdateBasicGroupFullInfo(-id, fullInfo(id)))
+    announceInfo(id)
     a.emit(TdApi.UpdateChatOnlineMemberCount(id, live[id]?.occupants?.size ?: 0))
   }
 
@@ -167,6 +252,9 @@ internal class Groups(private val a: Account) {
     val mine = if (known.isNotEmpty()) known == a.me.jid else m.nick == (l?.nick?.ifEmpty { null } ?: store.room(room)!!.nick)
     return if (mine) a.me else personFor(room, m.nick, known)
   }
+
+  /** Підпис під повідомленням каналу. */
+  fun nameOf(m: MessageRow) = if (m.outgoing) nickIn(m.chatId) ?: store.room(m.chatId)!!.nick else store.peer(m.sender)?.let(a::displayName).orEmpty()
 
   fun canSpeak(id: Long) = live[id]?.canSpeak != false
   fun canModerate(id: Long) = live[id]?.let { it.isJoined && it.hasModeration } == true && store.room(id)!!.affiliation <= Rank.ADMIN
@@ -237,6 +325,8 @@ internal class Groups(private val a: Account) {
     live(id).hasInfo = true
     live(id).hasModeration = info.canModerate
     live(id).isPrivate = info.isMembersOnly && info.showsAddresses
+    live(id).isModerated = info.isModerated
+    live(id).present = info.occupants
     Log.i(TAG, "Кімната ${jid(id)}: архів ${info.hasArchive}, модерація ${info.canModerate}, наш ранг ${store.room(id)!!.affiliation}")
     store.setRoomHasArchive(id, info.hasArchive)
     rename(id, info.name)
@@ -250,16 +340,21 @@ internal class Groups(private val a: Account) {
   }
 
   fun onJoined(room: String, nick: String, created: Boolean) {
-    val id = idOf(room) ?: return
+    val id = recast(idOf(room) ?: return, nick)
     val l = live(id)
     val creation = l.creation
     l.creation = null
     if (creation != null && created) {
       // Інші не зможуть увійти, доки ми не підтвердимо налаштування
       transport?.configureRoom(room, mapOf(
-        "muc#roomconfig_roomname" to creation.title, "muc#roomconfig_persistentroom" to "1", "muc#roomconfig_membersonly" to "1",
-        "muc#roomconfig_publicroom" to "0", "muc#roomconfig_whois" to "anyone", "muc#roomconfig_enablearchiving" to "1", "mam" to "1",
-      ), a.later { error ->
+        "muc#roomconfig_roomname" to creation.title, "muc#roomconfig_persistentroom" to "1", "muc#roomconfig_enablearchiving" to "1", "mam" to "1",
+      ) + if (isChannel(id)) mapOf(
+        // Закрита кімната дала б читачам право писати, тому непублічний канал захищає лише випадкова адреса
+        "muc#roomconfig_moderatedroom" to "1", "members_by_default" to "0", "muc#roomconfig_membersonly" to "0", "muc#roomconfig_publicroom" to if (creation.isListed) "1" else "0",
+        "muc#roomconfig_whois" to "moderators", "allow_voice_requests" to "0", "muc#roomconfig_changesubject" to "0",
+        // Читачі не бачать одне одного
+        "muc#roomconfig_presencebroadcast" to "moderator${Rooms.SEPARATOR}participant",
+      ) else mapOf("muc#roomconfig_membersonly" to "1", "muc#roomconfig_publicroom" to "0", "muc#roomconfig_whois" to "anyone"), a.later { error ->
         if (error != null) {
           transport?.leaveRoom(room, nick)
           return@later leave(id, error)
@@ -267,7 +362,8 @@ internal class Groups(private val a: Account) {
         transport?.roomInfo(room, a.later { info ->
           if (info != null) applyInfo(id, info)
           l.isAsked = true
-          a.addService(id, "You created the group")
+          a.addService(id, say(id, "You created the group", "You created the channel"))
+          if (creation.description.isNotEmpty()) setDescription(id, creation.description)
           entered(id, nick)
           creation.invited.forEach { add(id, it) {} }
         })
@@ -309,7 +405,7 @@ internal class Groups(private val a: Account) {
   }
 
   /** Чат з'являється в списку, коли його історію вже завантажено; порожній отримує перший рядок. */
-  private fun show(id: Long) = if (store.lastMessage(id) == null) a.addService(id, "You joined the group") else a.setListed(id)
+  private fun show(id: Long) = if (store.lastMessage(id) == null) a.addService(id, say(id, "You joined the group", "You joined the channel")) else a.setListed(id)
 
   private fun loadMembers(id: Long) {
     transport?.roomMembers(jid(id), a.later { members ->
@@ -332,9 +428,9 @@ internal class Groups(private val a: Account) {
     when (exit) {
       RoomExit.LOST -> retry(id)
       RoomExit.CONFLICT -> if (l.attempts++ < 5) { l.nick += "_"; join(id) } else refuse(id, "The nickname is taken")
-      RoomExit.DENIED -> refuse(id, reason.ifEmpty { "The group does not let you in" })
-      RoomExit.KICKED -> leave(id, "You were removed from the group" + if (reason.isEmpty()) "" else ": $reason")
-      RoomExit.DESTROYED -> leave(id, "The group was deleted" + if (reason.isEmpty()) "" else ": $reason")
+      RoomExit.DENIED -> refuse(id, reason.ifEmpty { say(id, "The group does not let you in", "The channel does not let you in") })
+      RoomExit.KICKED -> leave(id, say(id, "You were removed from the group", "You were removed from the channel") + if (reason.isEmpty()) "" else ": $reason")
+      RoomExit.DESTROYED -> leave(id, say(id, "The group was deleted", "The channel was deleted") + if (reason.isEmpty()) "" else ": $reason")
     }
   }
 
@@ -354,7 +450,7 @@ internal class Groups(private val a: Account) {
       announce(id)
     } else if (l.reported != error) {
       l.reported = error
-      a.addService(id, "Can’t join the group: $error")
+      a.addService(id, say(id, "Can’t join the group", "Can’t join the channel") + ": $error")
     }
     waiting.forEach { it(error) }
   }
@@ -368,7 +464,7 @@ internal class Groups(private val a: Account) {
     l.members.clear()
     store.setRoomWanted(id, false)
     if (store.room(id)!!.bookmarked) removeBookmark(id)
-    a.failPending(id, "You are not in the group")
+    a.failPending(id, say(id, "You are not in the group", "You are not in the channel"))
     if (message != null) a.addService(id, message)
     membersChanged(id)
     l.waiting.toList().also { l.waiting.clear() }.forEach { it(message ?: "Left") }
@@ -408,7 +504,7 @@ internal class Groups(private val a: Account) {
     val id = idOf(room) ?: return
     if (store.room(id)!!.description == subject) return
     store.setRoomDescription(id, subject)
-    if (live(id).isJoined) a.emit(TdApi.UpdateBasicGroupFullInfo(-id, fullInfo(id)))
+    if (live(id).isJoined) announceInfo(id)
   }
 
   fun onInvitation(room: String, from: String, reason: String, password: String) {
@@ -416,11 +512,11 @@ internal class Groups(private val a: Account) {
     if (inviter.isRoom || idOf(room)?.let { store.room(it)!!.wanted } == true) return
     if (!inviter.inRoster) {
       // Незнайомець не повинен мати змоги додати до кімнати без згоди
-      val text = "$from invites you to the group $room." + (if (reason.isEmpty()) "" else "\n$reason") + "\nTo join, add this address."
+      val text = "$from invites you to the ${if (isChannelAddress(room)) "channel" else "group"} $room." + (if (reason.isEmpty()) "" else "\n$reason") + "\nTo join, add this address."
       return a.addIncomingText(from, text)
     }
     val id = register(room, "", password)
-    a.addService(id, "${a.displayName(inviter)} added you to the group", notify = true)
+    a.addService(id, "${a.displayName(inviter)} " + say(id, "added you to the group", "added you to the channel"), notify = true)
     join(id)
   }
 
@@ -431,8 +527,41 @@ internal class Groups(private val a: Account) {
     store.setRoomWanted(id, true)
   }
 
-  private fun register(room: String, name: String, password: String = "", nick: String = ""): Long {
-    val peer = store.ensurePeer(room, Store.ROOM)
+  /** Так починаються адреси каналів, створених у JabberX: з чужою кімнатою все з'ясується аж після входу. */
+  private fun isChannelAddress(room: String) = room.startsWith("channel-")
+
+  /**
+   * Канал від групи сервер не відрізняє, і видно це лише зсередини: кімната керована, а права писати нам не дали.
+   * Самої керованості замало, бо ejabberd вмикає її всім кімнатам, даючи голос кожному.
+   */
+  private fun recast(id: Long, nick: String): Long {
+    val l = live(id)
+    val me = l.occupants[nick] ?: return id
+    if (l.creation != null || !l.isAsked || store.lastMessage(id) != null) return id
+    val shouldBeChannel = l.isModerated && (isChannelAddress(jid(id)) || me.rank == Rank.NONE && !me.canSpeak)
+    if (shouldBeChannel == isChannel(id)) return id
+    val p = store.peer(id)!!
+    val r = store.room(id)!!
+    store.setRoomWanted(id, false)
+    store.release(id)
+    val new = store.ensurePeer(p.jid, Store.ROOM, shouldBeChannel).id
+    store.createRoom(new, r.nick)
+    store.setName(new, p.name)
+    store.setAvatar(new, p.avatar)
+    store.setRoomPassword(new, r.password)
+    store.setRoomHasArchive(new, r.hasArchive)
+    store.setRoomDescription(new, r.description)
+    store.setRoomBookmarked(new, r.bookmarked)
+    store.setRoomBookmarked(id, false)
+    store.setRoomWanted(new, true)
+    live.remove(id)
+    live[new] = l
+    a.ensureChat(new)
+    return new
+  }
+
+  private fun register(room: String, name: String, password: String = "", nick: String = "", isChannel: Boolean = isChannelAddress(room)): Long {
+    val peer = store.ensurePeer(room, Store.ROOM, isChannel)
     store.createRoom(peer.id, nick.ifEmpty { Address.local(a.me.jid) })
     if (password.isNotEmpty()) store.setRoomPassword(peer.id, password)
     if (name.isNotEmpty() && peer.name.isEmpty()) store.setName(peer.id, name)
@@ -491,7 +620,7 @@ internal class Groups(private val a: Account) {
 
   private fun leaveQuietly(id: Long) {
     if (isJoined(id)) transport?.leaveRoom(jid(id), live(id).nick)
-    leave(id, "You left the group on another device")
+    leave(id, say(id, "You left the group on another device", "You left the channel on another device"))
   }
 
   // Повідомлення та архів
@@ -534,7 +663,7 @@ internal class Groups(private val a: Account) {
 
   /** Приєднується до кімнати за адресою; [done] отримує текст помилки або порожній рядок. */
   fun open(room: String, info: RoomInfo, done: (String) -> Unit) {
-    val id = register(room, info.name)
+    val id = register(room, info.name, isChannel = info.isModerated && isChannelAddress(room))
     if (isJoined(id)) return done("")
     live(id).waiting.add(done)
     join(id)
@@ -548,15 +677,21 @@ internal class Groups(private val a: Account) {
     join(id)
   }
 
-  fun create(title: String, userIds: LongArray, done: (Long, String) -> Unit) {
+  fun create(title: String, userIds: LongArray, done: (Long, String) -> Unit) =
+    create(Creation(title, userIds.toList().mapNotNull(store::peer)), "", done)
+
+  fun createChannel(q: CreateChannel, done: (Long, String) -> Unit) =
+    create(Creation(q.title.trim(), emptyList(), q.description.trim(), q.isListed), "channel-", done)
+
+  private fun create(creation: Creation, prefix: String, done: (Long, String) -> Unit) {
     if (!a.isConnected) return done(0, "No connection")
     transport?.roomService(a.later { service ->
       if (service == null) return@later done(0, "The server does not support groups")
       val random = SecureRandom()
       val name = String(CharArray(16) { "abcdefghijkmnpqrstuvwxyz23456789"[random.nextInt(32)] })
-      val id = register("$name@$service", title)
+      val id = register("$prefix$name@$service", creation.title)
       val l = live(id)
-      l.creation = Creation(title, userIds.toList().mapNotNull(store::peer))
+      l.creation = creation
       l.waiting.add { error -> done(id, error) }
       join(id)
     })
@@ -565,6 +700,11 @@ internal class Groups(private val a: Account) {
   fun add(id: Long, peer: PeerRow, done: (String?) -> Unit) {
     if (peer.kind != Store.PERSON) return done("The address of this person is hidden")
     val room = jid(id)
+    if (isChannel(id)) {
+      // Записаний учасником отримав би право писати
+      transport?.invite(room, peer.jid, store.room(id)!!.password)
+      return done(null)
+    }
     transport?.setRank(room, peer.jid, Rank.MEMBER, a.later { error ->
       // У відкритій кімнаті запросити може кожен, навіть якщо записати учасником не дозволено
       transport?.invite(room, peer.jid, store.room(id)!!.password)
@@ -581,8 +721,9 @@ internal class Groups(private val a: Account) {
     }
     val rank = when (status) {
       is TdApi.ChatMemberStatusCreator -> Rank.OWNER
-      is TdApi.ChatMemberStatusAdministrator -> Rank.ADMIN
-      is TdApi.ChatMemberStatusMember -> Rank.MEMBER
+      // Автор каналу лише пише; кожне інше право вже робить його керівником
+      is TdApi.ChatMemberStatusAdministrator -> if (isChannel(id) && !status.rights.let { it.canChangeInfo || it.canInviteUsers || it.canRestrictMembers || it.canPromoteMembers || it.canDeleteMessages }) Rank.MEMBER else Rank.ADMIN
+      is TdApi.ChatMemberStatusMember -> if (isChannel(id)) Rank.NONE else Rank.MEMBER
       is TdApi.ChatMemberStatusBanned -> Rank.OUTCAST
       is TdApi.ChatMemberStatusLeft -> Rank.NONE
       else -> return done("Not supported")
@@ -591,13 +732,18 @@ internal class Groups(private val a: Account) {
     val peer = store.peer(memberId) ?: return done("Not found")
     val nicks = l.occupants.values.filter { if (peer.kind == Store.OCCUPANT) it.nick == peer.nick else it.jid == peer.jid }.map { it.nick }
     val room = jid(id)
-    val finish = a.later<String?> { error -> if (error == null) loadMembers(id); done(error) }
+    val finish = a.later<String?> { error ->
+      // Призначений автором міг про канал ще й не чути
+      if (error == null && isChannel(id) && rank < Rank.NONE && nicks.isEmpty() && live(id).members[peer.jid].let { it == null || it >= Rank.NONE }) transport?.invite(room, peer.jid, store.room(id)!!.password)
+      if (error == null) loadMembers(id)
+      done(error)
+    }
     if (peer.kind == Store.OCCUPANT) {
       if (rank < Rank.NONE || nicks.isEmpty()) return finish("The address of this person is hidden")
       return transport?.kick(room, nicks.first(), finish) ?: Unit
     }
     transport?.setRank(room, peer.jid, rank, a.later { error ->
-      if (error != null || rank != Rank.NONE || nicks.isEmpty()) return@later finish(error)
+      if (error != null || status !is TdApi.ChatMemberStatusLeft || nicks.isEmpty()) return@later finish(error)
       // Закрита кімната виганяє сама, і тоді друга вимога нічого не означає
       transport?.kick(room, nicks.first()) { finish(null) }
     })
@@ -624,7 +770,10 @@ internal class Groups(private val a: Account) {
 
   fun member(id: Long, userId: Long): TdApi.ChatMember? {
     if (userId == a.me.id) return TdApi.ChatMember(TdApi.MessageSenderUser(userId), "", 0, 0, myStatus(store.room(id)!!))
-    return members(id).firstOrNull { it.peer.id == userId }?.let(::member)
+    val person = store.peer(userId) ?: return null
+    // Того, кого немає, інтерфейс теж питає: перед запрошенням, призначенням чи блокуванням
+    return member(id, members(id).firstOrNull { it.peer.id == userId } ?: if (live[id]?.members?.get(person.jid) == Rank.OUTCAST) Member(person, Rank.OUTCAST)
+      else return TdApi.ChatMember(TdApi.MessageSenderUser(userId), "", 0, 0, TdApi.ChatMemberStatusLeft()))
   }
 
   /**
@@ -659,14 +808,16 @@ internal class Groups(private val a: Account) {
       // Так питає лише вибір автора під час пошуку повідомлень
       val present = members(id)
       val authors = (present + absent(id, present)).filter { a.matches(it.peer, query) }
-      return TdApi.ChatMembers(authors.size, authors.take(limit).map(::member).toTypedArray())
+      return TdApi.ChatMembers(authors.size, authors.take(limit).map { member(id, it) }.toTypedArray())
     }
     val found = members(id).filter {
-      (filter !is TdApi.ChatMembersFilterAdministrators || it.rank < Rank.MEMBER) && a.matches(it.peer, query)
+      (filter !is TdApi.ChatMembersFilterAdministrators || isLeading(id, it)) && a.matches(it.peer, query)
     }
-    return TdApi.ChatMembers(found.size, found.take(limit).map(::member).toTypedArray())
+    return TdApi.ChatMembers(found.size, found.take(limit).map { member(id, it) }.toTypedArray())
   }
 
-  fun administrators(id: Long) = TdApi.ChatAdministrators(members(id).filter { it.rank < Rank.MEMBER }
+  private fun isLeading(id: Long, m: Member) = m.rank < if (isChannel(id)) Rank.NONE else Rank.MEMBER
+
+  fun administrators(id: Long) = TdApi.ChatAdministrators(members(id).filter { isLeading(id, it) }
     .map { TdApi.ChatAdministrator(it.peer.id, "", it.rank == Rank.OWNER, it.rank == Rank.ADMIN) }.toTypedArray())
 }

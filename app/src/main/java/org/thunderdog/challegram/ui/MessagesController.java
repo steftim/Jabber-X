@@ -4123,7 +4123,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
       if (stackSize == 4 && stackItemAt(2) instanceof CreateGroupController) {
         destroyStackItemAt(2);
         destroyStackItemAt(1);
-      } else if (stackSize == 3 && stackItemAt(1) instanceof CreateGroupController) {
+      } else if (stackSize == 3 && (stackItemAt(1) instanceof CreateGroupController || stackItemAt(1) instanceof CreateChannelController)) {
         destroyStackItemAt(1);
       }
       destroyStackItemById(R.id.controller_call);

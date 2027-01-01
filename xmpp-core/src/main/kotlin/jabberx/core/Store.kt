@@ -23,6 +23,7 @@ class PeerRow(
   val avatar: String,
 ) {
   val isRoom get() = kind == Store.ROOM
+  val isChannel get() = Store.isChannel(id)
 }
 
 class RoomRow(
@@ -254,18 +255,23 @@ class Store(private val file: File) {
   fun peer(jid: String) = one("SELECT $PEER FROM peers WHERE jid=?", jid, map = ::peerOf)
 
   /** Номер для адреси; створюється один раз і більше не змінюється. */
-  fun ensurePeer(jid: String, kind: Int = PERSON): PeerRow {
+  fun ensurePeer(jid: String, kind: Int = PERSON, isChannel: Boolean = false): PeerRow {
     peer(jid)?.let {
       if (kind != ROOM || it.isRoom) return it
       // Адресу вважали людиною, доки сервер не повідомив, що це кімната
-      run("UPDATE peers SET jid=jid||' ' WHERE id=?", it.id)
-      run("UPDATE chats SET listed=0 WHERE id=?", it.id)
+      release(it.id)
     }
-    val last = one("SELECT MAX(CASE WHEN id>0 THEN id ELSE $PEOPLE-id END) FROM peers") { if (it.isNull(0)) 0L else it.getLong(0) } ?: 0L
+    val last = one("SELECT MAX(CASE WHEN id>0 THEN id WHEN id<$CHANNELS THEN ${PEOPLE + CHANNELS}-id ELSE $PEOPLE-id END) FROM peers") { if (it.isNull(0)) 0L else it.getLong(0) } ?: 0L
     val next = if (last == 0L) firstPeerId(jid) else last + 1
-    val id = if (kind == ROOM) PEOPLE - next else next
+    val id = if (isChannel) PEOPLE + CHANNELS - next else if (kind == ROOM) PEOPLE - next else next
     run("INSERT INTO peers(id,jid,kind) VALUES(?,?,?)", id, jid, kind)
     return peer(id)!!
+  }
+
+  /** Адреса отримає новий номер: вид чату визначається номером, а він не змінюється. */
+  fun release(id: Long) {
+    run("UPDATE peers SET jid=jid||' ' WHERE id=?", id)
+    run("UPDATE chats SET listed=0 WHERE id=?", id)
   }
 
   fun setName(id: Long, name: String) = run("UPDATE peers SET name=? WHERE id=?", name, id)
@@ -717,6 +723,11 @@ class Store(private val file: File) {
 
     /** Номери людей лежать вище за цю межу, а кімнати мають від'ємні: так інтерфейс розрізняє особисті чати й групи. */
     const val PEOPLE = 1L shl 39
+    /** Номери каналів менші за це число, як того чекає інтерфейс. */
+    const val CHANNELS = -1_000_000_000_000L
+    fun isChannel(id: Long) = id < CHANNELS
+    /** Порядковий номер, однаковий для людей, груп і каналів. */
+    fun number(id: Long) = if (id > 0) id else if (isChannel(id)) PEOPLE + CHANNELS - id else PEOPLE - id
 
     private const val PEER = "id,jid,name,in_roster,subscribed,asks,last_seen,kind,nick,avatar"
     private const val ROOM_COLUMNS = "id,nick,password,wanted,bookmarked,affiliation,description,archive_last,has_archive"

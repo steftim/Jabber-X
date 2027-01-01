@@ -39,6 +39,7 @@ internal class Folders(private val a: Account) {
     c.id in f.excludedChatIds -> false
     f.excludeMuted && a.isMuted(c) -> false
     f.excludeRead && c.unread == 0 && !c.markedUnread -> false
+    peer.isChannel -> f.includeChannels
     peer.isRoom -> f.includeGroups
     peer.inRoster || peer.id == a.me.id -> f.includeContacts
     else -> f.includeNonContacts
@@ -168,9 +169,10 @@ internal class Folders(private val a: Account) {
     fun folder(name: String, describe: String, how: TdApi.ChatFolder.() -> Unit) =
       TdApi.RecommendedChatFolder(empty(CoreTexts.show(name)).apply(how).also { it.icon = TdApi.ChatFolderIcon(defaultIcon(it)) }, CoreTexts.show(describe))
     val all = listOf(
-      folder("Unread", "New messages from all chats.") { includeContacts = true; includeNonContacts = true; includeGroups = true; excludeRead = true },
+      folder("Unread", "New messages from all chats.") { includeContacts = true; includeNonContacts = true; includeGroups = true; includeChannels = true; excludeRead = true },
       folder("Personal", "Only messages from people.") { includeContacts = true; includeNonContacts = true },
       folder("Groups", "Only messages from groups.") { includeGroups = true },
+      folder("Channels", "Only messages from channels.") { includeChannels = true },
     )
     return TdApi.RecommendedChatFolders(all.filter { r -> folders.values.none { filters(it) == filters(r.folder) } }.toTypedArray())
   }
@@ -197,7 +199,7 @@ internal class Folders(private val a: Account) {
     private operator fun LongArray.minus(id: Long) = filter { it != id }.toLongArray()
     private fun nameOf(text: String) = TdApi.ChatFolderName(TdApi.FormattedText(text, emptyArray()), false)
     private fun empty(name: String) = TdApi.ChatFolder(nameOf(name), null, -1, false, LongArray(0), LongArray(0), LongArray(0), false, false, false, false, false, false, false, false)
-    private fun filters(f: TdApi.ChatFolder) = listOf(f.excludeMuted, f.excludeRead, f.includeContacts, f.includeNonContacts, f.includeGroups)
+    private fun filters(f: TdApi.ChatFolder) = listOf(f.excludeMuted, f.excludeRead, f.includeContacts, f.includeNonContacts, f.includeGroups, f.includeChannels)
 
     /** Значок папки, для якої людина нічого не вибрала. */
     fun defaultIcon(f: TdApi.ChatFolder): String {
@@ -206,6 +208,7 @@ internal class Folders(private val a: Account) {
         f.pinnedChatIds.isNotEmpty() || f.includedChatIds.isNotEmpty() || f.excludedChatIds.isNotEmpty() -> "Custom"
         people && f.includeGroups -> if (f.excludeRead) "Unread" else if (f.excludeMuted) "Unmuted" else "Custom"
         people -> "Private"
+        f.includeChannels && !f.includeGroups -> "Channels"
         f.includeGroups -> "Groups"
         else -> "Custom"
       }
@@ -215,7 +218,7 @@ internal class Folders(private val a: Account) {
       put("name", f.name?.text?.text.orEmpty()); put("icon", f.icon?.name.orEmpty()); put("color", f.colorId)
       put("pinned", JSONArray(f.pinnedChatIds.toList())); put("included", JSONArray(f.includedChatIds.toList())); put("excluded", JSONArray(f.excludedChatIds.toList()))
       put("noMuted", f.excludeMuted); put("noRead", f.excludeRead)
-      put("contacts", f.includeContacts); put("strangers", f.includeNonContacts); put("groups", f.includeGroups)
+      put("contacts", f.includeContacts); put("strangers", f.includeNonContacts); put("groups", f.includeGroups); put("channels", f.includeChannels)
     }
 
     private fun fromJson(o: JSONObject): TdApi.ChatFolder {
@@ -226,6 +229,7 @@ internal class Folders(private val a: Account) {
         pinnedChatIds = ids("pinned"); includedChatIds = ids("included"); excludedChatIds = ids("excluded")
         excludeMuted = o.getBoolean("noMuted"); excludeRead = o.getBoolean("noRead")
         includeContacts = o.getBoolean("contacts"); includeNonContacts = o.getBoolean("strangers"); includeGroups = o.getBoolean("groups")
+        includeChannels = o.optBoolean("channels")
       }
     }
   }

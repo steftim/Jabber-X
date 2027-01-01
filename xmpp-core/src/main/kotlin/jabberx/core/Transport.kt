@@ -124,7 +124,11 @@ class Occupant(val nick: String, val jid: String, val rank: Rank, val canSpeak: 
 
 class RoomInfo(val name: String, val description: String, val hasArchive: Boolean, val isMembersOnly: Boolean, val hasPassword: Boolean, val canModerate: Boolean = false,
   /** Адреси учасників видно всім. */
-  val showsAddresses: Boolean = false)
+  val showsAddresses: Boolean = false,
+  /** Писати можуть не всі. */
+  val isModerated: Boolean = false,
+  /** Скільки людей зараз у кімнаті. */
+  val occupants: Int = 0)
 
 data class Bookmark(val room: String, val name: String, val nick: String, val password: String, val autojoin: Boolean)
 

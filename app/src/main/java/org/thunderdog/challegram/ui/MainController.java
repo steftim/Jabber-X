@@ -233,21 +233,26 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       ColorId.circleButtonActiveIcon,
       new int[]{
         R.id.btn_float_compose,
+        R.id.btn_float_newChannel,
         R.id.btn_float_newGroup,
         R.id.btn_float_newChat
       }, new int[]{
         R.drawable.baseline_create_24,
+        R.drawable.baseline_bullhorn_24,
         R.drawable.baseline_group_24,
         R.drawable.baseline_person_24
       }, new int[]{
         ColorId.circleButtonRegular,
+        ColorId.circleButtonNewChannel,
         ColorId.circleButtonNewGroup,
         ColorId.circleButtonNewChat
       }, new int[] {
         ColorId.circleButtonRegularIcon,
+        ColorId.circleButtonNewChannelIcon,
         ColorId.circleButtonNewGroupIcon,
         ColorId.circleButtonNewChatIcon
       }, new int[]{
+        R.string.NewChannel,
         R.string.NewGroup,
         R.string.NewChat
       }, false);

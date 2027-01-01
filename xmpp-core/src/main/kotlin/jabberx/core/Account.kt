@@ -422,7 +422,7 @@ class Account(
     val last = store.lastMessage(c.id)
     return TdApi.Chat().apply {
       id = c.id
-      type = if (peer.isRoom) TdApi.ChatTypeBasicGroup(-c.id) else TdApi.ChatTypePrivate(c.id)
+      type = if (peer.isChannel) TdApi.ChatTypeSupergroup(Store.CHANNELS - c.id, true) else if (peer.isRoom) TdApi.ChatTypeBasicGroup(-c.id) else TdApi.ChatTypePrivate(c.id)
       photo = photoInfo(peer)
       title = displayName(peer)
       accentColorId = Math.floorMod(c.id, 7L).toInt()
@@ -507,7 +507,9 @@ class Account(
   private fun message(m: MessageRow) = TdApi.Message().apply {
     id = m.id
     chatId = m.chatId
+    isChannelPost = Store.isChannel(m.chatId)
     senderId = when {
+      isChannelPost -> TdApi.MessageSenderChat(m.chatId)
       m.outgoing -> TdApi.MessageSenderUser(me.id)
       m.sender != 0L -> TdApi.MessageSenderUser(m.sender)
       m.chatId < 0 -> TdApi.MessageSenderChat(m.chatId)
@@ -1594,7 +1596,7 @@ class Account(
     useDefaultDisableMentionNotifications = true
   }
 
-  private fun scopeOf(chatId: Long) = if (chatId < 0) GROUP_SCOPE else PRIVATE_SCOPE
+  private fun scopeOf(chatId: Long) = if (Store.isChannel(chatId)) CHANNEL_SCOPE else if (chatId < 0) GROUP_SCOPE else PRIVATE_SCOPE
 
   internal fun isMuted(c: ChatRow) =
     if (c.useDefaultMute) scopeSettings(scopeOf(c.id)).muteFor > 0 else muteFor(c.muteUntil) > 0
@@ -1602,10 +1604,11 @@ class Account(
   private fun showsPreview(chatId: Long) =
     store.chat(chatId)?.takeIf { !it.useDefaultPreview }?.showPreview ?: scopeSettings(scopeOf(chatId)).showPreview
 
-  private fun groupId(chatId: Long) = (Math.abs(chatId) and 0xfffff).toInt()
+  private fun groupId(chatId: Long) = (Store.number(chatId) and 0xfffff).toInt()
   private fun chatOfGroup(groupId: Int): Long {
     val person = (me.id and 0xfffffL.inv()) or groupId.toLong()
-    return if (store.peer(person) != null) person else Store.PEOPLE - person
+    val room = Store.PEOPLE - person
+    return if (store.peer(person) != null) person else if (store.peer(room) != null) room else room + Store.CHANNELS
   }
 
   private fun notification(m: MessageRow) = TdApi.Notification(
@@ -1673,6 +1676,8 @@ class Account(
       is TdApi.CreateNewBasicGroupChat -> groups.create(q.title.trim(), q.userIds) { id, error ->
         reply(if (error.isEmpty()) TdApi.CreatedBasicGroupChat(id, TdApi.FailedToAddMembers(emptyArray())) else invalid(error))
       }
+      is CreateChannel -> groups.createChannel(q) { id, error -> reply(if (error.isEmpty()) chat(store.chat(id)!!) else invalid(error)) }
+      is TdApi.JoinChat -> groups.rejoin(room(q.chatId) ?: return true) { error -> reply(if (error.isEmpty()) TdApi.ChatJoinResultSuccess(q.chatId) else invalid(error)) }
       // Так інтерфейс повертається до групи, з якої вийшли
       is TdApi.AddChatMember -> if (q.userId == me.id) groups.rejoin(room(q.chatId) ?: return true) { error ->
         reply(if (error.isEmpty()) TdApi.FailedToAddMembers(emptyArray()) else invalid(error))
@@ -1828,6 +1833,10 @@ class Account(
       groups.fullInfo(-q.basicGroupId)
     }
     is TdApi.CreateBasicGroupChat -> store.chat(-q.basicGroupId)?.let(::chat) ?: notFound
+    is TdApi.GetSupergroup -> withChannel(q.supergroupId, groups::channel)
+    is TdApi.GetSupergroupFullInfo -> withChannel(q.supergroupId, groups::requestedInfo)
+    is TdApi.GetSupergroupMembers -> withChannel(q.supergroupId) { groups.channelMembers(it, q.filter, q.offset, q.limit.coerceIn(1, 200)) }
+    is TdApi.CreateSupergroupChat -> store.chat(Store.CHANNELS - q.supergroupId)?.let(::chat) ?: notFound
     is TdApi.GetChatMember -> if (store.room(q.chatId) == null) notFound else (q.memberId as? TdApi.MessageSenderUser)?.let { groups.member(q.chatId, it.userId) } ?: notFound
     is TdApi.SearchChatMembers -> if (store.room(q.chatId) == null) notFound else groups.search(q.chatId, q.query.orEmpty(), q.filter, q.limit.coerceIn(1, 200))
     is TdApi.GetChatAdministrators -> if (store.room(q.chatId) == null) notFound else groups.administrators(q.chatId)
@@ -1910,12 +1919,12 @@ class Account(
     is TdApi.SetMessageReactions -> react(q.chatId, q.messageId) { q.reactionTypes.filterIsInstance<TdApi.ReactionTypeEmoji>().map { it.emoji } }
     is TdApi.SendMessage -> when {
       store.peer(q.chatId) == null -> notFound
-      store.room(q.chatId)?.wanted == false -> invalid("You are not in the group")
+      store.room(q.chatId)?.wanted == false -> invalid(if (Store.isChannel(q.chatId)) "You are not in the channel" else "You are not in the group")
       else -> send(q.chatId, q.inputMessageContent, changes.makeReply(q.chatId, q.replyTo)) ?: invalid("This message can’t be sent")
     }
     is TdApi.SendMessageAlbum -> when {
       store.peer(q.chatId) == null -> notFound
-      store.room(q.chatId)?.wanted == false -> invalid("You are not in the group")
+      store.room(q.chatId)?.wanted == false -> invalid(if (Store.isChannel(q.chatId)) "You are not in the channel" else "You are not in the group")
       else -> changes.makeReply(q.chatId, q.replyTo).let { reply -> q.inputMessageContents.mapIndexed { i, c -> send(q.chatId, c, reply.takeIf { i == 0 }) } }.let { TdApi.Messages(it.size, it.toTypedArray()) }
     }
     is TdApi.ResendMessages -> {
@@ -1996,6 +2005,9 @@ class Account(
     is TdApi.GetChatPinnedMessage -> notFound
     else -> null
   }
+
+  private inline fun withChannel(supergroupId: Long, action: (Long) -> TdApi.Object) =
+    (Store.CHANNELS - supergroupId).let { if (store.room(it) == null) notFound else action(it) }
 
   private inline fun withChat(id: Long, action: (ChatRow) -> Unit): TdApi.Object {
     val c = store.chat(id) ?: return notFound
@@ -2133,6 +2145,7 @@ class Account(
     /** Більше не дозволяє типове обмеження станзи: знімок ще кодується в base64. */
     private const val AVATAR_BYTES = 70_000
     private const val AVATAR_SIZE = 480
-    private val SCOPES = arrayOf(PRIVATE_SCOPE, GROUP_SCOPE, TdApi.NotificationSettingsScopeChannelChats())
+    private val CHANNEL_SCOPE = TdApi.NotificationSettingsScopeChannelChats()
+    private val SCOPES = arrayOf(PRIVATE_SCOPE, GROUP_SCOPE, CHANNEL_SCOPE)
   }
 }

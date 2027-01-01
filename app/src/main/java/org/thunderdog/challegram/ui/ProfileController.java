@@ -3160,13 +3160,11 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       addedCount++;
     }*/
 
-    if (!isPublic && tdlib.canCreateInviteLink(chat)) {
-      if (addedCount > 0) {
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-      }
-      items.add(newInviteLinkItem());
-      addedCount++;
+    if (addedCount > 0) {
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
     }
+    items.add(newInviteLinkItem());
+    addedCount++;
 
     if (addedCount > 0) {
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
@@ -5074,7 +5072,6 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     TdApi.ChatInviteLink link = getInviteLink();
 
     if (link == null) {
-      openInviteLink();
       return;
     }
 
@@ -5082,11 +5079,6 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     IntList icons = new IntList(5);
     IntList ids = new IntList(5);
     IntList colors = new IntList(5);
-
-    ids.append(R.id.btn_manageInviteLinks);
-    strings.append(R.string.InviteLinkManage);
-    icons.append(R.drawable.baseline_add_link_24);
-    colors.append(OptionColor.NORMAL);
 
     if (chat.pendingJoinRequests != null && chat.pendingJoinRequests.totalCount > 0) {
       ids.append(R.id.btn_manageJoinRequests);
@@ -5105,14 +5097,7 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     icons.append(R.drawable.baseline_forward_24);
     colors.append(OptionColor.NORMAL);
 
-    icons.append(R.drawable.baseline_link_off_24);
-    ids.append(R.id.btn_revokeLink);
-    strings.append(R.string.RevokeLink);
-    colors.append(OptionColor.RED);
-
-    CharSequence info = TD.makeClickable(Lang.getString(R.string.CreatedByXOnDate, ((target, argStart, argEnd, spanIndex, needFakeBold) -> spanIndex == 0 ? Lang.newUserSpan(new TdlibContext(context, tdlib), link.creatorUserId) : null), tdlib.cache().userName(link.creatorUserId), Lang.getRelativeTimestamp(link.date, TimeUnit.SECONDS)));
-    Lang.SpanCreator firstBoldCreator = (target, argStart, argEnd, spanIndex, needFakeBold) -> spanIndex == 0 ? Lang.newBoldSpan(needFakeBold) : null;
-    showOptions(Lang.getString(R.string.format_nameAndStatus, firstBoldCreator, link.inviteLink, info), ids.get(), strings.get(), colors.get(), icons.get(), (itemView, id) -> {
+    showOptions(link.inviteLink, ids.get(), strings.get(), colors.get(), icons.get(), (itemView, id) -> {
       if (id == R.id.btn_copyLink) {
         UI.copyText(link.inviteLink, R.string.CopiedLink);
       } else if (id == R.id.btn_manageJoinRequests) {

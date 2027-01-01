@@ -55,6 +55,7 @@ import org.thunderdog.challegram.v.EditText;
 import org.thunderdog.challegram.widget.EmojiEditText;
 import org.thunderdog.challegram.widget.NoScrollTextView;
 
+import jabberx.core.CreateChannel;
 import me.vkryl.android.text.CodePointCountFilter;
 import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.StringUtils;
@@ -272,6 +273,20 @@ public class CreateChannelController extends ViewController<String[]> implements
     String title = getTitle();
     if (StringUtils.isEmptyOrBlank(title))
       return;
+    showOptions(Lang.getString(R.string.XmppChannelKind),
+      new int[] {R.id.btn_channelByLink, R.id.btn_channelListed},
+      new String[] {Lang.getString(R.string.XmppChannelByLink), Lang.getString(R.string.XmppChannelListed)}, null,
+      new int[] {R.drawable.baseline_link_24, R.drawable.baseline_public_24},
+      (v, id) -> {
+        createChannel(title, id == R.id.btn_channelListed);
+        return true;
+      });
+  }
+
+  private void createChannel (String title, boolean isListed) {
+    if (isCreating) {
+      return;
+    }
     String desc = getDescription();
 
     toggleCreating();
@@ -280,7 +295,7 @@ public class CreateChannelController extends ViewController<String[]> implements
 
     UI.showProgress(Lang.getString(R.string.ProgressCreateChannel), null, 300L);
 
-    tdlib.send(new TdApi.CreateNewSupergroupChat(title, false, true, desc, null, 0, false), (remoteChat, error) -> {
+    tdlib.send(new CreateChannel(title, desc, isListed), (remoteChat, error) -> {
       UI.hideProgress();
       if (error != null) {
         UI.showError(error);
@@ -304,9 +319,7 @@ public class CreateChannelController extends ViewController<String[]> implements
     toggleCreating();
 
     if (chat != null) {
-      CreateChannelLinkController c = new CreateChannelLinkController(context, tdlib);
-      c.setArguments(new CreateChannelLinkController.Args(chat, currentImageFile));
-      navigateTo(c);
+      tdlib.ui().openChat(this, chat.id, null);
     }
   }
 

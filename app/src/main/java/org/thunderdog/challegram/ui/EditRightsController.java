@@ -182,6 +182,11 @@ public class EditRightsController extends EditBaseController<EditRightsControlle
     boolean isGroupChat = ChatId.isBasicGroup(args.chatId) || tdlib.isSupergroup(args.chatId);
 
     TdApi.ChatAdministratorRights rights;
+    if (!isGroupChat) {
+      rights = new TdApi.ChatAdministratorRights();
+      rights.canManageChat = rights.canPostMessages = true;
+      return new TdApi.ChatMemberStatusAdministrator(true, rights);
+    }
     if (args.myStatus.getConstructor() == TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR) {
       TdApi.ChatMemberStatusAdministrator me = (TdApi.ChatMemberStatusAdministrator) args.myStatus;
       rights = Td.copyOf(me.rights);
@@ -867,6 +872,9 @@ public class EditRightsController extends EditBaseController<EditRightsControlle
         int i = indexOfViewByRightId(RightId.ADD_NEW_ADMINS);
         value = i != -1 && adapter.getItems().get(i).getBoolValue();
       }
+      if (tdlib.isChannel(args.chatId)) {
+        return value ? R.string.XmppXIsManager : R.string.XmppXIsAuthor;
+      }
       return value ? R.string.XCanAssignAdmins : R.string.XCannotAssignAdmins;
     }
   }
@@ -1053,14 +1061,8 @@ public class EditRightsController extends EditBaseController<EditRightsControlle
         rightIdOptions.add(new RightOption(RightId.MANAGE_OR_CREATE_TOPICS));
       }
     } else /*args.mode == MODE_ADMIN_PROMOTION*/ if (isChannel) {
-      rightIdOptions.add(new RightOption(RightId.CHANGE_CHAT_INFO));
-      rightIdOptions.add(new RightOption(R.string.RightMessages, MANAGE_CHANNEL_POSTS_IDS));
-      rightIdOptions.add(new RightOption(RightId.INVITE_USERS));
-      rightIdOptions.add(new RightOption(RightId.MANAGE_VIDEO_CHATS));
-      rightIdOptions.add(new RightOption(RightId.SEND_WELCOME_MESSAGES));
-      rightIdOptions.add(new RightOption(RightId.MANAGE_DIRECT_MESSAGES));
+      // An XMPP room has two kinds of writers: authors and managers; the latter can do everything
       rightIdOptions.add(new RightOption(RightId.ADD_NEW_ADMINS));
-      rightIdOptions.add(new RightOption(R.string.RightStories, MANAGE_STORIES_RIGHT_IDS));
     } else {
       rightIdOptions.add(new RightOption(RightId.CHANGE_CHAT_INFO));
       rightIdOptions.add(new RightOption(RightId.DELETE_MESSAGES));
@@ -1445,6 +1447,9 @@ public class EditRightsController extends EditBaseController<EditRightsControlle
       }
       case RightId.ADD_NEW_ADMINS:
         targetAdmin.rights.canPromoteMembers = newValue;
+        if (tdlib.isChannel(getArgumentsStrict().chatId)) {
+          targetAdmin.rights.canChangeInfo = targetAdmin.rights.canDeleteMessages = targetAdmin.rights.canInviteUsers = targetAdmin.rights.canRestrictMembers = newValue;
+        }
         updateDescriptionHint();
         break;
       case RightId.BAN_USERS:
@@ -1680,7 +1685,7 @@ public class EditRightsController extends EditBaseController<EditRightsControlle
       case RightId.PIN_MESSAGES:
         return R.string.RightPinMessages;
       case RightId.ADD_NEW_ADMINS:
-        return R.string.RightAddNewAdmins;
+        return isChannel ? R.string.XmppManageChannel : R.string.RightAddNewAdmins;
       case RightId.EDIT_MESSAGES:
         return R.string.RightEditMessages;
       case RightId.MANAGE_VIDEO_CHATS:

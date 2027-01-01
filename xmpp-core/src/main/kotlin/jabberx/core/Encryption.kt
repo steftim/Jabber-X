@@ -40,7 +40,7 @@ internal abstract class Encryption(protected val a: Account) {
   /** Усе пропущене прочитано. */
   open fun settle() {}
 
-  protected fun isNeverEncrypted(peer: PeerRow) = peer.id == a.me.id || peer.kind == Store.OCCUPANT
+  protected fun isNeverEncrypted(peer: PeerRow) = peer.id == a.me.id || peer.kind == Store.OCCUPANT || peer.isChannel
   protected fun nameOf(jid: String) = store.peer(jid)?.let(a::displayName) ?: jid
   /** Хто читатиме повідомлення, крім нас. null: кімната відкрита або ховає адреси. */
   protected fun readers(peer: PeerRow): List<String>? = if (peer.isRoom) a.groups.readers(peer.id) else listOf(peer.jid)

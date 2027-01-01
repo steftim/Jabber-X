@@ -79,3 +79,14 @@ Groups|Групи
 Only messages from groups.|Лише повідомлення з груп.
 The XMPP server does not support push notifications (XEP-0357).|Сервер XMPP не підтримує push-сповіщень (XEP-0357).
 The XMPP server has no push gateway.|Сервер XMPP не має push-шлюзу.
+You joined the channel|Ви підписалися на канал
+You created the channel|Ви створили канал
+You were removed from the channel|Вас вилучили з каналу
+You were removed from the channel: %s|Вас вилучили з каналу: %s
+The channel was deleted|Канал видалено
+The channel was deleted: %s|Канал видалено: %s
+You left the channel on another device|Ви відписалися від каналу на іншому пристрої
+Can’t join the channel: %s|Не вдалося підписатися на канал: %s
+The channel does not let you in|Канал вас не впускає
+You are not in the channel|Ви не підписані на цей канал
+Only messages from channels.|Лише повідомлення з каналів.
