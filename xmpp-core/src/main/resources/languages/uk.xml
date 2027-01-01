@@ -2432,4 +2432,5 @@
   <string name="RemoveFromDownloads">Прибрати зі списку</string>
   <string name="ClearDownloads">Очистити список</string>
   <string name="ClearDownloadsHint">Самі файли залишаться на пристрої.</string>
+  <string name="UnlockToAct">Нічого не зроблено: спершу розблокуйте застосунок</string>
 </resources>

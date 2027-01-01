@@ -196,7 +196,7 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
       return;
     boolean isHiding = action == ExternalAction.MARK_AS_HIDDEN ||
       action == ExternalAction.MARK_ALL_AS_HIDDEN;
-    if (!isHiding && Passcode.instance().isLocked())
+    if (!isHiding && refuseWhenLocked())
       return;
     int reason = isHiding ? Tdlib.StartReason.NONE : Tdlib.StartReason.NOTIFICATION_ACTION;
     performSyncTask(context, extras.accountId, "external:" + action, reason, (tdlib, onDone) -> {
@@ -222,10 +222,22 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
     }, null);
   }
 
+  /** A notification shown before the app got locked still has its buttons: say why nothing happens and remove them. */
+  private static boolean refuseWhenLocked () {
+    if (!Passcode.instance().isLocked()) {
+      return false;
+    }
+    UI.showToast(R.string.UnlockToAct, Toast.LENGTH_LONG);
+    instance().onUpdateAllNotifications();
+    return true;
+  }
+
   public static void performExternalReply (Context context, CharSequence text, TdlibNotificationExtras extras) {
-    if (extras == null || extras.messageIds == null || Passcode.instance().isLocked())
+    if (extras == null || extras.messageIds == null)
       return;
     if (StringUtils.isEmpty(text))
+      return;
+    if (refuseWhenLocked())
       return;
     int reason = Tdlib.StartReason.NOTIFICATION_REPLY;
     performSyncTask(context, extras.accountId, "reply", reason, (tdlib, onDone) -> {
