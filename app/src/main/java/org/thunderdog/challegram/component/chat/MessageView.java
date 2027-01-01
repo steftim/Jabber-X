@@ -889,6 +889,12 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
       icons.append(R.drawable.baseline_link_24);
     }
 
+    if (!isMore && msg.tdlib().keepsMessages() && !msg.isOutgoing() && newestMessage.editDate != 0) {
+      ids.append(R.id.btn_messageVersions);
+      strings.append(R.string.KeptVersions);
+      icons.append(R.drawable.baseline_history_24);
+    }
+
     if (!isMore && msg.canBeSaved() && msg.canCopyText()) {
       if (msg.isTranslated()) {
         ids.append(R.id.btn_copyTranslation);

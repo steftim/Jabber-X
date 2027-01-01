@@ -108,6 +108,7 @@ internal class Changes(private val a: Account) {
     if (m.encryption < row.encryption) store.setEncrypted(row, m.encryption)
     val text = if (m.isPlain) m.body else withoutQuote(row, m.body)
     if (row.text == text && row.isPlain == m.isPlain) return true
+    a.keep(row, false, m.millis)
     store.setEdited(row, text, m.attachment?.let(a::mediaOf), m.isPlain, m.millis)
     batch.edited += id to row.id
     return true

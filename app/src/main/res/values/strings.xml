@@ -6280,4 +6280,11 @@
   <string name="XmppBackupChange">Change the folder and password</string>
   <string name="XmppBackupFailed">the last copy was not saved</string>
   <string name="XmppBackupLast">last copy: %1$s</string>
+  <string name="KeepMessages">Keep deleted and edited messages</string>
+  <string name="KeepMessagesInfo">When others delete or edit a message, its previous text and downloaded file stay on this device. They don’t learn about it. Turning this off erases everything kept.</string>
+  <string name="KeptMessages">Deleted and edited</string>
+  <string name="KeptVersions">Previous versions</string>
+  <string name="KeptNone">Nothing has been kept yet.</string>
+  <string name="KeptDeleted">deleted %1$s</string>
+  <string name="KeptEdited">edited %1$s</string>
 </resources>

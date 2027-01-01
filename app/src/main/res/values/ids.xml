@@ -1522,4 +1522,9 @@
   <item type="id" name="btn_backupWeekly" />
   <item type="id" name="btn_backupMonthly" />
   <item type="id" name="btn_backupFolder" />
+  <item type="id" name="controller_keptMessages" />
+  <item type="id" name="btn_keptMessage" />
+  <item type="id" name="btn_keptMessages" />
+  <item type="id" name="btn_keepMessages" />
+  <item type="id" name="btn_messageVersions" />
 </resources>

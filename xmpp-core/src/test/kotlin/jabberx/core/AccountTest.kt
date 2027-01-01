@@ -414,6 +414,20 @@ class AccountTest {
     for (m in all.filter { it.isOutgoing }) assertEquals(text(m).replace("відповідь ", "").toInt() - 1, text(byId[(m.replyTo as TdApi.MessageReplyToMessage).messageId]!!).replace("питання ", "").toInt())
   }
 
+  @Test fun deletedAndEditedCanBeKept() {
+    signIn(); roster(BOB); val c = chat(BOB); fun kept(message: Long = 0) = (request(GetKeptMessages(c.id, message)) as KeptMessages).messages.map { it.text to it.isDeleted }
+    receive(BOB, "1", "до ввімкнення"); act(action(retracts = "1", id = "r1")); assertEquals(0, kept().size)
+    request(SetKeepMessages(true)); receive(BOB, "2", "перша"); val id = rows(c.id).first().id
+    act(action(body = "друга", replaces = "2", id = "e1")); act(action(body = "третя", replaces = "2", id = "e2"))
+    assertEquals(listOf("друга" to false, "перша" to false), kept(id))
+    act(action(retracts = "2", id = "r2")); assertEquals(listOf("третя" to true, "друга" to false, "перша" to false), kept())
+    assertTrue(rows(c.id).isEmpty())
+    // Те, що людина видалила сама, зникає назавжди
+    receive(BOB, "3", "моє рішення"); request(TdApi.DeleteMessages(c.id, longArrayOf(rows(c.id).first().id), false)); assertEquals(3, kept().size)
+    request(ForgetKeptMessages((request(GetKeptMessages(0, 0)) as KeptMessages).messages[0].id)); assertEquals(2, kept().size)
+    request(SetKeepMessages(false)); assertEquals(0, kept().size)
+  }
+
   @Test fun copiesFollowSchedule() {
     signIn(); fun schedule() = request(GetBackupSchedule()) as BackupSchedule
     val file = File(directory, "scheduled.ceb")

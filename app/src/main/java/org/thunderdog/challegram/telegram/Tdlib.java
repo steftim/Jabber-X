@@ -2697,6 +2697,13 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return profilePhotoHandler;
   }
 
+  private volatile boolean keepsMessages;
+
+  /** @return whether copies of messages deleted and edited by others are kept */
+  public boolean keepsMessages () {
+    return keepsMessages;
+  }
+
   private volatile long uploadSizeMax;
 
   /** @return how many bytes the server accepts in one file, 0 if it isn't known */
@@ -10118,6 +10125,9 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
       case "my_id":
         onUpdateMyUserId(Td.longValue(update.value));
+        break;
+      case "keeps_messages":
+        keepsMessages = update.value instanceof TdApi.OptionValueBoolean && ((TdApi.OptionValueBoolean) update.value).value;
         break;
       case "upload_size_max":
         uploadSizeMax = Td.longValue(update.value);

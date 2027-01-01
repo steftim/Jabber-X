@@ -53,6 +53,8 @@ class ChatRow(
   val useDefaultPreview: Boolean, val showPreview: Boolean,
 )
 
+class KeptRow(val id: Int, val chatId: Long, val messageId: Long, val sender: String, val text: String, val file: Int, val isDeleted: Boolean, val date: Int)
+
 class MessageRow(
   val chatId: Long, val id: Long, val stanzaId: String, val outgoing: Boolean, val state: Int, val date: Int,
   val text: String, val error: String, val notificationId: Int,
@@ -200,6 +202,12 @@ class Store(private val file: File) {
       // Список веде сервер; копія потрібна, поки зв'язку немає
       execSQL("CREATE TABLE blocked(jid TEXT PRIMARY KEY) WITHOUT ROWID")
       version = 13
+    }
+    if (version < 14) inTransaction {
+      // Копії видаленого й виправленого співрозмовниками, якщо людина їх увімкнула
+      execSQL("CREATE TABLE kept(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, sender TEXT NOT NULL, text TEXT NOT NULL, file INTEGER NOT NULL, deleted INTEGER NOT NULL, date INTEGER NOT NULL)")
+      execSQL("CREATE INDEX kept_chat ON kept(chat_id, message_id)")
+      version = 14
     }
   }
 
@@ -616,6 +624,20 @@ class Store(private val file: File) {
   private fun deleteLinks(chatId: Long, ids: String, vararg args: Any) {
     run("DELETE FROM reactions WHERE chat_id=? AND target<>'' AND (target IN (SELECT stanza_id $ids) OR target IN (SELECT archive_id $ids) OR target IN (SELECT alias FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)))", chatId, *args, *args, chatId, *args)
     run("DELETE FROM aliases WHERE chat_id=? AND stanza_id IN (SELECT stanza_id $ids)", chatId, *args)
+  }
+
+  fun keep(m: MessageRow, sender: String, isDeleted: Boolean, date: Int) =
+    run("INSERT INTO kept(chat_id,message_id,sender,text,file,deleted,date) VALUES(?,?,?,?,?,?,?)", m.chatId, m.id, sender, m.text, m.media?.file ?: 0, isDeleted.int, date)
+  fun kept(chatId: Long, messageId: Long) = list("SELECT id,chat_id,message_id,sender,text,file,deleted,date FROM kept WHERE ($chatId=0 OR chat_id=$chatId) AND ($messageId=0 OR message_id=$messageId) ORDER BY id DESC LIMIT 1000") {
+    KeptRow(it.getInt(0), it.getLong(1), it.getLong(2), it.getString(3), it.getString(4), it.getInt(5), it.getInt(6) != 0, it.getInt(7))
+  }
+  fun isFileKept(file: Int) = one("SELECT 1 FROM kept WHERE file=?", file) { 1 } != null
+  /** Стирає копії й віддає їхні файли. Нуль: усі чати, усі копії. */
+  fun forgetKept(chatId: Long, id: Int): List<Int> {
+    val which = "($chatId=0 OR chat_id=$chatId) AND ($id=0 OR id=$id)"
+    val files = list("SELECT DISTINCT file FROM kept WHERE file<>0 AND $which") { it.getInt(0) }
+    run("DELETE FROM kept WHERE $which")
+    return files
   }
 
   fun deleteMessage(chatId: Long, id: Long) {

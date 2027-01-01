@@ -152,7 +152,8 @@ class XmppSettings(@JvmField val encryptByDefault: Boolean, /** Аватар в�
   /** Контакти без повідомлень теж є в списку чатів. */ @JvmField val showsContacts: Boolean,
   /** Спосіб останнього входу; порожньо: ще невідомий. */ @JvmField val signInMethod: String,
   /** Сервер не бачить пароля, і вимагатиметься те саме надалі. */ @JvmField val isSignInProtected: Boolean,
-  /** Захист зник, і застосунок чекає на рішення: [AllowUnprotectedSignIn]. */ @JvmField val isProtectionLost: Boolean) : TdApi.Object() {
+  /** Захист зник, і застосунок чекає на рішення: [AllowUnprotectedSignIn]. */ @JvmField val isProtectionLost: Boolean,
+  /** Лишаються копії того, що співрозмовники видаляють і виправляють. */ @JvmField val keepsMessages: Boolean = false) : TdApi.Object() {
   override fun getConstructor() = 0x6a78000b
   override fun toString() = "XmppSettings { encryptByDefault = $encryptByDefault, isAvatarOpen = $isAvatarOpen }"
 }
@@ -205,6 +206,43 @@ class CreateChannel(
 ) : TdApi.Function<TdApi.Chat>() {
   override fun getConstructor() = 0x6a78001d
   override fun toString() = "CreateChannel { isListed = $isListed, isFeed = $isFeed }"
+}
+
+// Копії видаленого й виправленого
+
+/** Вмикає копії; вимкнення стирає вже зібрані. */
+class SetKeepMessages(@JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780025
+  override fun toString() = "SetKeepMessages { isEnabled = $isEnabled }"
+}
+
+/** Копії від найновішої. 0: з усіх чатів, усіх повідомлень. */
+class GetKeptMessages(@JvmField val chatId: Long, @JvmField val messageId: Long) : TdApi.Function<KeptMessages>() {
+  override fun getConstructor() = 0x6a780026
+  override fun toString() = "GetKeptMessages { chatId = $chatId, messageId = $messageId }"
+}
+
+class KeptMessages(@JvmField val messages: Array<KeptMessage>) : TdApi.Object() {
+  override fun getConstructor() = 0x6a780027
+  override fun toString() = "KeptMessages { count = ${messages.size} }"
+}
+
+class KeptMessage(@JvmField val id: Int, @JvmField val chatId: Long, @JvmField val messageId: Long, @JvmField val chat: String, @JvmField val sender: String,
+  /** Для файла його назва. */
+  @JvmField val text: String,
+  /** Файл на пристрої або порожньо. */
+  @JvmField val path: String, @JvmField val mime: String,
+  @JvmField val isDeleted: Boolean,
+  /** Коли видалено або виправлено. */
+  @JvmField val changeDate: Int) : TdApi.Object() {
+  override fun getConstructor() = 0x6a780028
+  override fun toString() = "KeptMessage { chatId = $chatId, messageId = $messageId, isDeleted = $isDeleted }"
+}
+
+/** Стирає одну копію. */
+class ForgetKeptMessages(@JvmField val id: Int) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780029
+  override fun toString() = "ForgetKeptMessages { id = $id }"
 }
 
 // Резервна копія

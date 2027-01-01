@@ -99,6 +99,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
           view.getToggler().setRadioEnabled(settings != null && settings.encryptByDefault, isUpdate);
         } else if (id == R.id.btn_avatarOpen) {
           view.getToggler().setRadioEnabled(settings != null && settings.isAvatarOpen, isUpdate);
+        } else if (id == R.id.btn_keepMessages) {
+          view.getToggler().setRadioEnabled(settings != null && settings.keepsMessages, isUpdate);
         } else if (id == R.id.btn_showContacts) {
           view.getToggler().setRadioEnabled(settings != null && settings.showsContacts, isUpdate);
         } else if (id == R.id.btn_signInProtection) {
@@ -223,6 +225,14 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_avatarOpen, 0, R.string.XmppAvatarOpen));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppAvatarOpenInfo));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_keepMessages, 0, R.string.KeepMessages));
+      if (settings != null && settings.keepsMessages) {
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_keptMessages, 0, R.string.KeptMessages));
+      }
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.KeepMessagesInfo));
     }
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
     if (chatId() == 0) {
@@ -301,7 +311,15 @@ public class EncryptionController extends RecyclerViewController<Long> implement
         addPgp(items);
       }
     }
+    // Список будується наново, але людина має лишитися там, де була
+    final androidx.recyclerview.widget.LinearLayoutManager manager = (androidx.recyclerview.widget.LinearLayoutManager) getRecyclerView().getLayoutManager();
+    final int position = manager.findFirstVisibleItemPosition();
+    final View view = position > 0 ? manager.findViewByPosition(position) : null;
+    final int offset = view != null ? view.getTop() : 0;
     adapter.setItems(items, false);
+    if (view != null) {
+      manager.scrollToPositionWithOffset(position, offset);
+    }
   }
 
   private EncryptionKey ownPgp () {
@@ -801,6 +819,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       pickBackup();
     } else if (id == R.id.btn_backupExport) {
       askBackupExport();
+    } else if (id == R.id.btn_keepMessages) {
+      change(new jabberx.core.SetKeepMessages(adapter.toggleView(v)));
+    } else if (id == R.id.btn_keptMessages) {
+      KeptMessagesController.open(this, 0, 0);
     } else if (id == R.id.btn_backupSchedule) {
       askSchedule();
     } else if (id == R.id.btn_changePassword) {

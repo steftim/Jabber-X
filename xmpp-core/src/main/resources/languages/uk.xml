@@ -2417,4 +2417,11 @@
   <string name="XmppBackupChange">Змінити теку й пароль</string>
   <string name="XmppBackupFailed">останню копію не збережено</string>
   <string name="XmppBackupLast">остання копія: %1$s</string>
+  <string name="KeepMessages">Зберігати видалене й виправлене</string>
+  <string name="KeepMessagesInfo">Коли співрозмовник видаляє або виправляє повідомлення, попередній текст і завантажений файл лишаються на цьому пристрої. Він про це не дізнається. Вимкнення стирає все збережене.</string>
+  <string name="KeptMessages">Видалене й виправлене</string>
+  <string name="KeptVersions">Попередні версії</string>
+  <string name="KeptNone">Ще нічого не збережено.</string>
+  <string name="KeptDeleted">видалено %1$s</string>
+  <string name="KeptEdited">виправлено %1$s</string>
 </resources>

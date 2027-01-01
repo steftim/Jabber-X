@@ -94,6 +94,7 @@ class Account(
     emit(TdApi.UpdateOption("my_id", TdApi.OptionValueInteger(me.id)))
     emit(TdApi.UpdateOption("my_address", TdApi.OptionValueString(me.jid)))
     store.option(UPLOAD_LIMIT)?.toLongOrNull()?.let { emit(TdApi.UpdateOption("upload_size_max", TdApi.OptionValueInteger(it))) }
+    showKeeping()
     announceUser(me)
   }
 
@@ -1196,6 +1197,7 @@ class Account(
     (if (isHistory) marks.asReversed() else marks).forEach { applyMarks(it, isHistory) }
     receipts.toList().also { receipts.clear() }.forEach { (peer, id) -> pq.sendMark(Outgoing(peer.jid, UUID.randomUUID().toString(), false, deliveredId = id), peer) }
     val new = fresh.mapTo(HashSet()) { it.chatId to it.id }
+    batch.removed.distinct().forEach { (chatId, id) -> store.message(chatId, id)?.let { keep(it, true, System.currentTimeMillis()) } }
     batch.removed.groupBy({ it.first }, { it.second }).forEach { (chatId, ids) -> deleteMessages(chatId, ids.toLongArray()) }
     batch.edited.filter { it !in new }.forEach { (chatId, id) -> changes.emitEdited(chatId, id) }
     batch.reacted.filter { it !in new }.forEach { (chatId, id) -> changes.emitReactions(chatId, id) }
@@ -1851,7 +1853,26 @@ class Account(
   }
 
   /** Прибирає з пристрою файли, на які більше не посилається жодне повідомлення. */
-  private fun dropFiles(ids: List<Int>) = ids.filter { store.messagesWithFile(it).isEmpty() }.forEach(files::delete)
+  private fun dropFiles(ids: List<Int>) = ids.filter { store.messagesWithFile(it).isEmpty() && !store.isFileKept(it) }.forEach(files::delete)
+
+  // Копії видаленого й виправленого
+
+  private var keepsMessages: Boolean
+    get() = store.option(KEEP_MESSAGES) == "true"
+    set(value) = store.setOption(KEEP_MESSAGES, value.toString())
+
+  /** Лише чуже: власне людина видаляє й виправляє сама. */
+  internal fun keep(m: MessageRow, isDeleted: Boolean, millis: Long) {
+    if (!keepsMessages || m.outgoing || m.service || m.text in Pgp.PROBLEMS) return
+    store.keep(m, if (m.chatId < 0) groups.nameOf(m) else displayName(store.peer(m.chatId)!!), isDeleted, (millis / 1000).toInt())
+  }
+
+  private fun kept(q: GetKeptMessages) = KeptMessages(store.kept(q.chatId, q.messageId).map { k ->
+    val f = if (k.file == 0) null else store.file(k.file)
+    KeptMessage(k.id, k.chatId, k.messageId, store.peer(k.chatId)?.let(::displayName).orEmpty(), k.sender, f?.name?.ifEmpty { null } ?: k.text, f?.path.orEmpty(), f?.mime.orEmpty(), k.isDeleted, k.date)
+  }.toTypedArray())
+
+  private fun showKeeping() = emit(TdApi.UpdateOption("keeps_messages", TdApi.OptionValueBoolean(keepsMessages)))
 
   private fun afterDeletion(chatId: Long, ids: LongArray, notifications: IntArray) {
     if (ids.isNotEmpty()) emit(TdApi.UpdateDeleteMessages(chatId, ids, true, false))
@@ -2201,7 +2222,7 @@ class Account(
       val notifications = store.notified(it.id).map { m -> m.notificationId }.toIntArray()
       val media = store.mediaMessages(it.id).mapNotNull { m -> m.media?.file }.distinct()
       val ids = store.clearHistory(it.id)
-      dropFiles(media)
+      dropFiles(media + store.forgetKept(it.id, 0))
       if (q.removeFromChatList) { store.setListed(it.id, false); store.setPinned(it.id, 0) }
       afterDeletion(it.id, ids, notifications)
     }
@@ -2270,8 +2291,15 @@ class Account(
       else if (key == null) invalid("You have no OpenPGP key yet")
       else TdApi.Messages(1, arrayOf(send(q.chatId, PgpCrypto.publicText(key).trim())))
     }
-    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true", showsContacts == true, store.option(SIGN_IN_METHOD).orEmpty(), Guard.parse(store.option(GUARD)).let { it.isScram || it.rule == Guard.Rule.REQUIRED }, reportedProblem == "guard")
+    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true", showsContacts == true, store.option(SIGN_IN_METHOD).orEmpty(), Guard.parse(store.option(GUARD)).let { it.isScram || it.rule == Guard.Rule.REQUIRED }, reportedProblem == "guard", keepsMessages)
     is AllowUnprotectedSignIn -> { transport?.resetGuard(); store.setOption(GUARD, Guard(rule = Guard.Rule.TRY).toString()); attempt = 0; connect(); TdApi.Ok() }
+    is SetKeepMessages -> {
+      keepsMessages = q.isEnabled
+      if (!q.isEnabled) dropFiles(store.forgetKept(0, 0))
+      showKeeping(); TdApi.Ok()
+    }
+    is GetKeptMessages -> kept(q)
+    is ForgetKeptMessages -> { if (q.id != 0) dropFiles(store.forgetKept(0, q.id)); TdApi.Ok() }
     is GetBackupSchedule -> backupSchedule()
     is SetBackupSchedule -> setBackupSchedule(q)
     is SetBackupResult -> setBackupResult(q)
@@ -2458,6 +2486,7 @@ class Account(
     private const val AVATAR_OPEN = "avatar_open"
     private const val GUARD = "guard"
     private const val UPLOAD_LIMIT = "upload_limit"
+    private const val KEEP_MESSAGES = "keep_messages"
     private const val BACKUP_SCHEDULE = "backup_schedule"
     private const val BACKUP_PASSWORD = "backup_password"
     private const val NEXT_PASSWORD = "next_password"

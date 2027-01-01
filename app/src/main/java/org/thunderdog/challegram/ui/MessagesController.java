@@ -2241,7 +2241,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (tdlib.ui().processLeaveButton(this, null, getChatId(), id, null)) {
       return;
     }
-    if (id == R.id.btn_phone_call || id == R.id.btn_video_call) {
+    if (id == R.id.btn_keptMessages) {
+      KeptMessagesController.open(this, getChatId(), 0);
+    } else if (id == R.id.btn_phone_call || id == R.id.btn_video_call) {
       tdlib.context().calls().makeCall(this, tdlib.chatUserId(getChatId()), null, id == R.id.btn_video_call);
       return;
     }
@@ -4544,6 +4546,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
       ids.append(R.id.btn_setPasscode);
       strings.append(R.string.PasscodeTitle);
     }
+    if (tdlib.keepsMessages() && !messagesHidden) {
+      ids.append(R.id.btn_keptMessages);
+      strings.append(R.string.KeptMessages);
+    }
     tdlib.ui().addDeleteChatOptions(getChatId(), ids, strings, !tdlib.isChannel(chat.id), false);
 
     if (!messagesHidden) {
@@ -5774,6 +5780,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
         if (selectedMessageSender != null) {
           tdlib.ui().unblockMember(this, selectedMessage.getChatId(), selectedMessage.getMessage().senderId, selectedMessageSender.status);
         }
+        return true;
+      } else if (id == R.id.btn_messageVersions) {
+        KeptMessagesController.open(this, selectedMessage.getChatId(), selectedMessage.getNewestMessage().id);
         return true;
       } else if (id == R.id.btn_messageMore) {
         cancelSheduledKeyboardOpeningAndHideAllKeyboards();
