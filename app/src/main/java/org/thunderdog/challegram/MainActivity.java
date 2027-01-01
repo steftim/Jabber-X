@@ -767,6 +767,10 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     intent.setAction("");
     setIntent(intent);
 
+    if (Intents.ACTION_OPEN_CALL.equals(action) && !Intents.isCallBackTrusted(intent)) {
+      return false;
+    }
+
     if (Intents.ACTION_OPEN_CALL.equals(action) &&
       !intent.getBooleanExtra(Intents.KEY_OPEN_CHAT, false)) {
       // Under the passcode, so that the call is there at once after it; the passcode shows here
