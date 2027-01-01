@@ -374,7 +374,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == credentials.jid }?.id.orEmpty()
     }
-    val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
+    val stamp = if (forwardDelay != null) forwardDelay.stamp?.time else delayOf(message, credentials.jid)
     return ChatMessage(
       peer.toString(), outgoing, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
       delayed = stamp != null && !isCarbon,
@@ -400,7 +400,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     val sid = archiveId.ifEmpty {
       message.getExtensions(StanzaIdElement::class.java).firstOrNull { it.by == room }?.id.orEmpty()
     }
-    val stamp = (forwardDelay ?: DelayInformation.from(message))?.stamp?.time
+    val stamp = if (forwardDelay != null) forwardDelay.stamp?.time else delayOf(message, credentials.jid, room)
     return ChatMessage(room, false, message.stanzaId.orEmpty(), sid, body, stamp ?: System.currentTimeMillis(),
       delayed = stamp != null, displayedId = displayed, isRoom = true, nick = message.from.resourceOrNull?.toString().orEmpty(),
       author = if (archiveId.isNotEmpty() || forwardDelay != null) MUCUser.from(message)?.item?.jid?.asBareJid()?.toString().orEmpty() else "", attachment = attachment,
@@ -764,3 +764,12 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     const val EXTERNAL = "urn:xmpp:extdisco:2"
   }
 }
+
+/**
+ * Час, коли повідомлення затримав наш сервер або сама кімната [room]. Іншим позначкам не вірять: дату в минулому
+ * міг би вписати сам відправник, щоб пройшов підпис відкликаним ключем (SEC-24).
+ */
+internal fun delayOf(m: Message, own: String, room: String = ""): Long? = m.getExtensions(DelayInformation::class.java).firstOrNull {
+  val from = it.from.orEmpty().substringBefore('/').lowercase()
+  from.isNotEmpty() && (from == own || from == own.substringAfter('@') || from == room)
+}?.stamp?.time

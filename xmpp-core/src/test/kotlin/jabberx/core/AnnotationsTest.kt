@@ -42,6 +42,15 @@ class AnnotationsTest {
     assertEquals("", p.body)
   }
 
+  @Test fun delayIsTakenOnlyFromServers() {
+    fun delay(from: String, room: String = "") = delayOf(parse("<message xmlns='jabber:client' from='a@example.org/x'><body>x</body>" +
+      "<delay xmlns='urn:xmpp:delay' $from stamp='2021-01-01T00:00:00Z'/></message>"), "me@example.com", room)
+    val time = 1609459200000L
+    assertEquals(time, delay("from='example.com'")); assertEquals(time, delay("from='me@example.com/phone'"))
+    assertEquals(time, delay("from='r@rooms.example.org/nick'", "r@rooms.example.org"))
+    for (from in listOf("", "from='a@example.org/x'", "from='example.org'", "from='other@rooms.example.org'")) assertNull(from, delay(from, "r@rooms.example.org"))
+  }
+
   @Test fun correction() = assertEquals("bad1", read("<body>x</body><replace xmlns='urn:xmpp:message-correct:0' id='bad1'/>").replaces)
 
   @Test fun reactions() {
