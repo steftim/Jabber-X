@@ -7543,7 +7543,7 @@ public class TdlibUi extends Handler {
         items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendScheduled, Lang.getString(R.string.SendSchedule), R.drawable.baseline_date_range_24).bindTutorialFlag(isForward ? Settings.TUTORIAL_FORWARD_SCHEDULE : Settings.TUTORIAL_SCHEDULE));
       }
     }
-    if (!isEdit && canSendWithoutSound) {
+    if (FeatureAvailability.Released.SILENT_MESSAGES && !isEdit && canSendWithoutSound) {
       items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendNoSound, Lang.getString(R.string.SendNoSound), R.drawable.baseline_notifications_off_24));
     }
     if (canToggleMarkdown) {
@@ -7614,7 +7614,7 @@ public class TdlibUi extends Handler {
     StringList strings = new StringList(size);
     IntList icons = new IntList(size);
 
-    if (needSendWithoutSound) {
+    if (FeatureAvailability.Released.SILENT_MESSAGES && needSendWithoutSound) {
       ids.append(R.id.btn_sendNoSound);
       strings.append(R.string.SendNoSound);
       icons.append(R.drawable.baseline_notifications_off_24);

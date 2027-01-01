@@ -1192,7 +1192,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
           items = new ArrayList<>(2);
           if (FeatureAvailability.Released.SCHEDULED_MESSAGES)
             items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendScheduled, Lang.getString(R.string.SendSchedule), R.drawable.baseline_date_range_24));
-          if (!forceSendWithoutSound) {
+          if (FeatureAvailability.Released.SILENT_MESSAGES && !forceSendWithoutSound) {
             items.add(new HapticMenuHelper.MenuItem(R.id.btn_sendNoSound, Lang.getString(R.string.SendNoSound), R.drawable.baseline_notifications_off_24));
           }
         }
@@ -2919,7 +2919,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
         CharSequence hint;
         long tutorialFlag = Settings.TUTORIAL_FORWARD_SCHEDULE;
         long singleChatId = selectedChatIds.size() == 1 ? selectedChatIds.get(0) : 0;
-        if (ChatId.isSecret(singleChatId)) {
+        if (!FeatureAvailability.Released.SCHEDULED_MESSAGES && !FeatureAvailability.Released.SILENT_MESSAGES || ChatId.isSecret(singleChatId)) {
           hint = null;
         } else if (tdlib.isSelfChat(singleChatId)) {
           hint = Lang.getString(R.string.HoldToRemind);
@@ -3349,7 +3349,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
       }
     }
 
-    if (canSendWithoutSound > 0) {
+    if (FeatureAvailability.Released.SILENT_MESSAGES && canSendWithoutSound > 0) {
       ListItem item = new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_sendNoSound, 0, R.string.SendNoSound, R.id.btn_sendNoSound, forceSendWithoutSound);
       if (hasSecretChats) {
         item.setString(Lang.pluralBold(R.string.SendNoSoundX, canSendWithoutSound));

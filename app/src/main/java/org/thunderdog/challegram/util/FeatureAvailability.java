@@ -51,6 +51,7 @@ public final class FeatureAvailability {
     boolean CHAT_FOLDERS = true; // Local: the XMPP server knows nothing about them
     boolean CHAT_ARCHIVE = false; // The XMPP core has one list of chats
     boolean SCHEDULED_MESSAGES = false; // Nobody would send them while the app is closed
+    boolean SILENT_MESSAGES = false; // XMPP cannot ask the receiver not to ring
     boolean PINNED_MESSAGES = false; // The XMPP core does not pin messages
   }
 
