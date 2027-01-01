@@ -497,7 +497,8 @@ public class FileProvider extends ContentProvider {
       Map.Entry<String, File> mostSpecific = null;
       for (Map.Entry<String, File> root : mRoots.entrySet()) {
         final String rootPath = root.getValue().getPath();
-        if (path.startsWith(rootPath) && (mostSpecific == null
+        final String prefix = rootPath.endsWith(File.separator) ? rootPath : rootPath + File.separator;
+        if ((path.equals(rootPath) || path.startsWith(prefix)) && (mostSpecific == null
           || rootPath.length() > mostSpecific.getValue().getPath().length())) {
           mostSpecific = root;
         }
@@ -551,7 +552,9 @@ public class FileProvider extends ContentProvider {
         throw new IllegalArgumentException("Failed to resolve canonical path for " + file);
       }
 
-      if (!file.getPath().startsWith(root.getPath())) {
+      final String rootPath = root.getPath();
+      final String prefix = rootPath.endsWith(File.separator) ? rootPath : rootPath + File.separator;
+      if (!file.getPath().equals(rootPath) && !file.getPath().startsWith(prefix)) {
         throw new SecurityException("Resolved path jumped beyond configured root");
       }
 
@@ -594,7 +597,11 @@ public class FileProvider extends ContentProvider {
       String tdlibPath = getTdlibPath(accountId, !internal);
       if (tdlibPath == null)
         return null;
-      return new File(tdlibPath, tag);
+      try {
+        return new File(tdlibPath, tag).getCanonicalFile();
+      } catch (IOException e) {
+        return null;
+      }
     }
 
     private static String getTdlibPath (int accountId, boolean external) {

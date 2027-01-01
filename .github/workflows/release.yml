@@ -25,10 +25,10 @@ jobs:
           SIGNING_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/key.p12"' EXIT
           printf '%s' "$SIGNING_KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.p12"
           keytool -list -keystore "$RUNNER_TEMP/key.p12" -storetype PKCS12 -storepass:env SIGNING_PASSWORD -alias jabberx \
             || { echo "::error::Set the secrets SIGNING_KEYSTORE and SIGNING_PASSWORD, see docs/RELEASE.md"; exit 1; }
-          rm "$RUNNER_TEMP/key.p12"
 
   build:
     needs: verify

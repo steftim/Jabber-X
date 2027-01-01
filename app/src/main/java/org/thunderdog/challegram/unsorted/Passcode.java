@@ -15,6 +15,7 @@
 package org.thunderdog.challegram.unsorted;
 
 import android.content.SharedPreferences;
+import android.util.Base64;
 
 import org.thunderdog.challegram.BaseActivity;
 import org.thunderdog.challegram.R;
@@ -25,7 +26,14 @@ import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.telegram.TdlibManager;
 import org.thunderdog.challegram.tool.UI;
 
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.concurrent.TimeUnit;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.reference.ReferenceList;
@@ -222,7 +230,7 @@ public class Passcode implements UI.StateListener {
   }
 
   public void enableUnlockByBiometrics (long biometricsId, boolean strong) {
-    this.biometricsHash = getPasscodeHashOld(String.valueOf(biometricsId));
+    this.biometricsHash = hashPasscode(String.valueOf(biometricsId));
     this.biometricsOptions = BitwiseUtils.optional(BIOMETRICS_OPTION_ONLY_STRONG, strong);
     Settings.instance().edit()
       .putString(KEY_PASSCODE_BIOMETRICS_HASH, biometricsHash)
@@ -347,6 +355,74 @@ public class Passcode implements UI.StateListener {
     return mode;
   }
 
+  private static final String PBKDF2_PREFIX = "pbkdf2:";
+  private static final int PBKDF2_ROUNDS = 100_000;
+
+  private static byte[] pbkdf2Sha256 (byte[] password, byte[] salt, int rounds) {
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(password, "HmacSHA256"));
+      byte[] block = new byte[salt.length + 4];
+      System.arraycopy(salt, 0, block, 0, salt.length);
+      block[salt.length + 3] = 1;
+      byte[] u = mac.doFinal(block);
+      byte[] out = u.clone();
+      for (int i = 1; i < rounds; i++) {
+        u = mac.doFinal(u);
+        for (int j = 0; j < out.length; j++) {
+          out[j] ^= u[j];
+        }
+      }
+      return out;
+    } catch (GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Стійке хешування код-пароля з випадковою сіллю (SEC-20). */
+  private static String hashPasscode (String passcode) {
+    if (passcode == null) {
+      return null;
+    }
+    byte[] salt = new byte[16];
+    new SecureRandom().nextBytes(salt);
+    byte[] digest = pbkdf2Sha256(passcode.getBytes(StandardCharsets.UTF_8), salt, PBKDF2_ROUNDS);
+    return PBKDF2_PREFIX + Base64.encodeToString(salt, Base64.NO_WRAP) + ":" + Base64.encodeToString(digest, Base64.NO_WRAP);
+  }
+
+  private boolean verifyAndUpgrade (String stored, String input, boolean isBiometrics) {
+    if (stored == null || input == null) {
+      return false;
+    }
+    if (stored.startsWith(PBKDF2_PREFIX)) {
+      String[] parts = stored.substring(PBKDF2_PREFIX.length()).split(":");
+      if (parts.length != 2) {
+        return false;
+      }
+      try {
+        byte[] salt = Base64.decode(parts[0], Base64.NO_WRAP);
+        byte[] expected = Base64.decode(parts[1], Base64.NO_WRAP);
+        byte[] actual = pbkdf2Sha256(input.getBytes(StandardCharsets.UTF_8), salt, PBKDF2_ROUNDS);
+        return MessageDigest.isEqual(expected, actual);
+      } catch (IllegalArgumentException e) {
+        return false;
+      }
+    }
+    String legacy = getPasscodeHashOld(input);
+    boolean ok = legacy != null && MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), legacy.getBytes(StandardCharsets.UTF_8));
+    if (ok) {
+      String upgraded = hashPasscode(input);
+      if (isBiometrics) {
+        this.biometricsHash = upgraded;
+        Settings.instance().putString(KEY_PASSCODE_BIOMETRICS_HASH, upgraded);
+      } else {
+        this.passcodeHash = upgraded;
+        Settings.instance().putString(KEY_PASSCODE_HASH, upgraded);
+      }
+    }
+    return ok;
+  }
+
   public static String getPasscodeHash (String passcode) {
     return passcode != null ? U.sha256(U.sha256(passcode + SALT_NEW)) : null;
   }
@@ -358,7 +434,7 @@ public class Passcode implements UI.StateListener {
   public void setPasscodeHash (int mode, String passcode, int extraOptions) {
     boolean turnedOn = this.mode == MODE_NONE && mode != MODE_NONE;
     this.mode = mode;
-    this.passcodeHash = getPasscodeHashOld(passcode);
+    this.passcodeHash = hashPasscode(passcode);
     SharedPreferences.Editor edit = Settings.instance().edit();
     edit.putInt(KEY_PASSCODE_MODE, mode);
     if (passcodeHash != null) {
@@ -377,23 +453,23 @@ public class Passcode implements UI.StateListener {
   }
 
   public boolean comparePincode (String pincode) {
-    return passcodeHash != null && pincode != null && pincode.length() == PINCODE_SIZE && passcodeHash.equals(getPasscodeHashOld(pincode));
+    return pincode != null && pincode.length() == PINCODE_SIZE && verifyAndUpgrade(passcodeHash, pincode, false);
   }
 
   public boolean comparePassword (String password) {
-    return passcodeHash != null && password != null && password.length() >= MIN_PASSWORD_SIZE && passcodeHash.equals(getPasscodeHashOld(password));
+    return password != null && password.length() >= MIN_PASSWORD_SIZE && verifyAndUpgrade(passcodeHash, password, false);
   }
 
   public boolean comparePattern (String pattern) {
-    return passcodeHash != null && pattern != null && pattern.length() >= MIN_PATTERN_SIZE && passcodeHash.equals(getPasscodeHashOld(pattern));
+    return pattern != null && pattern.length() >= MIN_PATTERN_SIZE && verifyAndUpgrade(passcodeHash, pattern, false);
   }
 
   public boolean compareBiometrics (long biometricsId, boolean strong) {
     final boolean ok;
     if (mode == MODE_BIOMETRICS) {
-      ok = passcodeHash != null && passcodeHash.equals(getPasscodeHashOld(String.valueOf(biometricsId)));
+      ok = verifyAndUpgrade(passcodeHash, String.valueOf(biometricsId), false);
     } else {
-      ok = biometricsHash != null && biometricsHash.equals(getPasscodeHashOld(String.valueOf(biometricsId)));
+      ok = verifyAndUpgrade(biometricsHash, String.valueOf(biometricsId), true);
     }
     if (ok) {
       return strong || !BitwiseUtils.hasFlag(biometricsOptions, BIOMETRICS_OPTION_ONLY_STRONG);
