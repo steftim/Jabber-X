@@ -1863,6 +1863,20 @@ class AccountTest {
     assertTrue(mentioned.none { (it.memberId as TdApi.MessageSenderUser).userId == dave.userId })
   }
 
+  @Test fun linksAreFound() {
+    signIn(); val c = chat(BOB)
+    receive(BOB, "a", "дивись https://example.org/a"); receive(BOB, "b", "о 12:30. Домовились"); receive(BOB, "c", "сайт example.com тут")
+    send(c.id, "моє https://example.org/b")
+    fun found(query: String, from: Long, limit: Int, sender: TdApi.MessageSender? = null) =
+      request(TdApi.SearchChatMessages(c.id, null, query, sender, from, 0, limit, TdApi.SearchMessagesFilterUrl())) as TdApi.FoundChatMessages
+    val first = found("", 0, 2)
+    assertEquals(3, first.totalCount); assertEquals(2, first.messages.size)
+    assertEquals(listOf("дивись https://example.org/a"), found("", first.nextFromMessageId, 2).messages.map(::textOf))
+    assertEquals(listOf("сайт example.com тут"), found("САЙТ", 0, 20).messages.map(::textOf))
+    assertEquals(2, found("", 0, 20, TdApi.MessageSenderUser(c.id)).messages.size)
+    assertEquals(3, (request(TdApi.GetChatMessageCount(c.id, null, TdApi.SearchMessagesFilterUrl(), false)) as TdApi.Count).count)
+  }
+
   @Test fun searchKnowsHowMuchIsFound() {
     signIn(); val c = chat(BOB)
     for (i in 1..45) receive(BOB, "m$i", if (i % 9 == 0) "інше $i" else "слово $i")

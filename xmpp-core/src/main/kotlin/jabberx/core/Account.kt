@@ -1988,7 +1988,7 @@ class Account(
 
     // У XMPP цього немає, але інтерфейс питає для кожного чату
     is TdApi.SendChatAction -> TdApi.Ok()
-    is TdApi.GetChatMessageCount -> TdApi.Count(if (q.filter is TdApi.SearchMessagesFilterEmpty) store.countMessages(q.chatId) else kindsOf(q.filter)?.let { store.countMedia(q.chatId, it) } ?: 0)
+    is TdApi.GetChatMessageCount -> TdApi.Count(if (q.filter is TdApi.SearchMessagesFilterEmpty) store.countMessages(q.chatId) else if (q.filter is TdApi.SearchMessagesFilterUrl) store.countLinks(q.chatId, "", null) else kindsOf(q.filter)?.let { store.countMedia(q.chatId, it) } ?: 0)
     is TdApi.GetTopChats, is TdApi.SearchRecentlyFoundChats -> TdApi.Chats(0, LongArray(0))
     is TdApi.SearchCallMessages -> TdApi.FoundMessages(0, emptyArray(), "")
     is TdApi.GetChatSponsoredMessages -> TdApi.SponsoredMessages(emptyArray(), 0)
@@ -2052,17 +2052,19 @@ class Account(
 
   private fun search(q: TdApi.SearchChatMessages): TdApi.Object {
     val isTextSearch = q.filter == null || q.filter is TdApi.SearchMessagesFilterEmpty
-    val kinds = if (isTextSearch) emptyList() else kindsOf(q.filter)
+    val isLinks = q.filter is TdApi.SearchMessagesFilterUrl
+    val kinds = if (isTextSearch || isLinks) emptyList() else kindsOf(q.filter)
     // Наприклад, закріплених повідомлень ще немає
     if (kinds == null) return TdApi.FoundChatMessages(0, emptyArray(), 0)
     val limit = q.limit.coerceIn(1, 100)
     val from = q.senderId?.let { authorIn(q.chatId, it) ?: return TdApi.FoundChatMessages(0, emptyArray(), 0) }
     val query = q.query.orEmpty()
-    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, query, kinds, from)
+    val rows = if (isLinks) store.links(q.chatId, q.fromMessageId, q.offset, limit, query, from) else store.history(q.chatId, q.fromMessageId, q.offset, limit, query, kinds, from)
     // Інтерфейс гортає далі, лише поки знає, що знайдено більше, ніж показано
-    val key = listOf(q.chatId, query, kinds, from?.isMe, from?.ids)
+    val key = listOf(q.chatId, query, isLinks, kinds, from?.isMe, from?.ids)
     if (q.fromMessageId == 0L || key != counted?.first) {
-      counted = key to if (q.fromMessageId == 0L && q.offset == 0 && rows.size < limit) rows.size else store.count(q.chatId, query, kinds, from)
+      counted = key to if (q.fromMessageId == 0L && q.offset == 0 && rows.size < limit) rows.size
+        else if (isLinks) store.countLinks(q.chatId, query, from) else store.count(q.chatId, query, kinds, from)
     }
     return TdApi.FoundChatMessages(counted!!.second, rows.map(::message).toTypedArray(), if (rows.size < limit) 0 else rows.last().id)
   }

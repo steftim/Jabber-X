@@ -1,5 +1,6 @@
 package jabberx.core
 
+import org.drinkless.tdlib.TdApi
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -509,6 +510,32 @@ class Store(private val file: File) {
         if (text.contains(query, ignoreCase = true) && !take(row)) break
       }
     }
+
+  /** Повідомлення з посиланнями, нові спершу. */
+  fun links(chatId: Long, from: Long, offset: Int, limit: Int, query: String, author: Author?): List<MessageRow> {
+    val start = if (from <= 0) Long.MAX_VALUE else from
+    val newer = if (offset >= 0) emptyList() else findLinks("id>=?", "id", query, author, 0, -offset, chatId, start).asReversed()
+    return (newer + findLinks("id<?", "id DESC", query, author, maxOf(offset, 0), limit - newer.size, chatId, start)).take(limit)
+  }
+
+  fun countLinks(chatId: Long, query: String, author: Author?) = findLinks("id<?", "id DESC", query, author, 0, Int.MAX_VALUE, chatId, Long.MAX_VALUE).size
+
+  private fun findLinks(range: String, order: String, query: String, author: Author?, skip: Int, limit: Int, chatId: Long, from: Long): List<MessageRow> {
+    if (limit <= 0) return emptyList()
+    val found = ArrayList<MessageRow>()
+    var left = skip
+    // Без крапки чи двокрапки посилання не буває, решту перевіряє розбір тексту
+    db.rawQuery("SELECT $MESSAGE FROM messages WHERE chat_id=? AND $range AND kind='' AND service=0 AND (text LIKE '%.%' OR text LIKE '%:%')${only(emptyList(), author)} ORDER BY $order",
+      arrayOf(chatId.toString(), from.toString())).use { c ->
+      while (found.size < limit && c.moveToNext()) {
+        val row = messageOf(c)
+        val text = Styling.decode(row.text, row.isPlain)
+        if (text.entities.none { it.type is TdApi.TextEntityTypeUrl || it.type is TdApi.TextEntityTypeTextUrl }) continue
+        if (text.text.contains(query, ignoreCase = true) && left-- <= 0) found += row
+      }
+    }
+    return found
+  }
 
   private fun find(where: String, query: String, skip: Int, limit: Int, vararg args: Any): List<MessageRow> {
     if (limit <= 0) return emptyList()
