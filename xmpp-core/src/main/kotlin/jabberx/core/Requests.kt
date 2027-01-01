@@ -230,6 +230,46 @@ class ExportBackup(@JvmField val path: String, @JvmField val passphrase: String,
   override fun toString() = "ExportBackup { }"
 }
 
+/** Розклад копій; відповідь: [BackupSchedule]. */
+class GetBackupSchedule : TdApi.Function<BackupSchedule>() {
+  override fun getConstructor() = 0x6a780020
+  override fun toString() = "GetBackupSchedule { }"
+}
+
+class BackupSchedule(
+  /** Раз на скільки днів робити копію; 0: не робити. */
+  @JvmField val days: Int,
+  /** Тека, яку вибрала людина (URI). */
+  @JvmField val folder: String,
+  /** Коли вдалася остання копія, у секундах; 0: ще жодної. */
+  @JvmField val savedDate: Int,
+  /** Чому не вдалася наступна після неї. */
+  @JvmField val error: String,
+  /** Збережені копії від найдавнішої (URI). */
+  @JvmField val copies: Array<String>,
+) : TdApi.Object() {
+  override fun getConstructor() = 0x6a780021
+  override fun toString() = "BackupSchedule { days = $days, savedDate = $savedDate, copies = ${copies.size} }"
+}
+
+/** Вмикає копії за розкладом. Порожні [folder] і [passphrase] лишають попередні, а [days] = 0 забуває все. */
+class SetBackupSchedule(@JvmField val days: Int, @JvmField val folder: String, @JvmField val passphrase: String) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780022
+  override fun toString() = "SetBackupSchedule { days = $days }"
+}
+
+/** Те саме, що [ExportBackup], з паролем із розкладу. */
+class SaveScheduledBackup(@JvmField val path: String) : TdApi.Function<BackupResult>() {
+  override fun getConstructor() = 0x6a780023
+  override fun toString() = "SaveScheduledBackup { }"
+}
+
+/** Чим скінчилася копія за розкладом. [error]: порожньо, якщо вдалася. */
+class SetBackupResult(@JvmField val error: String, @JvmField val copies: Array<String>) : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a780024
+  override fun toString() = "SetBackupResult { copies = ${copies.size} }"
+}
+
 class BackupResult(
   /** Скільки повідомлень записано у файл, а під час читання: скільки додано або відкрито. */
   @JvmField val messages: Int,

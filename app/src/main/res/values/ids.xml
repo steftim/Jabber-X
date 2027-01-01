@@ -1516,4 +1516,10 @@
   <item type="id" name="btn_quality7" />
   <item type="id" name="btn_quality8" />
   <item type="id" name="btn_quality9" />
+  <item type="id" name="btn_backupSchedule" />
+  <item type="id" name="btn_backupNever" />
+  <item type="id" name="btn_backupDaily" />
+  <item type="id" name="btn_backupWeekly" />
+  <item type="id" name="btn_backupMonthly" />
+  <item type="id" name="btn_backupFolder" />
 </resources>

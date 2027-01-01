@@ -2408,4 +2408,13 @@
   <string name="PhotoQualityHint">Більші фото зменшуються перед надсиланням.</string>
   <string name="VideoQualityHint">Більші відео зменшуються перед надсиланням.</string>
   <string name="QualityServerLimit">Стискається до обмеження сервера: %1$s</string>
+  <string name="XmppBackupSchedule">Автоматичні копії</string>
+  <string name="XmppBackupScheduleInfo">Повна копія зберігається у вибрану теку, лишаються три останні. Якщо тека в хмарі, захищає їх лише пароль.</string>
+  <string name="XmppBackupNever">Ніколи</string>
+  <string name="XmppBackupDaily">Щодня</string>
+  <string name="XmppBackupWeekly">Щотижня</string>
+  <string name="XmppBackupMonthly">Щомісяця</string>
+  <string name="XmppBackupChange">Змінити теку й пароль</string>
+  <string name="XmppBackupFailed">останню копію не збережено</string>
+  <string name="XmppBackupLast">остання копія: %1$s</string>
 </resources>

@@ -6271,4 +6271,13 @@
   <string name="PhotoQualityHint">Larger photos are made smaller before sending.</string>
   <string name="VideoQualityHint">Larger videos are made smaller before sending.</string>
   <string name="QualityServerLimit">Compressed to fit the server’s limit: %1$s</string>
+  <string name="XmppBackupSchedule">Automatic copies</string>
+  <string name="XmppBackupScheduleInfo">A full copy is saved to the folder you choose. The last three are kept. If you keep them in the cloud, the password is their only protection.</string>
+  <string name="XmppBackupNever">Never</string>
+  <string name="XmppBackupDaily">Every day</string>
+  <string name="XmppBackupWeekly">Every week</string>
+  <string name="XmppBackupMonthly">Every month</string>
+  <string name="XmppBackupChange">Change the folder and password</string>
+  <string name="XmppBackupFailed">the last copy was not saved</string>
+  <string name="XmppBackupLast">last copy: %1$s</string>
 </resources>

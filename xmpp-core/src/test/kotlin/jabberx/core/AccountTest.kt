@@ -414,6 +414,22 @@ class AccountTest {
     for (m in all.filter { it.isOutgoing }) assertEquals(text(m).replace("відповідь ", "").toInt() - 1, text(byId[(m.replyTo as TdApi.MessageReplyToMessage).messageId]!!).replace("питання ", "").toInt())
   }
 
+  @Test fun copiesFollowSchedule() {
+    signIn(); fun schedule() = request(GetBackupSchedule()) as BackupSchedule
+    val file = File(directory, "scheduled.ceb")
+    assertEquals(0, schedule().days); assertTrue(request(SaveScheduledBackup(file.path)) is TdApi.Error)
+    assertTrue(request(SetBackupSchedule(7, "content://folder", "")) is TdApi.Error); assertEquals(0, schedule().days)
+    request(SetBackupSchedule(7, "content://folder", "довгий пароль"))
+    request(TdApi.Close()); open(); assertEquals("content://folder", schedule().folder)
+    assertTrue(request(SaveScheduledBackup(file.path)) is BackupResult); Backup.open(file, "довгий пароль", ME)
+    request(SetBackupResult("", arrayOf("a"))); assertTrue(schedule().savedDate > 0)
+    // Невдача не забуває про попередні копії, а інша тека забуває
+    request(SetBackupResult("немає теки", arrayOf("a"))); schedule().let { assertEquals("немає теки", it.error); assertTrue(it.savedDate > 0); assertEquals(1, it.copies.size) }
+    request(SetBackupSchedule(1, "", "")); schedule().let { assertEquals(1, it.days); assertEquals("", it.error); assertEquals(1, it.copies.size) }
+    request(SetBackupSchedule(1, "content://other", "")); assertEquals(0, schedule().copies.size)
+    request(SetBackupSchedule(0, "", "")); assertTrue(request(SaveScheduledBackup(file.path)) is TdApi.Error)
+  }
+
   @Test fun uploadLimitIsKept() {
     signIn(); transport.listener.onUploadLimit(1000); settle()
     fun last() = (updates.filterIsInstance<TdApi.UpdateOption>().last { it.name == "upload_size_max" }.value as TdApi.OptionValueInteger).value

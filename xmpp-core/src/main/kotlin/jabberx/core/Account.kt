@@ -239,8 +239,10 @@ class Account(
 
   /** Новий пароль, про який сервер ще не відповів. */
   private var nextPassword: String?
-    get() = store.option(NEXT_PASSWORD)?.ifEmpty { null }?.let { Core.vault.decrypt(Base64.decode(it, Base64.NO_WRAP)) }
-    set(value) = store.setOption(NEXT_PASSWORD, value?.let { Base64.encodeToString(Core.vault.encrypt(it), Base64.NO_WRAP) }.orEmpty())
+    get() = store.option(NEXT_PASSWORD)?.ifEmpty { null }?.let(::unseal)
+    set(value) = store.setOption(NEXT_PASSWORD, value?.let(::seal).orEmpty())
+  private fun seal(password: String) = Base64.encodeToString(Core.vault.encrypt(password), Base64.NO_WRAP)
+  private fun unseal(option: String) = Core.vault.decrypt(Base64.decode(option, Base64.NO_WRAP))
   private var triedNext = false
 
   private fun savePassword(password: String) {
@@ -1607,6 +1609,39 @@ class Account(
     fun drop() { part?.delete(); part = null }
   }
 
+  private fun backupSchedule() = JSONObject(store.option(BACKUP_SCHEDULE) ?: "{}").let { s ->
+    val copies = s.optJSONArray("copies")
+    BackupSchedule(s.optInt("days"), s.optString("folder"), s.optInt("saved"), s.optString("error"), Array(copies?.length() ?: 0) { copies!!.getString(it) })
+  }
+
+  private fun saveSchedule(s: BackupSchedule) = store.setOption(BACKUP_SCHEDULE,
+    JSONObject().put("days", s.days).put("folder", s.folder).put("saved", s.savedDate).put("error", s.error).put("copies", org.json.JSONArray(s.copies.toList())).toString())
+
+  private fun setBackupSchedule(q: SetBackupSchedule): TdApi.Object {
+    val old = backupSchedule()
+    if (q.days <= 0) {
+      saveSchedule(BackupSchedule(0, "", 0, "", emptyArray()))
+      store.setOption(BACKUP_PASSWORD, "")
+      return TdApi.Ok()
+    }
+    if (q.folder.isEmpty() && old.folder.isEmpty() || q.passphrase.isEmpty() && store.option(BACKUP_PASSWORD).isNullOrEmpty()) return invalid("No folder or password")
+    if (q.passphrase.isNotEmpty()) store.setOption(BACKUP_PASSWORD, seal(q.passphrase))
+    val isMoved = q.folder.isNotEmpty() && q.folder != old.folder
+    // Копії в попередній теці вже не наші: прибирати їх там не буде нікому
+    saveSchedule(BackupSchedule(q.days, q.folder.ifEmpty { old.folder }, old.savedDate, "", if (isMoved) emptyArray() else old.copies))
+    return TdApi.Ok()
+  }
+
+  private fun setBackupResult(q: SetBackupResult): TdApi.Object {
+    val old = backupSchedule()
+    if (old.days == 0) return TdApi.Ok()
+    saveSchedule(BackupSchedule(old.days, old.folder, if (q.error.isEmpty()) (System.currentTimeMillis() / 1000).toInt() else old.savedDate, q.error, q.copies))
+    // Без копії можна лишитися непомітно, тому про першу ж невдачу треба сказати
+    if (q.error.isNotEmpty() && old.error.isEmpty()) report("backup", CoreTexts.show("The scheduled copy of messages and keys wasn’t saved. Check the chosen folder in the settings."))
+    if (q.error.isEmpty() && reportedProblem == "backup") reportedProblem = null
+    return TdApi.Ok()
+  }
+
   private fun exportBackup(q: ExportBackup, reply: (TdApi.Object) -> Unit) {
     val keys = store.transaction { OmemoKeys(store).copy() }
     val records = store.transaction { store.oldRecords() + if (PqNative.isAvailable) PqKeys(store, me.jid).copy() else emptyList() }
@@ -1965,6 +2000,7 @@ class Account(
       })
       is ImportBackup -> importBackup(q, reply)
       is ExportBackup -> exportBackup(q, reply)
+      is SaveScheduledBackup -> store.option(BACKUP_PASSWORD)?.ifEmpty { null }?.let { exportBackup(ExportBackup(q.path, unseal(it)), reply) } ?: reply(invalid("Scheduled copies are turned off"))
       is TdApi.GetEmojiReaction -> emojiReaction(q.emoji.orEmpty(), reply)
       is TdApi.DeleteMessages -> {
         val others = if (q.revoke) changes.toModerate(q.chatId, q.messageIds) else emptyList()
@@ -2236,6 +2272,9 @@ class Account(
     }
     is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true", showsContacts == true, store.option(SIGN_IN_METHOD).orEmpty(), Guard.parse(store.option(GUARD)).let { it.isScram || it.rule == Guard.Rule.REQUIRED }, reportedProblem == "guard")
     is AllowUnprotectedSignIn -> { transport?.resetGuard(); store.setOption(GUARD, Guard(rule = Guard.Rule.TRY).toString()); attempt = 0; connect(); TdApi.Ok() }
+    is GetBackupSchedule -> backupSchedule()
+    is SetBackupSchedule -> setBackupSchedule(q)
+    is SetBackupResult -> setBackupResult(q)
     is SetShowContacts -> { showContacts(q.isEnabled); TdApi.Ok() }
     is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; knownChats.toList().forEach(::showEncryption); flushPending(); TdApi.Ok() }
     is TdApi.GetScopeNotificationSettings -> scopeSettings(q.scope)
@@ -2419,6 +2458,8 @@ class Account(
     private const val AVATAR_OPEN = "avatar_open"
     private const val GUARD = "guard"
     private const val UPLOAD_LIMIT = "upload_limit"
+    private const val BACKUP_SCHEDULE = "backup_schedule"
+    private const val BACKUP_PASSWORD = "backup_password"
     private const val NEXT_PASSWORD = "next_password"
     private const val SIGN_IN_METHOD = "sign_in_method"
     private const val ARCHIVE_LAST = "archive_last"

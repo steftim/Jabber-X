@@ -16,6 +16,7 @@ import org.thunderdog.challegram.U;
 import org.thunderdog.challegram.component.base.SettingView;
 import org.thunderdog.challegram.core.Background;
 import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.sync.BackupTask;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.tool.Intents;
@@ -41,7 +42,10 @@ import jabberx.core.ChatEncryption;
 import jabberx.core.CreatePgpKey;
 import jabberx.core.DeletePgpKey;
 import jabberx.core.EncryptionKey;
+import jabberx.core.BackupSchedule;
 import jabberx.core.ExportBackup;
+import jabberx.core.GetBackupSchedule;
+import jabberx.core.SetBackupSchedule;
 import jabberx.core.ExportPgpKey;
 import jabberx.core.GetChatEncryption;
 import jabberx.core.GetXmppSettings;
@@ -100,6 +104,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
         } else if (id == R.id.btn_signInProtection) {
           view.setData(settings == null || settings.signInMethod.isEmpty() ? Lang.getString(R.string.LoadingInformation) :
             Lang.getString(settings.isProtectionLost ? R.string.XmppSignInLost : settings.isSignInProtected ? R.string.XmppSignInProtected : R.string.XmppSignInOpen, settings.signInMethod));
+        } else if (id == R.id.btn_backupSchedule) {
+          view.setData(describeSchedule());
         } else if (id == R.id.btn_omemoKey) {
           EncryptionKey key = (EncryptionKey) item.getData();
           view.setData(key.fingerprint.isEmpty() ? Lang.getString(R.string.XmppKeyUnknown) : format(key));
@@ -113,6 +119,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
 
   private void load () {
     if (chatId() == 0) {
+      tdlib.send(new GetBackupSchedule(), (result, error) -> runOnUiThreadOptional(() -> {
+        schedule = result;
+        adapter.updateValuedSettingById(R.id.btn_backupSchedule);
+      }));
       tdlib.send(new GetXmppSettings(), (result, error) -> runOnUiThreadOptional(() -> {
         settings = result;
         build();
@@ -284,6 +294,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
         items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_backupImport, R.drawable.baseline_file_download_24, R.string.XmppBackupImport));
         items.add(new ListItem(ListItem.TYPE_SEPARATOR));
         items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_backupExport, R.drawable.baseline_lock_24, R.string.XmppBackupExport));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_backupSchedule, R.drawable.baseline_access_time_24, R.string.XmppBackupSchedule));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
         items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.XmppBackupInfo));
         addPgp(items);
@@ -478,6 +490,106 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       }
       finishBackup();
       UI.post(() -> showBackupResult(Lang.pluralBold(R.string.XmppBackupSaved, result.messages)));
+    }));
+  }
+
+  // Копії за розкладом
+
+  private BackupSchedule schedule;
+
+  private static int periodOf (int days) {
+    return days <= 0 ? R.string.XmppBackupNever : days == 1 ? R.string.XmppBackupDaily : days == 7 ? R.string.XmppBackupWeekly : R.string.XmppBackupMonthly;
+  }
+
+  private CharSequence describeSchedule () {
+    if (schedule == null) {
+      return Lang.getString(R.string.LoadingInformation);
+    }
+    String period = Lang.getString(periodOf(schedule.days));
+    if (schedule.days <= 0) {
+      return period;
+    }
+    if (!schedule.error.isEmpty()) {
+      return period + " • " + Lang.getString(R.string.XmppBackupFailed);
+    }
+    return schedule.savedDate == 0 ? period : period + " • " + Lang.getString(R.string.XmppBackupLast, Lang.getTimestamp(schedule.savedDate, java.util.concurrent.TimeUnit.SECONDS));
+  }
+
+  private void askSchedule () {
+    if (schedule == null) {
+      return;
+    }
+    final boolean isOn = schedule.days > 0;
+    final int[] days = {0, 1, 7, 30};
+    final int[] ids = {R.id.btn_backupNever, R.id.btn_backupDaily, R.id.btn_backupWeekly, R.id.btn_backupMonthly};
+    final IntList shown = new IntList(6), colors = new IntList(6);
+    final List<String> titles = new ArrayList<>();
+    for (int i = 0; i < ids.length; i++) {
+      shown.append(ids[i]);
+      colors.append(days[i] == schedule.days ? OptionColor.BLUE : OptionColor.NORMAL);
+      titles.add(Lang.getString(periodOf(days[i])));
+    }
+    if (isOn) {
+      shown.append(R.id.btn_backupFolder);
+      colors.append(OptionColor.NORMAL);
+      titles.add(Lang.getString(R.string.XmppBackupChange));
+    }
+    showOptions(Lang.getString(R.string.XmppBackupScheduleInfo), shown.get(), titles.toArray(new String[0]), colors.get(), null, (itemView, id) -> {
+      if (id == R.id.btn_backupFolder) {
+        askScheduleFolder(schedule.days);
+        return true;
+      }
+      for (int i = 0; i < ids.length; i++) {
+        if (ids[i] == id && days[i] != schedule.days) {
+          if (days[i] == 0 || isOn) {
+            setSchedule(days[i], "", "");
+          } else {
+            askScheduleFolder(days[i]);
+          }
+        }
+      }
+      return true;
+    });
+  }
+
+  private void askScheduleFolder (int days) {
+    askPassphrase(R.string.XmppBackupNewPassword, R.string.XmppBackupNewPasswordHint, (inputView, result) -> {
+      if (result.length() < MIN_PASSWORD) {
+        UI.showToast(R.string.XmppPgpBackupShort, android.widget.Toast.LENGTH_SHORT);
+        return false;
+      }
+      final int access = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+      openDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(access | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), Intents.ACTIVITY_RESULT_KEY_SAVE, uri -> {
+        try {
+          context.getContentResolver().takePersistableUriPermission(uri, access);
+        } catch (SecurityException e) {
+          Log.e("Cannot keep access to the folder", e);
+          UI.showToast(R.string.AccessError, android.widget.Toast.LENGTH_SHORT);
+          return;
+        }
+        setSchedule(days, uri.toString(), result);
+      });
+      return true;
+    });
+  }
+
+  private void setSchedule (int days, String folder, String password) {
+    tdlib.send(new SetBackupSchedule(days, folder, password), (ok, error) -> runOnUiThreadOptional(() -> {
+      if (error != null) {
+        UI.showError(error);
+      } else {
+        BackupTask.schedule(tdlib.id(), days);
+        if (days > 0) {
+          UI.showToast(R.string.XmppBackupSaving, android.widget.Toast.LENGTH_SHORT);
+          // Перша копія робиться одразу
+          UI.post(() -> {
+            if (!isDestroyed()) {
+              load();
+            }
+          }, 5000);
+        }
+      }
+      load();
     }));
   }
 
@@ -689,6 +801,8 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       pickBackup();
     } else if (id == R.id.btn_backupExport) {
       askBackupExport();
+    } else if (id == R.id.btn_backupSchedule) {
+      askSchedule();
     } else if (id == R.id.btn_changePassword) {
       askNewPassword();
     } else if (id == R.id.btn_signInProtection) {

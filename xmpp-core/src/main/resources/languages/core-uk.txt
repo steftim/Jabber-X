@@ -102,3 +102,4 @@ The server didn’t answer. The app will find out which password is right when i
 The server refused to change the password|Сервер відмовився змінити пароль
 The server doesn’t support blocking|Сервер не вміє блокувати
 Everyone from %s is blocked|Заблоковано всіх із %s
+The scheduled copy of messages and keys wasn’t saved. Check the chosen folder in the settings.|Копію повідомлень і ключів за розкладом не збережено. Перевірте вибрану теку в налаштуваннях.
