@@ -17,6 +17,7 @@ package org.thunderdog.challegram.player;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
@@ -77,33 +78,86 @@ public class RoundProgressView3 extends View {
 
 
     final int padding = Screen.dp(PADDING);
-    final float angle = 360f * progress;
-
-    RectF rectF = Paints.getRectF();
+    final RectF rectF = Paints.getRectF();
     rectF.set(padding, padding, viewWidth - padding, viewHeight - padding);
 
-    c.drawArc(rectF, -90, angle * trimStartFactor, false, strokePaintDefault);
-    c.drawArc(rectF, -90 + angle * trimEndFactor, angle * (1f - trimEndFactor), false, strokePaintDefault);
-    c.drawArc(rectF, -90 + angle * trimStartFactor, angle * (trimEndFactor - trimStartFactor), false, strokePaintFilling);
+    drawPart(c, rectF, 0f, progress * trimStartFactor, strokePaintDefault);
+    drawPart(c, rectF, progress * trimEndFactor, progress, strokePaintDefault);
+    drawPart(c, rectF, progress * trimStartFactor, progress * trimEndFactor, strokePaintFilling);
 
-    {
-      final double angleRad = Math.toRadians(-90 + angle * trimStartFactor);
-      float x = lastDrawStartPointerX = (float) Math.cos(angleRad) * rectF.width() / 2f + rectF.centerX();
-      float y = lastDrawStartPointerY = (float) Math.sin(angleRad) * rectF.width() / 2f + rectF.centerY();
-      c.drawCircle(x, y, Screen.dp(POINTER_RADIUS) * editFactor, Paints.fillingPaint(fillingColor));
-    }
+    pointAt(rectF, progress * trimStartFactor);
+    c.drawCircle(lastDrawStartPointerX = point[0], lastDrawStartPointerY = point[1], Screen.dp(POINTER_RADIUS) * editFactor, Paints.fillingPaint(fillingColor));
 
-    {
-      final double angleRad = Math.toRadians(-90 + angle * trimEndFactor);
-      float x = lastDrawEndPointerX = (float) Math.cos(angleRad) * rectF.width() / 2f + rectF.centerX();
-      float y = lastDrawEndPointerY = (float) Math.sin(angleRad) * rectF.width() / 2f + rectF.centerY();
-      c.drawCircle(x, y, Screen.dp(POINTER_RADIUS) * editFactor, Paints.fillingPaint(fillingColor));
-    }
+    pointAt(rectF, progress * trimEndFactor);
+    c.drawCircle(lastDrawEndPointerX = point[0], lastDrawEndPointerY = point[1], Screen.dp(POINTER_RADIUS) * editFactor, Paints.fillingPaint(fillingColor));
 
     this.lastDrawProgress = progress;
   }
 
 
+
+  // The frame goes clockwise from the middle of its top side. Positions along it are from 0 to 1.
+
+  private static final float[] CORNERS = {.125f, .375f, .625f, .875f};
+
+  private final float[] point = new float[2];
+  private final Path path = new Path();
+
+  private void drawPart (Canvas c, RectF rect, float from, float to, Paint paint) {
+    if (to <= from) {
+      return;
+    }
+    path.reset();
+    pointAt(rect, from);
+    path.moveTo(point[0], point[1]);
+    for (float corner : CORNERS) {
+      if (from < corner && corner < to) {
+        pointAt(rect, corner);
+        path.lineTo(point[0], point[1]);
+      }
+    }
+    pointAt(rect, to);
+    path.lineTo(point[0], point[1]);
+    c.drawPath(path, paint);
+  }
+
+  private void pointAt (RectF rect, float position) {
+    final float distance = MathUtils.clamp(position) * 8f; // each half of a side is 1
+    final float x, y;
+    if (distance <= 1f) {
+      x = distance; y = -1f;
+    } else if (distance <= 3f) {
+      x = 1f; y = distance - 2f;
+    } else if (distance <= 5f) {
+      x = 4f - distance; y = 1f;
+    } else if (distance <= 7f) {
+      x = -1f; y = 6f - distance;
+    } else {
+      x = distance - 8f; y = -1f;
+    }
+    point[0] = rect.centerX() + x * rect.width() / 2f;
+    point[1] = rect.centerY() + y * rect.height() / 2f;
+  }
+
+  /** Position on the frame in the direction of the finger, in degrees: the whole frame is 360. */
+  private static float angleAt (float dx, float dy) {
+    final float max = Math.max(Math.abs(dx), Math.abs(dy));
+    if (max == 0f) {
+      return 0f;
+    }
+    final float x = dx / max, y = dy / max;
+    final float distance;
+    if (y == -1f) {
+      distance = x >= 0f ? x : 8f + x;
+    } else if (x == 1f) {
+      distance = 2f + y;
+    } else if (y == 1f) {
+      distance = 4f - x;
+    } else {
+      distance = 6f - y;
+    }
+    return distance * 45f;
+  }
 
   private float editFactor;
 
@@ -184,8 +238,7 @@ public class RoundProgressView3 extends View {
         }
         break;
       case MotionEvent.ACTION_MOVE:
-        final double rad = Math.atan2(y - getMeasuredHeight() / 2f, x - getMeasuredWidth() / 2f);
-        float angle = ((float) Math.toDegrees(rad) + 360 + 90) % 360;
+        float angle = angleAt(x - getMeasuredWidth() / 2f, y - getMeasuredHeight() / 2f);
 
         if (captured == CAPTURED_END) {
           final float angleStart = 360 * visualProgress * trimStartFactor;

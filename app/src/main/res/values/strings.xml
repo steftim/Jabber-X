@@ -2703,7 +2703,7 @@
   <string name="UserMessagesPaid_one">Message %2$s for %1$s **star** per message</string>
   <string name="UserMessagesPaid_other">Message %2$s for %1$s **stars** per message</string>
   <string name="SecretChatFeatureUnsupported">%1$s\'s Telegram client doesn\'t support this feature. They need to install an update first.</string>
-  <string name="UseHqRoundVideos">Record HQ Round Videos</string>
+  <string name="UseHqRoundVideos">Record HQ Square Videos</string>
   <string name="DiscardVideoMessageTitle">Discard Video Message</string>
   <string name="DiscardVideoMessageDescription">Are you sure you want to discard your video message?</string>
   <string name="DiscardAudioMessageTitle">Discard Audio Message</string>

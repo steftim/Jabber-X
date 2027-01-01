@@ -401,15 +401,10 @@ public class RoundVideoRecorder {
     "#extension GL_OES_EGL_image_external : require\n" +
       "precision highp float;\n" +
       "varying vec2 vTextureCoord;\n" +
-      "uniform float scaleX;\n" +
-      "uniform float scaleY;\n" +
       "uniform float alpha;\n" +
       "uniform samplerExternalOES sTexture;\n" +
       "void main() {\n" +
-      "   vec2 coord = vec2((vTextureCoord.x - 0.5) * scaleX, (vTextureCoord.y - 0.5) * scaleY);\n" +
-      "   float coef = ceil(clamp(0.2601 - dot(coord, coord), 0.0, 1.0));\n" +
-      "   vec3 color = texture2D(sTexture, vTextureCoord).rgb * coef + (1.0 - step(0.001, coef));\n" +
-      "   gl_FragColor = vec4(color * alpha, alpha);\n" +
+      "   gl_FragColor = vec4(texture2D(sTexture, vTextureCoord).rgb * alpha, alpha);\n" +
       "}\n";
 
   private static final String FRAGMENT_SCREEN_SHADER =
@@ -944,8 +939,6 @@ public class RoundVideoRecorder {
     private int textureMatrixHandle;
     private int positionHandle;
     private int textureHandle;
-    private int scaleXHandle;
-    private int scaleYHandle;
     private int alphaHandle;
 
     private Integer lastCameraId = 0;
@@ -1173,8 +1166,6 @@ public class RoundVideoRecorder {
       GLES20.glEnableVertexAttribArray(positionHandle);
       GLES20.glVertexAttribPointer(textureHandle, 2, GLES20.GL_FLOAT, false, 8, textureBuffer);
       GLES20.glEnableVertexAttribArray(textureHandle);
-      GLES20.glUniform1f(scaleXHandle, scaleX);
-      GLES20.glUniform1f(scaleYHandle, scaleY);
       GLES20.glUniformMatrix4fv(vertexMatrixHandle, 1, false, mMVPMatrix, 0);
 
       GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
@@ -1433,8 +1424,6 @@ public class RoundVideoRecorder {
         } else {
           positionHandle = GLES20.glGetAttribLocation(drawProgram, "aPosition");
           textureHandle = GLES20.glGetAttribLocation(drawProgram, "aTextureCoord");
-          scaleXHandle = GLES20.glGetUniformLocation(drawProgram, "scaleX");
-          scaleYHandle = GLES20.glGetUniformLocation(drawProgram, "scaleY");
           alphaHandle = GLES20.glGetUniformLocation(drawProgram, "alpha");
           vertexMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uMVPMatrix");
           textureMatrixHandle = GLES20.glGetUniformLocation(drawProgram, "uSTMatrix");

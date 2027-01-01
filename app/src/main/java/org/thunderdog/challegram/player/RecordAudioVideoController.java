@@ -64,7 +64,6 @@ import org.thunderdog.challegram.ui.camera.CameraControlButton;
 import org.thunderdog.challegram.ui.camera.CameraController;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.HapticMenuHelper;
-import org.thunderdog.challegram.widget.CircleFrameLayout;
 import org.thunderdog.challegram.widget.NoScrollTextView;
 import org.thunderdog.challegram.widget.SendButton;
 import org.thunderdog.challegram.widget.ShadowView;
@@ -116,7 +115,7 @@ public class RecordAudioVideoController implements
   private TextView slideHintView;
   private TextView cancelView;
   private View cornerView;
-  private CircleFrameLayout videoLayout;
+  private FrameLayoutFix videoLayout;
   private View videoPlaceholderView;
   private RoundProgressView3 progressView;
   private SendButton sendButton;
@@ -401,7 +400,7 @@ public class RecordAudioVideoController implements
       ViewSupport.setHigherElevation(voiceVideoButtonView, recordBackground, true);
       rootLayout.addView(voiceVideoButtonView);
 
-      this.videoLayout = new CircleFrameLayout(context) {
+      this.videoLayout = new FrameLayoutFix(context) {
         @Override
         public boolean onTouchEvent (MotionEvent event) {
           return Views.isValid(this) && super.onTouchEvent(event);
@@ -423,7 +422,9 @@ public class RecordAudioVideoController implements
           videoPreviewView.toggleMuted();
         }
       });
-      this.videoLayout.setTransparentOutline(false);
+      // The whole frame is recorded, so all of it is shown
+      this.videoLayout.setOutlineProvider(android.view.ViewOutlineProvider.BOUNDS);
+      this.videoLayout.setClipToOutline(true);
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
         this.videoLayout.setTranslationZ(Screen.dp(1.5f));
         this.videoLayout.setElevation(Screen.dp(1f));
