@@ -1164,6 +1164,7 @@ class Account(
         if (!isHistory && m.sealed != null && !m.sealed.isPgp && encryptsByDefault && m.body !in Pgp.PROBLEMS && store.chat(peer.id)?.encryption == Omemo.AUTO) setEncryption(peer.id, m.encryption)
         if (row.outgoing && !isHistory) readInbox(peer.id, row.id)
       }
+      for ((chatId, rows) in fresh.groupBy { it.chatId }) changes.linkQuotes(chatId, rows, isHistory)
       if (isHistory) for ((chatId, rows) in fresh.groupBy { it.chatId }) {
         // Історія не стає непрочитаною, але й не робить прочитаним те, що надійшло раніше за неї
         val limit = firstUnread[chatId]?.minus(1) ?: Long.MAX_VALUE

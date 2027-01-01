@@ -106,10 +106,37 @@ internal class Changes(private val a: Account) {
     aliases.forEach { store.addAlias(id, it, row.stanzaId) }
     // Відкрите виправлення зашифрованого тексту не повинне виглядати захищеним
     if (m.encryption < row.encryption) store.setEncrypted(row, m.encryption)
-    if (row.text == m.body && row.isPlain == m.isPlain) return true
-    store.setEdited(row, m.body, m.attachment?.let(a::mediaOf), m.isPlain, m.millis)
+    val text = if (m.isPlain) m.body else withoutQuote(row, m.body)
+    if (row.text == text && row.isPlain == m.isPlain) return true
+    store.setEdited(row, text, m.attachment?.let(a::mediaOf), m.isPlain, m.millis)
     batch.edited += id to row.id
     return true
+  }
+
+  /**
+   * Перетворює цитату на початку тексту на звичайну відповідь, якщо процитоване повідомлення відоме.
+   * Історія надходить від нових до старих, тож разом зі сторінкою [fresh] перевіряються й новіші за неї цитати.
+   */
+  fun linkQuotes(chatId: Long, fresh: List<MessageRow>, isHistory: Boolean) {
+    val rows = if (isHistory) store.quotations(chatId, fresh.minOf { it.id }) else fresh.filter { it.text.startsWith('>') && it.replyId.isEmpty() && it.media == null && !it.isPlain && !it.service }
+    for (row in rows) {
+      val (quote, rest) = Quotes.split(row.text) ?: continue
+      val target = store.messagesBefore(chatId, row.id, Quotes.DEPTH).firstOrNull { canRefer(it) && isQuoted(quote, it) } ?: continue
+      store.setReply(row, rest, Reply(refOf(target), a.addressOf(target), quote))
+    }
+    // Відповідь позначено, а цитату в тексті ні
+    for (row in fresh) if (row.replyId.isNotEmpty() && row.quote.isEmpty()) {
+      val text = withoutQuote(row, row.text)
+      if (text != row.text) store.setReply(row, text, Reply(row.replyId, row.replyTo, Quotes.split(row.text)!!.first))
+    }
+  }
+
+  private fun isQuoted(quote: String, m: MessageRow) = Quotes.isOf(quote, m.text) || m.media != null && store.file(m.media.file)?.let { quote == it.url || quote == it.name } == true
+
+  /** Виправлення від такого клієнта знову містить цитату. */
+  private fun withoutQuote(row: MessageRow, text: String): String {
+    val (quote, rest) = (if (row.replyId.isEmpty()) null else Quotes.split(text)) ?: return text
+    return if (row.quote.isNotEmpty() && Quotes.isOf(quote, row.quote) || repliedTo(row)?.let { isQuoted(quote, it) } == true) rest else text
   }
 
   private fun retract(id: Long, m: ChatMessage, outgoing: Boolean, sender: Long, batch: Batch) {
@@ -128,7 +155,7 @@ internal class Changes(private val a: Account) {
     }
     val last = waiting.maxByOrNull { it.millis } ?: return row
     waiting.flatMap { it.aliases }.forEach { store.addAlias(row.chatId, it, row.stanzaId) }
-    store.setEdited(row, last.text, last.media, last.isPlain, last.millis)
+    store.setEdited(row, if (last.isPlain) last.text else withoutQuote(row, last.text), last.media, last.isPlain, last.millis)
     if (last.encryption < row.encryption) store.setEncrypted(row, last.encryption)
     return store.message(row.chatId, row.id)
   }

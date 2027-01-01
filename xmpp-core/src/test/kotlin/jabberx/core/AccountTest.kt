@@ -387,6 +387,33 @@ class AccountTest {
     serverPassword = "elsewhere"; assertFalse(restart()); assertTrue(seen<TdApi.UpdateServiceNotification>().isNotEmpty())
   }
 
+  @Test fun oldQuotesBecomeReplies() {
+    signIn(); roster(BOB); val c = chat(BOB)
+    fun top() = rows(c.id).first()
+    fun target(m: TdApi.Message) = (m.replyTo as? TdApi.MessageReplyToMessage)?.messageId
+    fun text(m: TdApi.Message) = (m.content as TdApi.MessageText).text.text
+    receive(BOB, "1", "Котра година?\nСкажіть"); receive(BOB, "2", "> Котра година?\n> Скажіть\nПівдень")
+    assertEquals("Південь", text(top())); assertEquals(rows(c.id).last().id, target(top()))
+    // Відповідь на відповідь, виправлення з тією самою цитатою і та сама станза вдруге
+    val second = top().id; receive(BOB, "3", "> > Котра година?\n> Південь\nДякую"); assertEquals("Дякую", text(top())); assertEquals(second, target(top()))
+    act(action(body = "> Південь\nЩиро дякую", replaces = "3", id = "4")); assertEquals("Щиро дякую", text(top()))
+    receive(BOB, "2", "> Котра година?\n> Скажіть\nПівдень"); assertEquals(3, rows(c.id).size)
+    // Сама лише цитата, невідомий текст і просто знак «більше» лишаються, як є
+    for (t in listOf("> Дякую", "> Такого не було\nні", "a > b")) { receive(BOB, "x$t", t); assertNull(top().replyTo) }
+  }
+
+  @Test fun quotesInHistoryFindTheirMessages() {
+    val n = 120
+    for (i in 1..n) archived(BOB, if (i % 2 == 0) "> питання ${i - 1}\nвідповідь $i" else "питання $i", outgoing = i % 2 == 0)
+    signIn(); roster(BOB); val c = chat(BOB); var from = 0L
+    repeat(12) { val page = request(TdApi.GetChatHistory(c.id, from, 0, 20, false)) as TdApi.Messages; from = page.messages.lastOrNull()?.id ?: from }
+    request(TdApi.Close()); open()
+    val all = ArrayList<TdApi.Message>(); from = 0
+    while (true) { val page = (request(TdApi.GetChatHistory(c.id, from, 0, 50, false)) as TdApi.Messages).messages; if (page.isEmpty()) break; all += page; from = page.last().id }
+    assertEquals(n, all.size); val byId = all.associateBy { it.id }; fun text(m: TdApi.Message) = (m.content as TdApi.MessageText).text.text
+    for (m in all.filter { it.isOutgoing }) assertEquals(text(m).replace("відповідь ", "").toInt() - 1, text(byId[(m.replyTo as TdApi.MessageReplyToMessage).messageId]!!).replace("питання ", "").toInt())
+  }
+
   @Test fun blockedListLivesOnServer() {
     signIn(); roster(BOB); val c = chat(BOB); val sender = TdApi.MessageSenderUser(c.id)
     fun isBlocked(id: Long = c.id) = (request(TdApi.GetChat(id)) as TdApi.Chat).blockList is TdApi.BlockListMain

@@ -405,7 +405,7 @@ class Store(private val file: File) {
       one("SELECT $MESSAGE FROM messages WHERE archive_id=? AND archive_id<>'' AND chat_id=?", m.archiveId, chatId, map = ::messageOf)?.let { return it }
     }
     if (m.stanzaId.isEmpty()) return null
-    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0 OR ?)", m.stanzaId, chatId, outgoing.int, m.body, (m.sealed != null || m.imported != null).int, map = ::messageOf)
+    return one("SELECT $MESSAGE FROM messages WHERE stanza_id=? AND chat_id=? AND outgoing=? AND (text=? OR edited<>0 OR ?)", m.stanzaId, chatId, outgoing.int, m.body, (m.sealed != null || m.imported != null || Quotes.split(m.body) != null).int, map = ::messageOf)
   }
 
   fun isDeleted(chatId: Long, m: ChatMessage) =
@@ -419,6 +419,11 @@ class Store(private val file: File) {
     run("UPDATE messages SET text=?, encryption=? WHERE chat_id=? AND id=?", text, encryption, m.chatId, m.id)
     if (media != null) setMedia(m, media)
   }
+  /** Не пов'язані з жодним повідомленням цитати, від [from] і новіші. */
+  fun quotations(chatId: Long, from: Long) = list("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id>=? AND text LIKE '>%' AND reply_id='' AND plain=0 AND kind='' AND service=0 ORDER BY id LIMIT 200", chatId, from, map = ::messageOf)
+  fun messagesBefore(chatId: Long, id: Long, limit: Int) = list("SELECT $MESSAGE FROM messages WHERE chat_id=? AND id<? AND service=0 ORDER BY id DESC LIMIT ?", chatId, id, limit, map = ::messageOf)
+  fun setReply(m: MessageRow, text: String, reply: Reply) =
+    run("UPDATE messages SET text=?, reply_id=?, reply_to=?, quote=? WHERE chat_id=? AND id=?", text, reply.id, reply.to, reply.quote, m.chatId, m.id)
   fun setText(m: MessageRow, text: String) = run("UPDATE messages SET text=? WHERE chat_id=? AND id=?", text, m.chatId, m.id)
   fun setMedia(m: MessageRow, media: Media) =
     run("UPDATE messages SET kind=?, file=?, media=? WHERE chat_id=? AND id=?", media.kind.name, media.file, media.toJson(), m.chatId, m.id)
