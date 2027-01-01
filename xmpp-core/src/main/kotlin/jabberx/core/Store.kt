@@ -462,12 +462,15 @@ class Store(private val file: File) {
   fun pending() = list("SELECT $MESSAGE FROM messages WHERE state=$PENDING ORDER BY id", map = ::messageOf)
   fun lastMessage(chatId: Long) = one("SELECT $MESSAGE FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 1", chatId, map = ::messageOf)
 
-  /** [id]: номер людини в групі, 0 у особистому чаті або якщо автор невідомий. */
-  class Author(val isMe: Boolean, val id: Long)
+  /** [ids]: номери людини в групі, 0 у особистому чаті або якщо автор невідомий. */
+  class Author(val isMe: Boolean, val ids: List<Long>)
+
+  /** Усі, чиї повідомлення збережено в групі, крім нас. */
+  fun authors(chatId: Long) = list("SELECT DISTINCT sender FROM messages WHERE chat_id=? AND outgoing=0 AND service=0 AND sender<>0", chatId) { it.getLong(0) }
 
   private fun only(kinds: List<Media.Kind>, author: Author?) =
     (if (kinds.isEmpty()) "" else " AND kind IN (${kinds.joinToString { "'$it'" }})") +
-      (if (author == null) "" else if (author.isMe) " AND outgoing=1" else " AND outgoing=0 AND sender=${author.id}")
+      (if (author == null) "" else if (author.isMe) " AND outgoing=1" else " AND outgoing=0 AND sender IN (${author.ids.joinToString()})")
 
   /** Нові спершу. Без [offset] саме повідомлення [from] не входить; -1 додає його, менші значення додають новіші. */
   fun history(chatId: Long, from: Long, offset: Int, limit: Int, query: String = "", kinds: List<Media.Kind> = emptyList(), author: Author? = null): List<MessageRow> {

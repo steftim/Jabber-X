@@ -627,7 +627,40 @@ internal class Groups(private val a: Account) {
     return members(id).firstOrNull { it.peer.id == userId }?.let(::member)
   }
 
+  /**
+   * Усі номери однієї людини. Архів кімнати приховує адреси, тому ті самі слова з архіву
+   * записані за псевдонімом у кімнаті, а почуті наживо за справжньою адресою.
+   */
+  fun sameAs(id: Long, userId: Long): List<Long> {
+    val p = store.peer(userId) ?: return listOf(userId)
+    val present = live[id]?.occupants?.values.orEmpty()
+    val others = if (p.kind == Store.OCCUPANT) {
+      listOfNotNull(present.firstOrNull { it.jid.isNotEmpty() && "${jid(id)}/${it.nick}" == p.jid }?.let { store.peer(it.jid) })
+    } else {
+      (present.filter { it.jid == p.jid }.map { it.nick } + p.nick).filter { it.isNotEmpty() }.distinct().mapNotNull { store.peer("${jid(id)}/$it") }
+    }
+    return (listOf(userId) + others.map { it.id }).distinct()
+  }
+
+  /** Ті, хто писав у кімнаті, але зараз відсутній і не записаний. */
+  private fun absent(id: Long, present: List<Member>): List<Member> {
+    val known = present.flatMapTo(HashSet()) { sameAs(id, it.peer.id) }
+    val found = ArrayList<Member>()
+    for (author in store.authors(id)) {
+      if (author in known) continue
+      known += sameAs(id, author)
+      store.peer(author)?.let { found += Member(it, Rank.NONE) }
+    }
+    return found
+  }
+
   fun search(id: Long, query: String, filter: TdApi.ChatMembersFilter?, limit: Int): TdApi.ChatMembers {
+    if (filter is TdApi.ChatMembersFilterContacts) {
+      // Так питає лише вибір автора під час пошуку повідомлень
+      val present = members(id)
+      val authors = (present + absent(id, present)).filter { a.matches(it.peer, query) }
+      return TdApi.ChatMembers(authors.size, authors.take(limit).map(::member).toTypedArray())
+    }
     val found = members(id).filter {
       (filter !is TdApi.ChatMembersFilterAdministrators || it.rank < Rank.MEMBER) && a.matches(it.peer, query)
     }

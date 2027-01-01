@@ -1847,6 +1847,22 @@ class AccountTest {
     assertEquals(emptyList<String>(), found(TdApi.MessageSenderUser(1)))
   }
 
+  @Test fun searchJoinsLiveAndArchivedWordsOfOnePerson() {
+    signIn(); val c = chat(ROOM)
+    inRoom(ROOM, "carol", "з архіву"); inRoom(ROOM, "dave", "давно пішов")
+    transport.listener.onOccupant(ROOM, Occupant("carol", "carol@example.org", Rank.MEMBER, true)); settle()
+    inRoom(ROOM, "carol", "наживо", author = "carol@example.org")
+    fun found(sender: TdApi.MessageSender?) = (request(TdApi.SearchChatMessages(c.id, null, "", sender, 0, 0, 20, null)) as TdApi.FoundChatMessages).messages.map(::textOf)
+    for (text in listOf("з архіву", "наживо")) assertEquals(listOf("наживо", "з архіву"), found(rows(c.id).first { textOf(it) == text }.senderId))
+    val people = (request(TdApi.SearchChatMembers(c.id, "", 30, TdApi.ChatMembersFilterContacts())) as TdApi.ChatMembers).members.map { it.memberId }
+    val dave = rows(c.id).first { textOf(it) == "давно пішов" }.senderId as TdApi.MessageSenderUser
+    assertEquals(1, people.count { (it as TdApi.MessageSenderUser).userId == dave.userId })
+    assertEquals(listOf("давно пішов"), found(dave))
+    assertEquals("carol двічі", people.size, people.map { found(it) }.filter { it.isNotEmpty() }.toSet().size + people.count { found(it).isEmpty() })
+    val mentioned = (request(TdApi.SearchChatMembers(c.id, "", 30, null)) as TdApi.ChatMembers).members
+    assertTrue(mentioned.none { (it.memberId as TdApi.MessageSenderUser).userId == dave.userId })
+  }
+
   @Test fun searchKnowsHowMuchIsFound() {
     signIn(); val c = chat(BOB)
     for (i in 1..45) receive(BOB, "m$i", if (i % 9 == 0) "інше $i" else "слово $i")

@@ -2057,21 +2057,22 @@ class Account(
     if (kinds == null) return TdApi.FoundChatMessages(0, emptyArray(), 0)
     val limit = q.limit.coerceIn(1, 100)
     val from = q.senderId?.let { authorIn(q.chatId, it) ?: return TdApi.FoundChatMessages(0, emptyArray(), 0) }
-    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, q.query.orEmpty(), kinds, from)
+    val query = q.query.orEmpty()
+    val rows = store.history(q.chatId, q.fromMessageId, q.offset, limit, query, kinds, from)
     // Інтерфейс гортає далі, лише поки знає, що знайдено більше, ніж показано
-    val key = listOf(q.chatId, q.query.orEmpty(), kinds, from?.isMe, from?.id)
+    val key = listOf(q.chatId, query, kinds, from?.isMe, from?.ids)
     if (q.fromMessageId == 0L || key != counted?.first) {
-      counted = key to if (q.fromMessageId == 0L && q.offset == 0 && rows.size < limit) rows.size else store.count(q.chatId, q.query.orEmpty(), kinds, from)
+      counted = key to if (q.fromMessageId == 0L && q.offset == 0 && rows.size < limit) rows.size else store.count(q.chatId, query, kinds, from)
     }
     return TdApi.FoundChatMessages(counted!!.second, rows.map(::message).toTypedArray(), if (rows.size < limit) 0 else rows.last().id)
   }
 
   /** null: ця людина нічого не могла написати в цьому чаті. */
   private fun authorIn(chatId: Long, sender: TdApi.MessageSender): Store.Author? = when {
-    sender is TdApi.MessageSenderUser && sender.userId == me.id -> Store.Author(true, 0)
-    sender is TdApi.MessageSenderUser && chatId < 0 -> Store.Author(false, sender.userId)
-    sender is TdApi.MessageSenderUser && sender.userId == chatId -> Store.Author(false, 0)
-    sender is TdApi.MessageSenderChat && chatId < 0 && sender.chatId == chatId -> Store.Author(false, 0)
+    sender is TdApi.MessageSenderUser && sender.userId == me.id -> Store.Author(true, emptyList())
+    sender is TdApi.MessageSenderUser && chatId < 0 -> Store.Author(false, groups.sameAs(chatId, sender.userId))
+    sender is TdApi.MessageSenderUser && sender.userId == chatId -> Store.Author(false, listOf(0))
+    sender is TdApi.MessageSenderChat && chatId < 0 && sender.chatId == chatId -> Store.Author(false, listOf(0))
     else -> null
   }
 

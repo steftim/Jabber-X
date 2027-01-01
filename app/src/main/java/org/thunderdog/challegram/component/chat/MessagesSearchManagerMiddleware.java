@@ -54,16 +54,12 @@ public class MessagesSearchManagerMiddleware {
 
   @UiThread
   private void sendSearchRequest (String contextId, TdApi.SearchChatMessages query, Client.ResultHandler resultHandler) {
-    final boolean needSendUserFilterToServer = query.senderId != null && !tdlib.isUserChat(query.chatId);
-    final boolean needSendTypeFilterToServer = query.filter != null && !isFilterPolyfill(query.filter);
-    final boolean needSendDoubleRequestToServer = needSendTypeFilterToServer && needSendUserFilterToServer;
-    final boolean needLocalFilterByUser = query.senderId != null && tdlib.isUserChat(query.chatId);
-    final boolean needLocalFilterByType = isFilterPolyfill(query.filter);
+    // The core filters by sender and by type at once in any chat, except for the type made up here
+    final boolean needUseLocalFilter = isFilterPolyfill(query.filter);
     final boolean isBottomChunkRequest = query.offset < 0 && (1 - query.offset == query.limit);
     final boolean isTopChunkRequest = query.offset == 0;
-    final boolean needUseLocalFilter = needLocalFilterByType || needLocalFilterByUser;
 
-    if (!needSendDoubleRequestToServer && !needUseLocalFilter) {
+    if (!needUseLocalFilter) {
       tdlib.client().send(query, resultHandler);
       return;
     }
@@ -118,24 +114,10 @@ public class MessagesSearchManagerMiddleware {
   }
 
   public static class BaseSearchResultManager implements SendSearchRequestManager {
-    private final boolean needLocalFilterByUser;
-    private final boolean needLocalFilterByType;
-    private final boolean needSendDoubleRequest;
-    private final TdApi.MessageSender senderFilter;
     private final TdApi.SearchMessagesFilter typeFilter;
     private final Tdlib tdlib;
 
-    private boolean doubleRequestWithoutSenderId = false;
-    private boolean doubleRequestWithoutFilter = false;
-
     public BaseSearchResultManager (Tdlib tdlib, TdApi.SearchChatMessages query) {
-      boolean needSendUserFilterToServer = query.senderId != null && !tdlib.isUserChat(query.chatId);
-      boolean needSendTypeFilterToServer = query.filter != null && !isFilterPolyfill(query.filter);
-
-      this.needLocalFilterByUser = query.senderId != null && tdlib.isUserChat(query.chatId);
-      this.needLocalFilterByType = isFilterPolyfill(query.filter);
-      this.needSendDoubleRequest = needSendTypeFilterToServer && needSendUserFilterToServer;
-      this.senderFilter = query.senderId;
       this.typeFilter = query.filter;
       this.tdlib = tdlib;
     }
@@ -143,53 +125,12 @@ public class MessagesSearchManagerMiddleware {
     @Override
     @UiThread
     public void send (TdApi.SearchChatMessages function, Client.ResultHandler handler) {
-      if (needSendDoubleRequest && !doubleRequestWithoutSenderId && !doubleRequestWithoutFilter) {
-        getDoubleRequestFilter(function, handler);
-        return;
-      }
-
-      if (needSendDoubleRequest) {
-        tdlib.client().send(safeSearchChatQuery(function, doubleRequestWithoutSenderId, doubleRequestWithoutFilter), handler);
-        return;
-      }
-      tdlib.client().send(safeSearchChatQuery(function, needLocalFilterByUser, needLocalFilterByType), handler);
-    }
-
-    private void getDoubleRequestFilter (TdApi.SearchChatMessages function, Client.ResultHandler handler) {
-      Client.ResultHandler[] handlers = new Client.ResultHandler[2];
-      waitMany(handlers, (o) -> onDoubleRequestFilterResult(handler, o[0], o[1]));
-      tdlib.client().send(safeSearchChatQuery(function, true, false), handlers[0]);
-      tdlib.client().send(safeSearchChatQuery(function, false, true), handlers[1]);
-    }
-
-    private void onDoubleRequestFilterResult (Client.ResultHandler handler, TdApi.Object withoutSender, TdApi.Object withoutFilter) {
-      UI.post(() -> {
-        TdApi.Messages messagesWithoutFilter = getMessages(withoutFilter, handler);
-        TdApi.Messages messagesWithoutSender = getMessages(withoutSender, handler);
-        if (messagesWithoutFilter == null || messagesWithoutSender == null) return;
-
-        if (messagesWithoutSender.totalCount < messagesWithoutFilter.totalCount) {
-          doubleRequestWithoutSenderId = true;
-          doubleRequestWithoutFilter = false;
-          tdlib.runOnTdlibThread(() -> handler.onResult(messagesWithoutSender));
-        } else {
-          doubleRequestWithoutSenderId = false;
-          doubleRequestWithoutFilter = true;
-          tdlib.runOnTdlibThread(() -> handler.onResult(messagesWithoutFilter));
-        }
-      });
+      tdlib.client().send(safeSearchChatQuery(function, false, true), handler);
     }
 
     @Override
     public boolean filter (TdApi.Message message) {
-      boolean result = true;
-      if (needLocalFilterByUser || doubleRequestWithoutSenderId) {
-        result = filterBySender(message, senderFilter);
-      }
-      if (needLocalFilterByType || doubleRequestWithoutFilter) {
-        result &= filterByType(tdlib, message, typeFilter);
-      }
-      return result;
+      return filterByType(tdlib, message, typeFilter);
     }
   }
 
