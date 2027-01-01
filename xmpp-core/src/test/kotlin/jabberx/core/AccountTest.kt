@@ -1857,6 +1857,13 @@ class AccountTest {
     assertTrue(text.length < 400)
   }
 
+  @Test fun roomDoesNotRenameAPersonWeTalkTo() {
+    signIn(); chat(ROOM); val eve = "eve@example.org"
+    fun nick(name: String) { transport.listener.onMessage(ChatMessage(ROOM, false, name, name, name, 1000L + name.length, true, isRoom = true, nick = name, author = eve)); settle() }
+    nick("єва"); assertEquals("єва", chat(eve).title); nick("єва2"); assertEquals("єва2", chat(eve).title)
+    receive(eve, "m1", "привіт"); nick("підробка"); assertEquals("єва2", chat(eve).title)
+  }
+
   @Test fun authorOfOldMessageIsNotWhoeverHasTheNickNow() {
     signIn(); val room = chat(ROOM).id
     fun author(id: String, time: Long?) = ChatMessage(ROOM, false, id, id, id, time ?: System.currentTimeMillis(), time != null, isRoom = true, nick = "bob", author = "carol@example.org").let { m ->

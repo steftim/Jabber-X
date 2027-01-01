@@ -243,8 +243,8 @@ internal class Groups(private val a: Account) {
   private fun findPerson(room: Long, nick: String, author: String): PeerRow {
     if (author.isNotEmpty()) {
       val p = a.peerFor(author)
-      // Чужу кімнату не питають, як звати людину з контактів
-      if (!p.inRoster && p.nick != nick && nick.isNotEmpty()) {
+      // Чужу кімнату не питають, як звати людину з контактів або ту, з якою вже є розмова (SEC-29)
+      if (!p.inRoster && p.nick != nick && nick.isNotEmpty() && (p.nick.isEmpty() || store.lastMessage(p.id) == null)) {
         store.setNick(p.id, nick)
         return store.peer(p.id)!!.also(a::announceUser)
       }
