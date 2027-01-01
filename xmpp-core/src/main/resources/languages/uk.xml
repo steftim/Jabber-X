@@ -1049,6 +1049,10 @@
   <string name="XmppBackupImported_few">Імпортовано або розшифровано %1$s повідомлення.</string>
   <string name="XmppBackupImported_many">Імпортовано або розшифровано %1$s повідомлень.</string>
   <string name="XmppBackupImported_other">Імпортовано або розшифровано %1$s повідомлення.</string>
+  <string name="XmppBackupFiles_one">Відновлено %1$s файл.</string>
+  <string name="XmppBackupFiles_few">Відновлено %1$s файли.</string>
+  <string name="XmppBackupFiles_many">Відновлено %1$s файлів.</string>
+  <string name="XmppBackupFiles_other">Відновлено %1$s файлу.</string>
   <string name="XmppBackupGroups_one">Пропущено %1$s групу, бо її немає в JabberX. Приєднайтеся до неї та імпортуйте копію ще раз.</string>
   <string name="XmppBackupGroups_few">Пропущено %1$s групи, бо їх немає в JabberX. Приєднайтеся до них та імпортуйте копію ще раз.</string>
   <string name="XmppBackupGroups_many">Пропущено %1$s груп, бо їх немає в JabberX. Приєднайтеся до них та імпортуйте копію ще раз.</string>

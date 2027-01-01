@@ -406,6 +406,9 @@ public class EncryptionController extends RecyclerViewController<Long> implement
         load(); // у копії міг бути ключ OpenPGP
       }
       SpannableStringBuilder text = new SpannableStringBuilder(Lang.pluralBold(R.string.XmppBackupImported, result.messages));
+      if (result.files > 0) {
+        text.append("\n\n").append(Lang.pluralBold(R.string.XmppBackupFiles, result.files));
+      }
       if (!result.hasKeys) {
         text.append("\n\n").append(Lang.getString(R.string.XmppBackupNoKeys));
       }

@@ -2205,6 +2205,30 @@ class AccountTest {
     }
   }
 
+  @Test fun backupBringsAttachments() {
+    val file = File(directory, "files.ceb")
+    val bytes = ByteArray(5000) { it.toByte() }
+    Backup.save(file, ME, "пароль", false) { write ->
+      write("conversations", mapOf("uuid" to "c", "contactJid" to BOB, "mode" to 0))
+      for (n in 1..3) write("messages", mapOf("conversationUuid" to "c", "uuid" to "u$n", "type" to 1, "status" to 0, "encryption" to 0, "timeSent" to clock(), "oob" to 1,
+        "remoteMsgId" to "f$n", "body" to "https://files.example.org/$n.bin|5000", "relativeFilePath" to "\${FILES}/$n.bin"))
+      fun part(n: Int, number: Int, from: Int, to: Int) = write("files", mapOf("path" to "\${FILES}/$n.bin", "sequence" to number, "content" to Backup.encode(bytes.copyOfRange(from, to))))
+      part(1, 0, 0, 4000); part(1, 1, 4000, 5000)
+      // Обірваний, зайвий і неповний
+      part(2, 0, 0, 4000); write("files", mapOf("path" to "\${FILES}/2.bin", "truncated" to true))
+      part(9, 0, 0, 100); part(3, 1, 0, 100)
+    }
+    signIn(); roster(BOB)
+    val result = request(ImportBackup(file.path, "пароль")) as BackupResult
+    assertEquals(listOf(3, 1), listOf(result.messages, result.files))
+    val found = (request(TdApi.GetChatHistory(chat(BOB).id, 0, 0, 50, false)) as TdApi.Messages).messages.map { (it.content as TdApi.MessageDocument).document }.associateBy { it.fileName }
+    val saved = found.getValue("1.bin").document.local
+    assertTrue(saved.isDownloadingCompleted); assertArrayEquals(bytes, File(saved.path).readBytes())
+    for (n in 2..3) assertFalse(found.getValue("$n.bin").document.local.isDownloadingCompleted)
+    assertEquals(0, File(saved.path).parentFile!!.listFiles()!!.count { it.name.endsWith(".part") })
+    (request(ImportBackup(file.path, "пароль")) as BackupResult).let { assertEquals(listOf(0, 0), listOf(it.messages, it.files)) }
+  }
+
   @Test fun monoclesBackupBringsPostQuantumKeys() {
     val old = PqDevice(ME, "old").publish(); val classic = Device(ME, "classic"); classic.keys.refill(); val bob = PqDevice(BOB).publish()
     // Перше monocles встиг прочитати, решту надіслано після копії

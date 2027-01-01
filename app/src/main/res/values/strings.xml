@@ -1597,6 +1597,8 @@
   <string name="XmppBackupNoKeys">There are no keys of another device in this copy, so only the messages were imported.</string>
   <string name="XmppBackupImported_one">%1$s message imported or decrypted.</string>
   <string name="XmppBackupImported_other">%1$s messages imported or decrypted.</string>
+  <string name="XmppBackupFiles_one">%1$s file restored.</string>
+  <string name="XmppBackupFiles_other">%1$s files restored.</string>
   <string name="XmppBackupGroups_one">%1$s group was skipped because it is not in JabberX. Join it and import the copy again.</string>
   <string name="XmppBackupGroups_other">%1$s groups were skipped because they are not in JabberX. Join them and import the copy again.</string>
   <string name="XmppBackupSaved_one">The copy is saved: %1$s message and the keys of this device.</string>

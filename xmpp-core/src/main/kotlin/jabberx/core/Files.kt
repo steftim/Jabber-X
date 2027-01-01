@@ -182,6 +182,18 @@ class Files(
     owner.onFileReady(store.file(id)!!)
   }
 
+  /** Куди записати вміст, власник якого з'ясується пізніше. */
+  fun temporary() = File(directory.apply { mkdirs() }, "${UUID.randomUUID()}.part")
+
+  /** Вміст файлу, який уже не треба завантажувати. false, якщо такого файлу немає в чатах або він уже на пристрої. */
+  fun restore(url: String, content: File): Boolean {
+    val f = store.fileByUrl(url)
+    if (f == null || f.id in active || f.path.isNotEmpty() && File(f.path).isFile || !content.renameTo(target(f))) { content.delete(); return false }
+    complete(f.id, target(f))
+    publish(f.id)
+    return true
+  }
+
   // Вивантаження
 
   /** Показує файл як такий, що надсилається, доки завантажуються ключі. */

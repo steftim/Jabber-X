@@ -1399,11 +1399,20 @@ class Account(
           store.countMessages() - before + revealed.size
         }
       }
-      backup.messages { row ->
-        Backup.message(row, contents.chats)?.let { batch += it }
-        if (batch.size >= 500) flush()
+      val restored = RestoredFiles()
+      try {
+        backup.messages({ path, number, bytes -> flush(); restored.add(path, number, bytes) }) { row ->
+          Backup.message(row, contents.chats)?.let { m ->
+            batch += m
+            row["relativeFilePath"]?.let { if (m.attachment != null) restored.urls[it] = m.attachment.url }
+          }
+          if (batch.size >= 500) flush()
+        }
+        flush()
+        restored.finish()
+      } finally {
+        restored.drop()
       }
-      flush()
       val hasKeys = inCore {
         val records = contents.records + contents.keys?.records().orEmpty()
         // Кожен вид ключів додається окремо
@@ -1414,12 +1423,45 @@ class Account(
         if (isPgpAdded) store.firstWithText(Pgp.NO_KEY)?.let(::readAgain)
         added || isPgpAdded
       }
-      BackupResult(count, hasKeys, missing.size)
+      BackupResult(count, hasKeys, missing.size, restored.count)
     } catch (e: Throwable) {
       Log.w(TAG, "Копію не прочитано: ${e.javaClass.simpleName}: ${e.message}")
       if (e is Backup.WrongPassphrase) TdApi.Error(ImportBackup.ERROR_PASSPHRASE, "Wrong passphrase") else invalid(e.message ?: "The backup can’t be read")
     }
     CoreThread.post { reply(result) }
+  }
+
+  /** Складає вкладення з копії з частин, які йдуть підряд. */
+  private inner class RestoredFiles {
+    /** Яким шляхом файл названо в повідомленні, і його адреса. */
+    val urls = HashMap<String, String>()
+    var count = 0
+    private var path = ""
+    private var next = 0
+    private var part: File? = null
+
+    fun add(path: String, number: Int, bytes: ByteArray?) {
+      if (path != this.path) { finish(); this.path = path; next = 0 }
+      // Файл без повідомлення нам ні до чого, а без якоїсь частини він зіпсований
+      if (path !in urls || next < 0) return
+      if (bytes == null || number != next++) { next = -1; return drop() }
+      val file = part ?: files.temporary().also { part = it }
+      try {
+        java.io.FileOutputStream(file, true).use { it.write(bytes) }
+      } catch (e: java.io.IOException) {
+        Log.w(TAG, "Вкладення з копії: ${e.message}")
+        next = -1
+        drop()
+      }
+    }
+
+    fun finish() {
+      val file = part ?: return
+      part = null
+      if (inCore { files.restore(urls.getValue(path), file) }) count++
+    }
+
+    fun drop() { part?.delete(); part = null }
   }
 
   private fun exportBackup(q: ExportBackup, reply: (TdApi.Object) -> Unit) {

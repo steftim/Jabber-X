@@ -217,9 +217,11 @@ class BackupResult(
   @JvmField val hasKeys: Boolean,
   /** Скільки груп пропущено, бо в JabberX їх немає. */
   @JvmField val missingGroups: Int,
+  /** Скільки вкладень відновлено з копії. */
+  @JvmField val files: Int = 0,
 ) : TdApi.Object() {
   override fun getConstructor() = 0x6a78001c
-  override fun toString() = "BackupResult { messages = $messages, hasKeys = $hasKeys, missingGroups = $missingGroups }"
+  override fun toString() = "BackupResult { messages = $messages, hasKeys = $hasKeys, missingGroups = $missingGroups, files = $files }"
 }
 
 // OpenPGP
