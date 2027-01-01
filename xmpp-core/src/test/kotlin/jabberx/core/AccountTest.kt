@@ -1761,6 +1761,18 @@ class AccountTest {
     assertTrue((chat("mallory@example.org").lastMessage!!.content as TdApi.MessageText).text.text.contains("spam@rooms"))
   }
 
+  @Test fun authorOfOldMessageIsNotWhoeverHasTheNickNow() {
+    signIn(); val room = chat(ROOM).id
+    fun author(id: String, time: Long?) = ChatMessage(ROOM, false, id, id, id, time ?: System.currentTimeMillis(), time != null, isRoom = true, nick = "bob", author = "carol@example.org").let { m ->
+      transport.listener.onMessage(m); settle()
+      val found = (request(TdApi.GetChatHistory(room, 0, 0, 50, false)) as TdApi.Messages).messages.first { (it.content as? TdApi.MessageText)?.text?.text == id }
+      (request(TdApi.GetUserFullInfo((found.senderId as TdApi.MessageSenderUser).userId)) as TdApi.UserFullInfo).bio!!.text
+    }
+    assertEquals("carol@example.org", author("старе", 1000))
+    // У живому повідомленні автора називає присутність, а не відправник
+    assertEquals("bob@example.org", author("нове", null))
+  }
+
   @Test fun leavingAndBookmarksFromOtherDevices() {
     signIn(); val c = chat(ROOM)
     request(TdApi.LeaveChat(c.id))
