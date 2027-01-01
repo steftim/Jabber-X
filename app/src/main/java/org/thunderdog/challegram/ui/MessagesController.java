@@ -10200,6 +10200,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
             for (int i = sentMessagesCount - 1; i >= 0; i--) {
               tdlib.listeners().unsubscribeFromUpdates(sentMessages.get(i));
             }
+            manager.releaseSentMessages(sentMessages);
             List<TGMessage> parsedMessages = manager.parseMessages(sentMessages);
             tdlib.ui().post(() -> {
               if (isSchedule == areScheduled && getChatId() == chatId) {

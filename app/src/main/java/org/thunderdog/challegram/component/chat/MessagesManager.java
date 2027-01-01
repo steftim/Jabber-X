@@ -1216,10 +1216,18 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     }
   }
 
-  private List<TdApi.Message> sentMessages;
+  private volatile List<TdApi.Message> sentMessages;
 
   public void setSentMessages (List<TdApi.Message> sentMessages) {
     this.sentMessages = sentMessages;
+  }
+
+  /** From now on changes of these messages are applied to the list: what was parsed wouldn't see them. */
+  @WorkerThread
+  public void releaseSentMessages (List<TdApi.Message> sentMessages) {
+    if (this.sentMessages == sentMessages) {
+      this.sentMessages = null;
+    }
   }
 
   @UiThread

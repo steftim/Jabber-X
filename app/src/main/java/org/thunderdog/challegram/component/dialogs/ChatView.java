@@ -673,16 +673,18 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
     }
 
     if (chat.isSending()) {
-      int x = chat.getChecksRight() - Screen.dp(10f) - Screen.dp(Icons.CLOCK_SHIFT_X);
-      Icons.drawBitmapRtl(
-        c,
-        R.drawable.deproko_baseline_clock_24,
-        x,
-        getClockTop(chatListMode) - Screen.dp(Icons.CLOCK_SHIFT_Y),
-        Paints.getIconLightPorterDuffPaint(),
-        viewWidth,
-        rtl
-      );
+      if (!chat.isFailed()) { // Otherwise there is a badge with an exclamation mark
+        int x = chat.getChecksRight() - Screen.dp(10f) - Screen.dp(Icons.CLOCK_SHIFT_X);
+        Icons.drawBitmapRtl(
+          c,
+          R.drawable.deproko_baseline_clock_24,
+          x,
+          getClockTop(chatListMode) - Screen.dp(Icons.CLOCK_SHIFT_Y),
+          Paints.getIconLightPorterDuffPaint(),
+          viewWidth,
+          rtl
+        );
+      }
     } else {
       int x = chat.getChecksRight();
       int y = getClockTop(chatListMode);
