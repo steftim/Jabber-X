@@ -76,12 +76,21 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_internal_network_is_closed(self):
         sender = Sender()
-        for url in (self.url, "https://127.0.0.1/x", "https://10.0.0.1/x", "https://[::1]/x", "https://[::ffff:127.0.0.1]/x", "file:///etc/passwd"):
+        for url in (
+            self.url, "https://127.0.0.1/x", "https://10.0.0.1/x", "https://[::1]/x",
+            "https://[::ffff:127.0.0.1]/x", "https://[64:ff9b::127.0.0.1]/x",
+            "https://[64:ff9b::169.254.169.254]/x", "https://[64:ff9b:1::10.0.0.1]/x",
+            "https://[::ffff:0:127.0.0.1]/x", "https://u:p@1.1.1.1/x",
+            "https://1.1.1.1:8443/x", "file:///etc/passwd",
+        ):
             self.assertIn(await self.refused(sender, self.node(url)), ("not-acceptable", "item-not-found"), url)
+        self.assertEqual(await self.refused(sender, "A" * 2049), "item-not-found")
         with self.assertRaises(OSError): await PublicResolver().resolve("localhost", 443)
         self.assertEqual(await self.refused(sender, self.node("https://localhost/x")), "remote-server-timeout")
         await sender.session.close()
         self.assertTrue(is_public("1.1.1.1"))
+        self.assertFalse(is_public("64:ff9b::127.0.0.1"))
+        self.assertFalse(is_public("::ffff:0:127.0.0.1"))
 
 
 class StanzaTest(unittest.IsolatedAsyncioTestCase):
@@ -129,6 +138,10 @@ class StanzaTest(unittest.IsolatedAsyncioTestCase):
     async def test_foreign_servers(self):
         answer = await self.ask("set", self.PUBLISH, allowed=("example.net",))
         self.assertEqual(self.error(answer), ("auth", [f"{{{STANZAS}}}forbidden"]))
+        self.assertEqual(self.pushed, [])
+        # Користувач дозволеного домену не є самим сервером
+        user = await self.ask("set", self.PUBLISH, allowed=("example.org",), sender="mallory@example.org")
+        self.assertEqual(self.error(user), ("auth", [f"{{{STANZAS}}}forbidden"]))
         self.assertEqual(self.pushed, [])
         self.assertEqual((await self.ask("set", self.PUBLISH, allowed=("example.org",)))["type"], "result")
 
