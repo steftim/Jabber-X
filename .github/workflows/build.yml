@@ -29,7 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [test, apk-arm64, apk-armv7]
+        # APKs are built only for releases
+        task: ${{ fromJSON(inputs.version && '["test", "apk-arm64", "apk-armv7"]' || '["test"]') }}
     defaults:
       run:
         shell: bash

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Збірка в чистому середовищі, з кореня репозиторію:
-#   build.sh test                  тести ядра й перевірка, що воно не кличе методів, яких немає в Android 5
+#   build.sh test                  тести ядра й перевірка, що воно не кличе методів, яких немає в Android 5;
+#                                  компіляція застосунку без APK
 #   build.sh apk-arm64 [v1.2.3]    непідписаний мінімізований APK у ci-out/ для Android 13 і новіших
 #   build.sh apk-armv7 [v1.2.3]    те саме для Android 5 і новіших
 set -euo pipefail
@@ -32,7 +33,7 @@ apk() {
   ls -l ci-out
 }
 case ${1:-} in
-  test) g :tdlib:testLatestDebugUnitTest :tdlib:lintLollipopRelease -Pabi=arm64 ;;
+  test) g :tdlib:testLatestDebugUnitTest :tdlib:lintLollipopRelease :app:compileLatestDebugJavaWithJavac -Pabi=arm64 ;;
   apk-arm64) apk Latest arm64 ;;
   apk-armv7) apk Lollipop arm32 ;;
   *) echo "build.sh test|apk-arm64|apk-armv7 [тег]" >&2; exit 1 ;;
