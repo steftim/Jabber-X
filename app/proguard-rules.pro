@@ -45,6 +45,7 @@
 # WebRTC calls these from native code
 -keep class org.webrtc.** { *; }
 -keep class org.jni_zero.** { *; }
+-dontwarn org.jni_zero.JniZeroJni
 # Keep sync services
 -keep class org.thunderdog.challegram.sync.**
 
