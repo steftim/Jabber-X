@@ -1410,6 +1410,20 @@ class AccountTest {
     assertTrue(seen<TdApi.UpdateMessageContent>().last().newContent is TdApi.MessagePhoto)
   }
 
+  @Test fun encryptedFileOfStrangerOpensAfterReply() {
+    val bob = Device(BOB).publish(); signInEncrypted()
+    val f = SealedFile.create().at("https://files.example.org/z/photo.jpg")
+    act(bob.send(f.link)); val c = chat(BOB)
+    val hidden = seen<TdApi.UpdateNewMessage>().last().message.content as TdApi.MessageText
+    assertTrue(hidden.text.text, hidden.text.text.startsWith("📎 photo.jpg\n") && "aesgcm" !in hidden.text.text)
+    send(c.id, "привіт"); settle()
+    assertTrue(seen<TdApi.UpdateMessageContent>().last().newContent is TdApi.MessagePhoto)
+    act(bob.send(f.at("https://files.example.org/z/second.jpg").link))
+    assertTrue(seen<TdApi.UpdateNewMessage>().last().message.content is TdApi.MessagePhoto)
+    request(TdApi.Close()); open()
+    assertEquals(2, rows(c.id).count { it.content is TdApi.MessagePhoto })
+  }
+
   // Аватари
 
   @Test fun avatarAppearsOnceAndIsFetchedOnRequest() {
