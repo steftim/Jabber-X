@@ -68,6 +68,7 @@ internal object Backup {
   private const val ARGON = 4
   private const val RECOVERY = 5
   private const val APP = "JabberX"
+  /** Стільки тексту понад розмір самого файлу; вкладення не стискаються, тож великій копії з ними межа не заважає. */
   private const val MAX_DECOMPRESSED = 512L * 1024 * 1024
 
   private class BoundedInputStream(input: InputStream, private val limit: Long) : FilterInputStream(input) {
@@ -212,7 +213,7 @@ internal object Backup {
       try {
         val opened = CipherInputStream(input, cipher(false, key, header.iv))
         // Без правильного ключа не вийде й перших байтів стиснутого потоку
-        val unzipped = BoundedInputStream(try { GZIPInputStream(opened) } catch (_: ZipException) { throw WrongPassphrase() } catch (_: EOFException) { throw WrongPassphrase() }, MAX_DECOMPRESSED)
+        val unzipped = BoundedInputStream(try { GZIPInputStream(opened) } catch (_: ZipException) { throw WrongPassphrase() } catch (_: EOFException) { throw WrongPassphrase() }, MAX_DECOMPRESSED + 2 * file.length())
         val json = JsonReader(unzipped.bufferedReader())
         json.beginArray()
         while (json.hasNext()) {
