@@ -82,7 +82,7 @@ internal class Binding(val header: String, val data: ByteArray) {
     /** [types]: види прив'язки, про які сервер повідомив (XEP-0440); невідомі не вгадуються: помилка була б схожа на хибний пароль. */
     fun choose(rule: Guard.Rule, mechanisms: Collection<String>, types: Collection<String>, exporter: () -> ByteArray?, endPoint: () -> ByteArray?): Binding {
       if (rule == Guard.Rule.OFF) return NONE
-      if (mechanisms.none { it in Scram.PLUS_NAMES }) return if (rule == Guard.Rule.NEW && types.isEmpty()) NOT_OFFERED else NONE
+      if (mechanisms.none { it in Scram.PLUS_NAMES }) return if (rule == Guard.Rule.NEW) NOT_OFFERED else NONE
       for ((type, read) in listOf(EXPORTER to exporter, END_POINT to endPoint)) if (type in types) read()?.let { return Binding("p=$type,,", it) }
       return NONE
     }

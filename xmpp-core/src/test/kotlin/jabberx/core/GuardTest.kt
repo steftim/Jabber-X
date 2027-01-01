@@ -40,8 +40,9 @@ class GuardTest {
     val both = listOf("tls-server-end-point", "tls-exporter")
     assertEquals("p=tls-exporter,,1", choose(Guard.Rule.NEW, plus, both)); assertEquals("p=tls-server-end-point,,2", choose(Guard.Rule.TRY, plus, both, false))
     assertEquals("n,,", choose(Guard.Rule.NEW, plus, emptyList())); assertEquals("n,,", choose(Guard.Rule.OFF, plus, both))
-    // Сервер дізнається, якщо хтось сховав від нас його прив'язку
+    // Сервер дізнається, якщо хтось сховав від нас його прив'язку (зокрема з підставними types, SEC-08)
     assertEquals("y,,", choose(Guard.Rule.NEW, listOf("SCRAM-SHA-1"), emptyList())); assertEquals("n,,", choose(Guard.Rule.TRY, listOf("SCRAM-SHA-1"), emptyList()))
+    assertEquals("y,,", choose(Guard.Rule.NEW, listOf("SCRAM-SHA-256"), listOf("tls-unique")))
   }
 
   @Test fun endPointIsCertificateHash() = Trust.letsEncrypt().forEach { assertEquals(if ("384" in it.sigAlgName) 48 else 32, Binding.endPoint(it)!!.size) }
