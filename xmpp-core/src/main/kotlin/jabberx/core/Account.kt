@@ -1656,9 +1656,8 @@ class Account(
         // Користувач відкрив застосунок: чекати на таймер немає сенсу
         if (isAppOnline && !isConnected) { attempt = 0; connect() }
       }
-      // Написи ядра в списку чатів застосунок пам'ятає, тож мусить отримати їх новою мовою
-      Session.LANGUAGE -> store.chats().filter { it.listed && it.id in knownChats }.mapNotNull { store.lastMessage(it.id) }
-        .filter { it.service || it.text in Pgp.PROBLEMS }.forEach { emitLastMessage(it.chatId) }
+      // Рядки списку чатів («Фото», дати, написи ядра) застосунок складає один раз, тож мусить отримати повідомлення наново
+      Session.LANGUAGE -> store.chats().filter { it.listed && it.id in knownChats }.forEach { emitLastMessage(it.id) }
       "notification_group_size_max" -> (value as? TdApi.OptionValueInteger)?.let { groupSizeMax = maxOf(1, it.value.toInt()) }
       "notification_group_count_max" -> (value as? TdApi.OptionValueInteger)?.let { notificationsEnabled = it.value > 0 }
     }
