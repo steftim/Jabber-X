@@ -357,8 +357,6 @@ class Store(private val file: File) {
   fun setDownload(d: DownloadRow) = run("INSERT OR REPLACE INTO downloads(file,added,completed) VALUES(?,?,?)", d.file, d.added, d.completed)
   fun removeDownload(id: Int) = run("DELETE FROM downloads WHERE file=?", id)
 
-  /** Чи писали ми цій людині. */
-  fun hasWritten(chatId: Long) = one("SELECT 1 FROM messages WHERE chat_id=? AND outgoing=1 AND service=0 LIMIT 1", chatId) { 1 } != null
   fun messagesWithFile(id: Int) = list("SELECT $MESSAGE FROM messages WHERE file=?", id, map = ::messageOf)
 
   fun setRoster(id: Long, name: String, inRoster: Boolean, subscribed: Boolean) =

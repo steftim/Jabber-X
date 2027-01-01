@@ -103,4 +103,3 @@ The server refused to change the password|Сервер відмовився зм
 The server doesn’t support blocking|Сервер не вміє блокувати
 Everyone from %s is blocked|Заблоковано всіх із %s
 The scheduled copy of messages and keys wasn’t saved. Check the chosen folder in the settings.|Копію повідомлень і ключів за розкладом не збережено. Перевірте вибрану теку в налаштуваннях.
-To open the file, reply to this person or add them to contacts|Щоб відкрити файл, дайте відповідь цій людині або додайте її до контактів

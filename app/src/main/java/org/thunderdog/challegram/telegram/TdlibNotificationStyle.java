@@ -542,7 +542,7 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
 
       if (photoFile != null) {
         if (!isRebuild) {
-          downloadFile(photoFile, TdlibFilesManager.PRIORITY_NOTIFICATION_MEDIA, TdlibNotificationStyle.MEDIA_LOAD_TIMEOUT);
+          downloadFile(chat, photoFile, TdlibFilesManager.PRIORITY_NOTIFICATION_MEDIA, TdlibNotificationStyle.MEDIA_LOAD_TIMEOUT);
         }
         if (TD.isFileLoaded(photoFile)) {
           Bitmap result = null;
@@ -995,8 +995,9 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
     }
   }
 
-  private void downloadFile (TdApi.File file, int priority, long timeout) {
-    if (tdlib.isNetworkWithheld()) {
+  private void downloadFile (TdApi.Chat chat, TdApi.File file, int priority, long timeout) {
+    // Nothing to wait for when the file is downloaded only on request
+    if (tdlib.isNetworkWithheld() || !tdlib.files().isTrustedSource(chat.type)) {
       return;
     }
     CancellationSignal cancellationSignal = new CancellationSignal();
@@ -1013,7 +1014,7 @@ public class TdlibNotificationStyle implements TdlibNotificationStyleDelegate, F
       TdlibNotificationMediaFile file = TdlibNotificationMediaFile.newFile(tdlib, chat, notification.getNotificationContent());
       if (file != null) {
         if (!isRebuild) {
-          downloadFile(file.file, TdlibFilesManager.PRIORITY_NOTIFICATION_MEDIA, loadTimeout);
+          downloadFile(chat, file.file, TdlibFilesManager.PRIORITY_NOTIFICATION_MEDIA, loadTimeout);
         }
         if (TD.isFileLoaded(file.file)) {
           Uri uri = null;

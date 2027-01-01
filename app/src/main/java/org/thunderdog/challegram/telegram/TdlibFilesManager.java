@@ -678,7 +678,19 @@ public class TdlibFilesManager implements GlobalConnectionListener {
 
   // Automatic media download
 
+  /** The server of a file is chosen by its sender and learns the IP address: only contacts are trusted with it. */
+  public boolean isTrustedSource (@Nullable TdApi.ChatType chat) {
+    if (chat == null || chat.getConstructor() != TdApi.ChatTypePrivate.CONSTRUCTOR) {
+      return true;
+    }
+    final long userId = ((TdApi.ChatTypePrivate) chat).userId;
+    return tdlib.isSelfUserId(userId) || TD.isContact(tdlib.cache().user(userId));
+  }
+
   public boolean downloadAutomatically (@NonNull TdApi.File file, @Nullable TdApi.ChatType chat, @MediaDownloadType int mediaType, boolean force) {
+    if (!isTrustedSource(chat)) {
+      return false;
+    }
     synchronized (this) {
       if (canAutomaticallyDownload(file, mediaType, chat) && (!TD.isFileLoaded(file) || force)) {
         downloadFile(file);

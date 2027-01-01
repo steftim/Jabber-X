@@ -437,7 +437,6 @@ class Account(
       if (displayName(peer) != displayName(old)) emit(TdApi.UpdateChatTitle(peer.id, displayName(peer)))
       if (peer.inRoster != old.inRoster) {
         emit(TdApi.UpdateChatActionBar(peer.id, actionBar(peer)))
-        showFiles(peer.id)
       }
     }
   }
@@ -647,29 +646,18 @@ class Account(
     content = content(m)
   }
 
-  /** Кому ми відповіли, не маючи в контактах. */
-  private val answered = HashSet<Long>()
-
-  private fun isAcquainted(chatId: Long) = store.peer(chatId)?.inRoster == true || chatId in answered || store.hasWritten(chatId) && answered.add(chatId)
-
-  /** Після першої відповіді файли людини показуються як від контакту. */
-  private fun onWritten(chatId: Long) {
-    if (chatId > 0 && chatId != me.id && store.peer(chatId)?.inRoster == false && answered.add(chatId) && chatId in knownChats) showFiles(chatId)
+  /** Чи не повинен файл завантажуватися без прохання людини: це відкрило б нашу IP-адресу серверові, який вибрав незнайомець. */
+  private fun isFileOfStranger(id: Int): Boolean {
+    val rows = store.messagesWithFile(id)
+    return rows.isNotEmpty() && rows.all { !it.outgoing && it.chatId > 0 && it.chatId != me.id && store.peer(it.chatId)?.inRoster != true }
   }
-
-  private fun showFiles(chatId: Long) = store.mediaMessages(chatId).filterNot { it.outgoing }.forEach { emit(TdApi.UpdateMessageContent(it.chatId, it.id, content(it))) }
 
   internal fun content(m: MessageRow): TdApi.MessageContent {
     if (Calls.isCall(m)) return Calls.content(m)
     if (m.service) return TdApi.MessageCustomServiceAction(CoreTexts.show(m.text))
     if (m.text in Pgp.PROBLEMS) return TdApi.MessageText(plain(CoreTexts.show(m.text)), null, null)
     val media = m.media
-    // Завантаження відкриває нашу IP-адресу власникові сервера, тому файлів від незнайомців не чіпаємо
-    val f = if (media != null && (m.outgoing || m.chatId < 0 || m.chatId == me.id || isAcquainted(m.chatId))) files.file(media.file) else null
-    // Зашифроване посилання саме по собі ніде не відкриється
-    if (media != null && f == null) store.file(media.file)?.takeIf { SealedFile.isLink(it.url) }?.let {
-      return TdApi.MessageText(plain("📎 ${it.name}\n" + CoreTexts.show(FILE_OF_STRANGER)), null, null)
-    }
+    val f = media?.let { files.file(it.file) }
     if (media == null) Pgp.keyIn(m.text)?.let { return TdApi.MessageText(plain("🔑 OpenPGP key\n" + it.uppercase().chunked(4).joinToString(" ")), null, null) }
     if (media == null || f == null) return TdApi.MessageText(Styling.decode(m.text, m.isPlain), null, null)
     val row = store.file(media.file)!!
@@ -706,7 +694,6 @@ class Account(
     flushPending()
     val now = store.message(chatId, m.id) ?: store.outgoing(m.stanzaId)!!
     emit(TdApi.UpdateNewMessage(message(now)))
-    onWritten(chatId)
     emitLastMessage(chatId)
     readInbox(chatId, now.id)
     return message(now)
@@ -1227,7 +1214,7 @@ class Account(
     if (fresh.isEmpty()) return
     updateCounters()
     // Лише для нового: стара історія не повинна породжувати сотні запитів
-    if (!isHistory) fresh.filter { it.media != null && !it.outgoing && content(it) !is TdApi.MessageText }.forEach { m ->
+    if (!isHistory) fresh.filter { it.media != null && !it.outgoing && !isFileOfStranger(it.media.file) }.forEach { m ->
       files.measure(m.media!!.file) {
         store.message(m.chatId, m.id)?.let { emit(TdApi.UpdateMessageContent(it.chatId, it.id, content(it))) }
       }
@@ -1282,7 +1269,6 @@ class Account(
       sender = if (outgoing) 0 else author?.id ?: 0, media = m.attachment?.let(::mediaOf),
       reply = m.reply, occupant = m.occupant, isPlain = m.isPlain, encryption = m.encryption, signer = m.signer)
     neighbors[peer.id] = added.id
-    if (outgoing) onWritten(peer.id)
     return changes.settle(added)
   }
 
@@ -2160,7 +2146,7 @@ class Account(
     is TdApi.GetEmojiCategories -> TdApi.EmojiCategories(emptyArray())
     is TdApi.GetFile -> files.file(q.fileId) ?: notFound
     is TdApi.GetRemoteFile -> q.remoteFileId.toIntOrNull()?.let(files::file) ?: notFound
-    is TdApi.DownloadFile -> files.download(q.fileId) ?: notFound
+    is TdApi.DownloadFile -> (if (q.priority !in ON_REQUEST && isFileOfStranger(q.fileId)) files.file(q.fileId) else files.download(q.fileId)) ?: notFound
     is TdApi.CancelDownloadFile -> { files.cancelDownload(q.fileId); TdApi.Ok() }
     is TdApi.SearchFileDownloads -> downloads.search(q)
     is TdApi.RemoveFileFromDownloads -> if (downloads.remove(q.fileId, q.deleteFromCache)) TdApi.Ok() else notFound
@@ -2515,7 +2501,8 @@ class Account(
     private const val AVATAR_OPEN = "avatar_open"
     private const val GUARD = "guard"
     private const val UPLOAD_LIMIT = "upload_limit"
-    private const val FILE_OF_STRANGER = "To open the file, reply to this person or add them to contacts"
+    /** Пріоритети завантажень, які почала сама людина: PRIORITY_USER_REQUEST_DOWNLOAD…PRIORITY_STREAMING_HLS_PLAYLIST в TdlibFilesManager. */
+    private val ON_REQUEST = 16..25
     private const val NOTE = "note:"
     private const val KEEP_MESSAGES = "keep_messages"
     private const val BACKUP_SCHEDULE = "backup_schedule"

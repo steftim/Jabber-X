@@ -1402,26 +1402,24 @@ class AccountTest {
     eventually("повторне завантаження") { (request(TdApi.GetFile(photo.id)) as TdApi.File).local.isDownloadingCompleted }
   }
 
-  @Test fun strangersFileIsOnlyALinkUntilTheyBecomeContact() {
-    signIn()
-    receiveFile("mallory@example.org", "https://evil.example.org/a.jpg", "image/jpeg")
-    assertTrue(seen<TdApi.UpdateNewMessage>().last().message.content is TdApi.MessageText)
-    roster("mallory@example.org")
-    assertTrue(seen<TdApi.UpdateMessageContent>().last().newContent is TdApi.MessagePhoto)
-  }
-
-  @Test fun encryptedFileOfStrangerOpensAfterReply() {
+  @Test fun filesOfStrangersAreDownloadedOnlyOnRequest() {
     val bob = Device(BOB).publish(); signInEncrypted()
-    val f = SealedFile.create().at("https://files.example.org/z/photo.jpg")
-    act(bob.send(f.link)); val c = chat(BOB)
-    val hidden = seen<TdApi.UpdateNewMessage>().last().message.content as TdApi.MessageText
-    assertTrue(hidden.text.text, hidden.text.text.startsWith("📎 photo.jpg\n") && "aesgcm" !in hidden.text.text)
-    send(c.id, "привіт"); settle()
-    assertTrue(seen<TdApi.UpdateMessageContent>().last().newContent is TdApi.MessagePhoto)
-    act(bob.send(f.at("https://files.example.org/z/second.jpg").link))
-    assertTrue(seen<TdApi.UpdateNewMessage>().last().message.content is TdApi.MessagePhoto)
-    request(TdApi.Close()); open()
-    assertEquals(2, rows(c.id).count { it.content is TdApi.MessagePhoto })
+    val plain = File(directory, "p").apply { writeText("вміст") }; val sealed = File(directory, "s")
+    fun photo(name: String): Int {
+      val f = SealedFile.create().at("https://files.example.org/z/$name"); f.seal(plain, sealed); FakeWeb.files[f.url] = sealed.readBytes()
+      act(bob.send(f.link))
+      return (seen<TdApi.UpdateNewMessage>().last().message.content as TdApi.MessagePhoto).photo.sizes.last().photo.id
+    }
+    fun file(id: Int) = request(TdApi.GetFile(id)) as TdApi.File
+    val first = photo("first.jpg")
+    // Список чатів, сповіщення, вкладка медіа
+    for (priority in listOf(1, 15, 31)) assertFalse((request(TdApi.DownloadFile(first, priority, 0, 0, false)) as TdApi.File).local.isDownloadingActive)
+    send(chat(BOB).id, "привіт"); settle()
+    assertFalse((request(TdApi.DownloadFile(first, 15, 0, 0, false)) as TdApi.File).local.isDownloadingActive)
+    assertEquals(0, FakeWeb.downloads.size)
+    request(TdApi.DownloadFile(first, 16, 0, 0, false)); eventually("завантаження") { file(first).local.isDownloadingCompleted }
+    val second = photo("second.jpg"); roster(BOB)
+    request(TdApi.DownloadFile(second, 15, 0, 0, false)); eventually("від контакту") { file(second).local.isDownloadingCompleted }
   }
 
   // Аватари
