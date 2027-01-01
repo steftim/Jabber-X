@@ -132,7 +132,7 @@ internal class Groups(private val a: Account) {
     val l = live[id]
     val written = l?.members.orEmpty().filterValues { it < Rank.NONE }
     val present = l?.occupants?.values.orEmpty().count { it.jid.isEmpty() || it.jid !in written }
-    return TdApi.BasicGroup(-id, maxOf(1, written.size + present), myStatus(r), r.wanted, 0)
+    return TdApi.BasicGroup(-id, if (!r.wanted) l?.present ?: 0 else maxOf(1, written.size + present), myStatus(r), r.wanted, 0)
   }
 
   fun channel(id: Long): TdApi.Supergroup {
@@ -584,6 +584,48 @@ internal class Groups(private val a: Account) {
     return peer.id
   }
 
+  // Пошук на сервері
+
+  private class Found(val at: Long, val rooms: List<PublicRoom>)
+  private val found = HashMap<String, Found>()
+
+  /** Відкриті кімнати й стрічки, назва або адреса яких містить [text]; якщо це адреса сервера, то всі, що є на ньому. */
+  fun search(text: String, done: (List<Long>) -> Unit) {
+    val query = text.trim().removePrefix("@")
+    val server = if (SERVER.matches(query)) query.lowercase() else ""
+    if (query.length < 2 || !a.isConnected) return done(emptyList())
+    fun answer(rooms: List<PublicRoom>) = done(rooms.filter { server.isNotEmpty() || it.name.contains(query, true) || it.room.contains(query, true) }
+      .filter { r -> idOf(r.room)?.let { store.room(it)!!.wanted } != true }.take(FOUND).map(::place))
+    found[server]?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000 }?.let { return answer(it.rooms) }
+    transport?.publicRooms(server, a.later { rooms ->
+      if (rooms != null) found[server] = Found(System.currentTimeMillis(), rooms)
+      answer(rooms.orEmpty())
+    })
+  }
+
+  /** Робить знайдену кімнату чатом, до якого ще не приєдналися; у списку чатів його немає. */
+  private fun place(r: PublicRoom): Long {
+    idOf(r.room)?.let { a.ensureChat(it); return it }
+    val peer = store.ensurePeer(r.room, Store.ROOM, isChannelAddress(r.room))
+    store.createRoom(peer.id, Address.local(a.me.jid))
+    store.setRoomWanted(peer.id, false)
+    store.setName(peer.id, r.name.ifEmpty { if (Address.isFeed(r.room)) Address.nameOf(r.room) else Address.local(r.room) })
+    a.ensureChat(peer.id)
+    announce(peer.id)
+    return peer.id
+  }
+
+  /** Опис і кількість людей для кімнати, яку розглядають перед тим, як приєднатися. */
+  fun preview(id: Long) {
+    if (store.room(id)?.wanted != false || live(id).hasInfo) return
+    transport?.roomInfo(jid(id), a.later { info ->
+      if (info == null || store.room(id)?.wanted != false) return@later
+      applyInfo(id, info)
+      announce(id)
+      announceInfo(id)
+    })
+  }
+
   // Закладки
 
   private fun saveBookmark(id: Long) {
@@ -853,4 +895,10 @@ internal class Groups(private val a: Account) {
 
   fun administrators(id: Long) = TdApi.ChatAdministrators(members(id).filter { isLeading(id, it) }
     .map { TdApi.ChatAdministrator(it.peer.id, "", it.rank == Rank.OWNER, it.rank == Rank.ADMIN) }.toTypedArray())
+
+  private companion object {
+    val SERVER = Regex("[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+")
+    /** Більше знайденого людина все одно уточнить. */
+    const val FOUND = 30
+  }
 }

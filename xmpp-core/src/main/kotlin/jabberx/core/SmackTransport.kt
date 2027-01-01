@@ -467,6 +467,21 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     done(found.firstOrNull { it.getIdentities("conference", "text").isNotEmpty() }?.from?.toString())
   }, { done(null) })
 
+  override fun publicRooms(server: String, done: (List<PublicRoom>?) -> Unit) = ask({
+    val disco = ServiceDiscoveryManager.getInstanceFor(connection)
+    fun info(jid: Jid) = try { disco.discoverInfo(jid) } catch (_: XMPPException) { null } catch (_: SmackException.NoResponseException) { null }
+    fun isService(i: DiscoverInfo?) = i != null && (i.hasIdentity("conference", "text") && i.containsFeature(Rooms.MUC) || i.hasIdentity("pubsub", "service"))
+    val home = if (server.isEmpty()) connection.xmppServiceDomain else JidCreate.domainBareFrom(server)
+    // Людина може назвати як сам сервер, так і його службу кімнат
+    val itself = if (server.isEmpty()) null else info(home)
+    val services = if (isService(itself)) listOf(itself!!) else disco.discoverItems(home).items.map { it.entityID }.distinct().take(SERVICES).mapNotNull(::info).filter(::isService)
+    done(services.flatMap { service ->
+      val items = try { disco.discoverItems(service.from).items } catch (_: XMPPException) { emptyList() } catch (_: SmackException.NoResponseException) { emptyList() }
+      if (service.hasIdentity("conference", "text")) items.filter { it.entityID.hasLocalpart() && it.node.isNullOrEmpty() }.map { PublicRoom(bare(it.entityID.toString()).toString(), it.name.orEmpty().trim()) }
+      else feeds.listed(disco, service.from.toString(), items.mapNotNull { it.node }.take(FEEDS))
+    }.distinctBy { it.room })
+  }, { done(null) })
+
   override fun createFeed(title: String, description: String, done: (String?, String) -> Unit) =
     ask({ feeds.create(ServiceDiscoveryManager.getInstanceFor(connection), title, description, done) }, { done(null, it) })
 
@@ -551,6 +566,9 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     slow.shutdown()
   }
 
-  companion object {
+  private companion object {
+    /** Скільки служб і стрічок оглядати під час пошуку. */
+    const val SERVICES = 30
+    const val FEEDS = 50
   }
 }

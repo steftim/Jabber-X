@@ -80,6 +80,11 @@ class AccountTest {
     val ranks = CopyOnWriteArrayList<Pair<String, Rank>>()
     /** Скільки наступних запитів про кімнату лишити без відповіді. */
     var unknownRooms = 0
+    val asked = CopyOnWriteArrayList<String>()
+    override fun publicRooms(server: String, done: (List<PublicRoom>?) -> Unit) {
+      asked.add(server)
+      done(listOf(PublicRoom(ROOM, "Кімната"), PublicRoom("cats@rooms.example.org", "Про котів"), PublicRoom("xmpp:pubsub.example.org?;node=cats", "Котячі вісті")))
+    }
     override fun createFeed(title: String, description: String, done: (String?, String) -> Unit) = done("xmpp:pubsub.example.org?;node=mine", "")
     override fun roomInfo(room: String, done: (RoomInfo?) -> Unit) =
       if (Address.isFeed(room)) done(if ("absent" in room) null else RoomInfo(if ("mine" in room) "Вісті" else "Стрічка", "Опис", true, false, false, true, false, true, 12)) else done(if (unknownRooms-- > 0) null else if ("@rooms." in room) RoomInfo("Кімната", "", true, "private" in room, false, true, "private" in room, isModerated(room), 7) else null)
@@ -1310,6 +1315,33 @@ class AccountTest {
     val number = (archive.size + 1).toString()
     archive.add(ChatMessage(room, false, id, number, text, time, true, isRoom = true, nick = nick, author = author))
     if (live) { transport.listener.onMessage(ChatMessage(room, false, id, number, text, System.currentTimeMillis(), isRoom = true, nick = nick, author = author)); settle() }
+  }
+
+  private fun databases() = directory.walk().filter { it.name.endsWith(".db") }.toList()
+
+  @Test fun searchFindsPublicRooms() {
+    signIn()
+    fun find(query: String) = (request(TdApi.SearchPublicChats(query, null)) as TdApi.Chats).chatIds.map { request(TdApi.GetChat(it)) as TdApi.Chat }
+    assertEquals(0, find("к").size)
+    val found = find("кот")
+    assertEquals(listOf("Про котів", "Котячі вісті"), found.map { it.title })
+    assertEquals(listOf("Кімната"), find("team@").map { it.title })
+    assertEquals(3, find("other.example.org").size)
+    assertEquals("Той самий сервер питають раз", listOf("", "other.example.org"), transport.asked.toList())
+    // Знайдене не з'являється у списку чатів, доки людина не приєднається
+    assertTrue(found.all { c -> c.positions.all { it.order == 0L } })
+    val (group, feed) = found
+    assertTrue((request(TdApi.GetBasicGroup((group.type as TdApi.ChatTypeBasicGroup).basicGroupId)) as TdApi.BasicGroup).status is TdApi.ChatMemberStatusLeft)
+    assertTrue((feed.type as TdApi.ChatTypeSupergroup).isChannel)
+    assertEquals(0, transport.joins.size)
+    request(TdApi.JoinChat(group.id))
+    assertEquals(listOf("cats@rooms.example.org/alice"), transport.joins.toList())
+    assertEquals(listOf("Котячі вісті"), find("кот").map { it.title })
+    // Непотрібне зникає після перезапуску
+    val store = Store(databases().single { it.name == "jabberx.db" })
+    store.forgetFound()
+    assertNull(store.peer("xmpp:pubsub.example.org?;node=cats")); assertNotNull(store.room(group.id))
+    store.close()
   }
 
   @Test fun readMarksOfGroups() {

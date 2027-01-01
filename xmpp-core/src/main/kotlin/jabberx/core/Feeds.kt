@@ -1,6 +1,7 @@
 package jabberx.core
 
 import android.util.Log
+import org.jivesoftware.smack.SmackException
 import org.jivesoftware.smack.XMPPException
 import org.jivesoftware.smack.packet.IQ
 import org.jivesoftware.smack.packet.StanzaError
@@ -69,6 +70,14 @@ internal class Feeds(private val rooms: Rooms, private val ownJid: String, priva
     fun field(name: String) = form?.getField("pubsub#$name")?.firstValue.orEmpty().trim()
     if (field("publish_model") == "open") open += room else open -= room
     return RoomInfo(field("title"), field("description"), true, false, false, true, false, true, field("num_subscribers").toIntOrNull() ?: 0)
+  }
+
+  /** Блокує. Поруч зі стрічками новин служба тримає й технічні вузли, тому питає про кожен. */
+  fun listed(disco: ServiceDiscoveryManager, service: String, nodes: List<String>) = nodes.mapNotNull { node ->
+    val form = try { DataForm.from(disco.discoverInfo(JidCreate.from(service), node), "$PUBSUB#meta-data") } catch (_: XMPPException) { null } catch (_: SmackException.NoResponseException) { null }
+    val title = form?.getField("pubsub#title")?.firstValue.orEmpty().trim()
+    val type = form?.getField("pubsub#type")?.firstValue.orEmpty()
+    if (type == TYPE || title.isNotEmpty() && type.isEmpty()) PublicRoom(Address.feed(service, node), title.ifEmpty { node }) else null
   }
 
   private fun exists(room: String): Boolean {

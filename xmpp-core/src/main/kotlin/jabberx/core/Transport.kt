@@ -132,6 +132,9 @@ class RoomInfo(val name: String, val description: String, val hasArchive: Boolea
   /** Скільки людей зараз у кімнаті. */
   val occupants: Int = 0)
 
+/** Кімната або стрічка, яку сервер показує всім. */
+class PublicRoom(val room: String, val name: String)
+
 data class Bookmark(val room: String, val name: String, val nick: String, val password: String, val autojoin: Boolean)
 
 enum class RoomExit {
@@ -222,6 +225,8 @@ interface Transport {
   /** Адреса служби кімнат власного сервера. */
   fun roomService(done: (String?) -> Unit)
   /** Створює стрічку новин (XEP-0472); [done] отримує її адресу або текст помилки. */
+  /** Відкриті кімнати й стрічки сервера [server], а якщо він порожній, то власного. null: відповіді немає. */
+  fun publicRooms(server: String, done: (List<PublicRoom>?) -> Unit)
   fun createFeed(title: String, description: String, done: (String?, String) -> Unit)
   /** [sinceMillis]: з якого часу прислати історію, якщо кімната не має архіву; 0: не присилати. */
   fun joinRoom(room: String, nick: String, password: String, sinceMillis: Long)

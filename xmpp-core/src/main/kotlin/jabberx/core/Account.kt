@@ -26,6 +26,7 @@ class Account(
   internal val emit: (TdApi.Update) -> Unit,
   private val onConnection: (TdApi.ConnectionState) -> Unit,
 ) : TransportListener, Files.Owner {
+  init { store.forgetFound() }
   internal val me = store.ensurePeer(row.jid)
   val myId: Long get() = me.id
 
@@ -1787,6 +1788,7 @@ class Account(
     when (q) {
       is TdApi.GetChatHistory -> history(q, reply)
       is OpenJid -> openJid(q, reply)
+      is TdApi.SearchPublicChats -> groups.search(q.query.orEmpty()) { ids -> reply(TdApi.Chats(ids.size, ids.toLongArray())) }
       is TdApi.CreateNewBasicGroupChat -> groups.create(q.title.trim(), q.userIds) { id, error ->
         reply(if (error.isEmpty()) TdApi.CreatedBasicGroupChat(id, TdApi.FailedToAddMembers(emptyArray())) else invalid(error))
       }
@@ -1978,11 +1980,11 @@ class Account(
       chat(store.chat(q.userId)!!)
     }
     is TdApi.SearchChats -> chats(searchChats(q.query.orEmpty()), q.limit)
-    is TdApi.SearchChatsOnServer, is TdApi.SearchPublicChats -> TdApi.Chats(0, LongArray(0))
+    is TdApi.SearchChatsOnServer -> TdApi.Chats(0, LongArray(0))
     // Облік Telegram, за яким тут нічого не стоїть: відмова показала б людині хибне «не підтримується»
     is TdApi.OpenMessageContent, is TdApi.AddRecentlyFoundChat, is TdApi.RemoveRecentlyFoundChat, is TdApi.ClearRecentlyFoundChats, is TdApi.RemoveTopChat,
     is TdApi.ReadAllChatMentions, is TdApi.ReadAllChatReactions, is TdApi.HideSuggestedAction, is TdApi.AddNetworkStatistics, is TdApi.RemoveChatActionBar -> TdApi.Ok()
-    is TdApi.OpenChat -> { openChats.add(q.chatId); CoreThread.post { if (!isClosed) loadKeys(q.chatId) }; TdApi.Ok() }
+    is TdApi.OpenChat -> { openChats.add(q.chatId); CoreThread.post { if (!isClosed) { loadKeys(q.chatId); if (q.chatId < 0) groups.preview(q.chatId) } }; TdApi.Ok() }
     is SendUnencrypted -> if (store.chat(q.chatId) == null) notFound else sendUnencrypted(q.chatId).let { TdApi.Messages(it.size, it.toTypedArray()) }
     is SkipNewKeys -> { skipNewKeys(q.chatId); TdApi.Ok() }
     is TdApi.CloseChat -> { openChats.remove(q.chatId); TdApi.Ok() }

@@ -291,6 +291,11 @@ class Store(private val file: File) {
   fun rooms() = list("SELECT $ROOM_COLUMNS FROM rooms", map = ::roomOf)
   fun room(id: Long) = one("SELECT $ROOM_COLUMNS FROM rooms WHERE id=?", id, map = ::roomOf)
   fun createRoom(id: Long, nick: String) = run("INSERT OR IGNORE INTO rooms(id,nick) VALUES(?,?)", id, nick)
+  /** Знайдені на сервері кімнати, до яких так і не приєдналися. */
+  fun forgetFound() = transaction {
+    val ids = list("SELECT r.id FROM rooms r LEFT JOIN chats c ON c.id=r.id WHERE r.wanted=0 AND r.bookmarked=0 AND IFNULL(c.listed,0)=0 AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.chat_id=r.id)") { it.getLong(0) }
+    for (id in ids) for (table in listOf("rooms", "chats", "peers")) run("DELETE FROM $table WHERE id=?", id)
+  }
   fun setRoomNick(id: Long, nick: String) = run("UPDATE rooms SET nick=? WHERE id=?", nick, id)
   fun setRoomPassword(id: Long, password: String) = run("UPDATE rooms SET password=? WHERE id=?", password, id)
   fun setRoomWanted(id: Long, wanted: Boolean) = run("UPDATE rooms SET wanted=? WHERE id=?", wanted.int, id)
