@@ -843,6 +843,9 @@ public class MosaicWrapper implements FactorAnimator.Target, ComplexReceiver.Key
       built = true;
       if (!firstBuild) {
         notifyMosaicChanged(width, height, rectChanged);
+      } else if (autoDownloadChatType != null) {
+        // Shown before the layout was ready, when there was nothing to download yet
+        autoDownloadContent(autoDownloadChatType);
       }
       return rectChanged ? MOSAIC_CHANGED : foundChanges ? MOSAIC_INVALIDATED : MOSAIC_NOT_CHANGED;
     }
