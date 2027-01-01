@@ -2671,6 +2671,89 @@ class AccountTest {
     } finally { CoreTexts.use("") }
   }
 
+  @Test fun securityAuditRegressions() {
+    // SEC-01 & SEC-12: опосередковане запрошення MUC не приєднує і не підміняє чати; пряме на адресу контакту не псує чат
+    signIn(); roster(BOB)
+    receive(BOB, "m0", "привіт")
+    val bobId = chat(BOB).id
+    transport.listener.onInvitation("evil@rooms.example.org", BOB, "пастка", "", isDirect = false); settle()
+    assertEquals(0, transport.joins.size)
+    transport.listener.onInvitation("evil@rooms.example.org", ME, "підробка", "", isDirect = false); settle()
+    assertEquals(0, transport.joins.size)
+    transport.listener.onInvitation(BOB, BOB, "", "", isDirect = true); settle()
+    assertEquals(0, transport.joins.size)
+    assertEquals(bobId, chat(BOB).id)
+    assertEquals(listOf("привіт"), history(bobId))
+
+    // SEC-02: файл від незнайомця в кімнаті не завантажується автоматично
+    val room = chat(ROOM).id
+    var headCalls = 0
+    Core.webFactory = Web.Factory { _, _ ->
+      object : Web {
+        override fun put(slot: Slot, file: java.io.File, mime: String, progress: (Long, Long) -> Unit) {}
+        override fun get(url: String, file: java.io.File, progress: (Long, Long) -> Unit) { file.writeBytes(byteArrayOf(1, 2, 3)) }
+        override fun size(url: String): Long { headCalls++; return 123 }
+      }
+    }
+    transport.listener.onMessage(ChatMessage(ROOM, false, "f1", "a1", "https://evil.example.org/t.jpg", System.currentTimeMillis(), isRoom = true, nick = "незнайомець",
+      attachment = Attachment("https://evil.example.org/t.jpg", "t.jpg", "image/jpeg", 0)))
+    settle()
+    assertEquals(0, headCalls)
+    val fileMsg = (request(TdApi.GetChatHistory(room, 0, 0, 10, false)) as TdApi.Messages).messages.first { it.content is TdApi.MessagePhoto }
+    val fid = (fileMsg.content as TdApi.MessagePhoto).photo.sizes.last().photo.id
+    val auto = request(TdApi.DownloadFile(fid, 1, 0, 0, false)) as TdApi.File
+    assertFalse(auto.local.isDownloadingCompleted)
+    assertFalse(auto.local.isDownloadingActive)
+
+    // SEC-07: клієнтський stanza_id у кімнаті не перекриває серверний archive_id
+    inRoom(ROOM, "bob", "оригінал", id = "c1")
+    val srvId = archive.last().archiveId
+    inRoom(ROOM, "mallory", "підставне", id = srvId)
+    val db = Store(databases().single { it.name == "jabberx.db" })
+    try {
+      assertEquals("оригінал", db.byRef(room, srvId).first().text)
+    } finally { db.close() }
+
+    // SEC-16: Describe приховує облікові дані TURN і тексти повідомлень
+    val callReady = TdApi.CallStateReady(TdApi.CallProtocol(true, false, 0, 0, emptyArray()), emptyArray(), "{}", ByteArray(0), emptyArray(), true, false, "{\"password\":\"topsecret\"}")
+    assertFalse("topsecret" in Describe.describe(callReady))
+    val msgText = TdApi.FormattedText("приватне повідомлення", emptyArray())
+    assertFalse("приватне" in Describe.describe(msgText))
+  }
+
+  @Test fun encryptedMessageRefusesPlainEditAndIdentityOverwrite() {
+    // SEC-09 + SEC-03 + SEC-04: відкритий <replace> не перезаписує OMEMO; перевірений ключ не перезаписується; дзвінок із різних пристроїв відхиляється
+    val bob = Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB)
+    send(c.id, "старт"); assertEquals("старт", bob.read(transport.sealed.last()))
+    act(bob.send("таємний текст", id = "enc1"))
+    assertEquals("таємний текст", history(c.id).first())
+    // Відкрите виправлення не повинне затерти зашифроване повідомлення (SEC-09)
+    act(action(body = "підміна сервером", replaces = "enc1", id = "plain1"))
+    assertTrue(history(c.id).any { it == "таємний текст" })
+
+    // Підміна особистості на перевіреному пристрої відхиляється (SEC-03)
+    request(SetKeyTrust(BOB, bob.keys.device, ChatEncryption.OMEMO, KeyTrust.VERIFIED))
+    val imposter = Device(BOB, "imposter")
+    val fakeKey = imposter.seal("підробка")
+    val spoofed = Sealed(bob.keys.device, fakeKey.keys, fakeKey.iv, fakeKey.payload)
+    act(ChatMessage(BOB, false, "spoof1", "", "", System.currentTimeMillis(), sealed = spoofed))
+    assertFalse("підробка" in history(c.id))
+
+    // SEC-04: відеодзвінок із різними пристроями OMEMO у потоках audio й video відхиляється
+    val bob2 = Device(BOB, "other").publish()
+    val mine = Pep.devices[ME]!!.single()
+    bob2.keys.start(ME, mine, Pep.bundles[ME to mine]!!)
+    signal("propose", "v1", "audio", "video"); val call = seen<TdApi.UpdateCall>().last().call
+    request(TdApi.AcceptCall(call.id, null))
+    var stream = 0
+    fun mixedSeal(print: String): String {
+      val dev = if (stream++ == 0) bob2 else bob
+      return OmemoXml.write(dev.keys.seal(print.toByteArray(), listOf(ME to mine))).toXML("").toString()
+    }
+    jingle("session-initiate", "v1", Jingle.contents(JingleTest.OFFER, true, ::mixedSeal))
+    assertTrue("security-error" in transport.jingles.last().second)
+  }
+
   @Test fun logOutErasesEverything() {
     signIn()
     receive("bob@example.org", "m1", "таємниця")

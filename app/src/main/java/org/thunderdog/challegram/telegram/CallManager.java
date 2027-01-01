@@ -470,7 +470,7 @@ public class CallManager implements GlobalCallListener, UI.StateListener {
       }
     }
     if (Log.isEnabled(Log.TAG_VOIP)) {
-      Log.v(Log.TAG_VOIP, "#%d: updateCall, userId:%s isOutgoing:%b state:%s", call.id, call.userId, call.isOutgoing, call.state);
+      Log.v(Log.TAG_VOIP, "#%d: updateCall, userId:%s isOutgoing:%b state:%s", call.id, call.userId, call.isOutgoing, call.state != null ? call.state.getClass().getSimpleName() : "null");
     }
     if (call.state.getConstructor() == TdApi.CallStateReady.CONSTRUCTOR) {
       VoIPServerConfig.setConfig(((TdApi.CallStateReady) call.state).config);
