@@ -21,6 +21,16 @@ The build never sees the signing key: a separate job, which runs no code of the 
    - `SIGNING_KEYSTORE`: the contents of `SIGNING_KEYSTORE.txt`;
    - `SIGNING_PASSWORD`: the password.
 
+## Optional: news in an XMPP room
+
+After a release is published, `ci/announce.py` enters a room, posts the version, the list of changes and the link, and leaves. It needs an account of its own, an unencrypted room where this account may write, and three more secrets:
+
+- `XMPP_JID`: the address of the account, like `bot@example.org`;
+- `XMPP_PASSWORD`: its password;
+- `XMPP_ROOM`: the address of the room, like `news@conference.example.org`.
+
+The server has to be reachable from the internet and have a valid certificate. Without the secrets nothing is posted. If posting fails, the release stays published, and the reason is in the log of the job `announce`, which can be restarted alone.
+
 ## Each release
 
 ```

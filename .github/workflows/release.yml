@@ -71,3 +71,26 @@ jobs:
           (cd out && sha256sum -- *.apk > SHA256SUMS)
           pre=(); [[ $TAG == v0.* ]] && pre=(--prerelease)
           gh release create "$TAG" out/* --verify-tag --title "JabberX ${TAG#v}" --notes-file notes.md "${pre[@]}"
+
+  # Separate from the signing key; a failure doesn't spoil the release, which is already published
+  announce:
+    needs: publish
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the XMPP library
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends python3-slixmpp
+      - name: Tell the XMPP room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          XMPP_JID: ${{ secrets.XMPP_JID }}
+          XMPP_PASSWORD: ${{ secrets.XMPP_PASSWORD }}
+          XMPP_ROOM: ${{ secrets.XMPP_ROOM }}
+        run: |
+          gh release view "$TAG" --json body --jq .body > notes.md
+          /usr/bin/python3 ci/announce.py "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" < notes.md
