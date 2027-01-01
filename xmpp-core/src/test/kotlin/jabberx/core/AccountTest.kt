@@ -959,6 +959,9 @@ class AccountTest {
     val m = rows(c.id).first()
     assertTrue(m.isChannelPost); assertEquals(c.id, (m.senderId as TdApi.MessageSenderChat).chatId); assertEquals("", m.authorSignature)
     assertEquals(0, (request(TdApi.GetMessageAvailableReactions(c.id, m.id, 8)) as TdApi.AvailableReactions).topReactions.size)
+    // Імена вмикає сама людина, і вони з'являються й на давньому
+    request(TdApi.ToggleSupergroupSignMessages(g.id, true, false))
+    assertTrue(channelOf(c.id).signMessages); assertEquals("bob", rows(c.id).first().authorSignature)
     // Сповіщення каналу закриваються так само, як інші
     assertEquals(1, seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }.addedNotifications.size)
     val n = seen<TdApi.UpdateNotificationGroup>().last { it.chatId == c.id }; request(TdApi.RemoveNotificationGroup(n.notificationGroupId, Int.MAX_VALUE))

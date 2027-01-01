@@ -135,12 +135,15 @@ internal class Groups(private val a: Account) {
       status = myStatus(r)
       memberCount = countReaders(id)
       isChannel = true
+      signMessages = showsAuthors(id)
     }
   }
 
   /** Читачів, яких немає в мережі, не знає й сам сервер. */
   private fun countReaders(id: Long) = live[id]?.let { l -> maxOf(l.present, members(id).count { it.rank != Rank.OUTCAST }) } ?: 0
 
+  fun showsAuthors(id: Long) = store.option("authors:$id") == "true"
+  fun setShowsAuthors(id: Long, shows: Boolean) { store.setOption("authors:$id", shows.toString()); announce(id) }
 
   fun announce(id: Long) = a.emit(if (isChannel(id)) TdApi.UpdateSupergroup(channel(id)) else TdApi.UpdateBasicGroup(group(id)))
 

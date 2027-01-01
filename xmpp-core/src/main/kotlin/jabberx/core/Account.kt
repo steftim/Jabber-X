@@ -525,7 +525,7 @@ class Account(
     date = m.date
     unreadReactions = emptyArray()
     senderTag = ""
-    authorSignature = ""
+    authorSignature = if (isChannelPost && !m.service && groups.showsAuthors(m.chatId)) groups.nameOf(m) else ""
     summaryLanguageCode = ""
     isDelivered = m.delivered
     isEncrypted = m.isEncrypted
@@ -1837,6 +1837,8 @@ class Account(
     is TdApi.GetSupergroupFullInfo -> withChannel(q.supergroupId, groups::requestedInfo)
     is TdApi.GetSupergroupMembers -> withChannel(q.supergroupId) { groups.channelMembers(it, q.filter, q.offset, q.limit.coerceIn(1, 200)) }
     is TdApi.CreateSupergroupChat -> store.chat(Store.CHANNELS - q.supergroupId)?.let(::chat) ?: notFound
+    // Імена авторів видно всім, хто їх собі ввімкнув: кімната надсилає їх завжди
+    is TdApi.ToggleSupergroupSignMessages -> withChannel(q.supergroupId) { groups.setShowsAuthors(it, q.signMessages); TdApi.Ok() }
     is TdApi.GetChatMember -> if (store.room(q.chatId) == null) notFound else (q.memberId as? TdApi.MessageSenderUser)?.let { groups.member(q.chatId, it.userId) } ?: notFound
     is TdApi.SearchChatMembers -> if (store.room(q.chatId) == null) notFound else groups.search(q.chatId, q.query.orEmpty(), q.filter, q.limit.coerceIn(1, 200))
     is TdApi.GetChatAdministrators -> if (store.room(q.chatId) == null) notFound else groups.administrators(q.chatId)

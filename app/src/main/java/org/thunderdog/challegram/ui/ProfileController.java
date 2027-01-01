@@ -3175,6 +3175,8 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
     }
     items.add(newNotificationItem());
+    items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+    items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_toggleSignatures, R.drawable.baseline_person_24, R.string.XmppShowAuthors, supergroup.signMessages));
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
     addMediaItems(items);
@@ -3332,6 +3334,11 @@ public class ProfileController extends ViewController<ProfileController.Args> im
   }
 
   private void toggleChannelSignatures (View v) {
+    if (!isEditing()) {
+      // Only this device: a room sends the names of its authors to everyone anyway
+      tdlib.send(new TdApi.ToggleSupergroupSignMessages(supergroup.id, baseAdapter.toggleView(v), false), tdlib.typedOkHandler());
+      return;
+    }
     if (tdlib.canToggleSignMessages(chat)) {
       boolean newValue = baseAdapter.toggleView(v);
       toggleSignMessagesItem.setSelected(newValue);

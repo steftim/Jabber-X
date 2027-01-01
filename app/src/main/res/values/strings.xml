@@ -1659,6 +1659,7 @@
   <string name="XmppNewKeysReview">Review keys</string>
   <string name="XmppNewKeysLater">Not now</string>
   <string name="XmppNewKeysSkip">Don\'t send</string>
+  <string name="XmppShowAuthors">Show names of authors</string>
   <string name="XmppManageChannel">Manage the channel</string>
   <string name="XmppXIsAuthor">%1$s will only be able to publish posts.</string>
   <string name="XmppXIsManager">%1$s will be able to publish posts, change the description, delete posts of others, and appoint authors.</string>

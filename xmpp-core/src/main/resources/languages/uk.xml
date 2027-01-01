@@ -2240,6 +2240,7 @@
   <string name="DestroyChannelHint">Канал і всі його дописи зникнуть для всіх.</string>
   <string name="LeaveChatAdminHint">Увага: право писати в каналі лишиться за вами</string>
   <string name="PrimaryInviteLinkMenu">Адреса</string>
+  <string name="XmppShowAuthors">Показувати імена авторів</string>
   <string name="XmppManageChannel">Керувати каналом</string>
   <string name="XmppXIsAuthor">%1$s зможе лише публікувати дописи.</string>
   <string name="XmppXIsManager">%1$s зможе публікувати дописи, змінювати опис, видаляти чужі дописи й призначати авторів.</string>
