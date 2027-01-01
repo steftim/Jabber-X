@@ -19,7 +19,9 @@ import org.jivesoftware.smack.roster.Roster
 import org.jivesoftware.smack.roster.RosterEntry
 import org.jivesoftware.smack.roster.RosterListener
 import org.jivesoftware.smack.roster.RosterLoadedListener
+import org.jivesoftware.smack.sasl.SASLError
 import org.jivesoftware.smack.sasl.SASLErrorException
+import org.jivesoftware.smack.sasl.SASLMechanism
 import org.jivesoftware.smack.sm.predicates.ForEveryMessage
 import org.jivesoftware.smack.tcp.XMPPTCPConnection
 import org.jivesoftware.smack.tcp.XMPPTCPConnectionConfiguration
@@ -68,6 +70,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
+/** Відмови, які не залежать від прив'язки входу до з'єднання. */
+private val UNRELATED = setOf(SASLError.account_disabled, SASLError.credentials_expired, SASLError.temporary_auth_failure, SASLError.aborted)
+
 /** З'єднання на бібліотеці Smack. TLS обов'язковий, відкритого тексту не буває. */
 class SmackTransport(private val credentials: Credentials, private val listener: TransportListener) : Transport {
   private val io = Executors.newSingleThreadExecutor { Thread(it, "jabberx-io").apply { isDaemon = true } }
@@ -75,7 +80,9 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   /** Про невдачу з'єднання повідомляє сам [connect]: лише він знає її причину. */
   @Volatile private var connecting = false
   private val trust = Trust(credentials.certificate)
-  init { Annotations.register(); ProviderManager.addIQProvider("services", EXTERNAL, ServicesProvider) }
+  private val tls = TlsSocket()
+  @Volatile private var guard = credentials.guard
+  init { GuardedConnection.prepare(); Annotations.register(); ProviderManager.addIQProvider("services", EXTERNAL, ServicesProvider) }
 
   private val ownJid = JidCreate.entityBareFrom(credentials.jid)
   /** Відповіді архіву, які ще надходять: за номером запиту. */
@@ -87,7 +94,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     fun isFrom(jid: Jid?) = if (room != null) jid?.equals(room) == true else isOwnAccount(jid)
   }
 
-  private val connection: XMPPTCPConnection by lazy(::createConnection)
+  private val connection: GuardedConnection by lazy(::createConnection)
   private val rooms by lazy { Rooms(connection, credentials.jid, listener) }
   private val feeds get() = rooms.feeds
   /** Для запитів, які чекають на відповідь: вони не повинні затримувати надсилання. */
@@ -130,8 +137,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     trust.rejected = null
     connecting = true
     try {
-      if (!connection.isConnected) connection.connect()
-      connection.login()
+      logIn()
     } catch (e: Exception) {
       connection.instantShutdown()
       Log.w(TAG, "З'єднання не вдалося: ${e.javaClass.simpleName}: ${e.message}")
@@ -140,6 +146,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
         when {
           certificate != null -> ConnectFailure.UntrustedCertificate(certificate)
           e is SASLErrorException -> ConnectFailure.BadCredentials
+          e is Unprotected -> ConnectFailure.Unprotected
+          e is BindingRefused -> ConnectFailure.BindingRefused
           e is SmackException.NoEndpointsDiscoveredException -> ConnectFailure.Other("server not found")
           e is SmackException.EndpointConnectionException -> ConnectFailure.Other(
             if (e.connectionExceptions.isEmpty()) "server not found" else "server is not responding"
@@ -152,7 +160,32 @@ class SmackTransport(private val credentials: Credentials, private val listener:
     }
   }
 
-  private fun createConnection(): XMPPTCPConnection {
+  private fun logIn() {
+    if (!connection.isConnected) { tls.socket = null; connection.connect() }
+    val rule = guard.rule
+    connection.chooseBinding(rule)
+    val binding = connection.binding
+    if (rule == Guard.Rule.REQUIRED && !binding.isUsed || guard.isScram && connection.mechanisms.none { it in Scram.NAMES || it in Scram.PLUS_NAMES }) throw Unprotected()
+    try {
+      connection.login()
+    } catch (e: SASLErrorException) {
+      if (!binding.isTold || e.saslFailure.saslError in UNRELATED) throw e
+      if (rule == Guard.Rule.NEW) throw BindingRefused()
+      if (rule != Guard.Rule.TRY) throw e
+      // Сервер за посередником, який сам веде TLS: прив'язка не зійдеться ніколи
+      Log.w(TAG, "Прив'язка входу не діє, повторюю без неї")
+      connection.instantShutdown()
+      guard = guard.copy(rule = Guard.Rule.OFF)
+      try { return logIn() } catch (again: Exception) { guard = guard.copy(rule = rule); throw again }
+    }
+    val method = connection.usedSaslMechansism.orEmpty()
+    guard = Guard(guard.isScram || method.startsWith("SCRAM"), if (binding.isUsed) Guard.Rule.REQUIRED else if (rule == Guard.Rule.NEW) Guard.Rule.TRY else rule)
+    listener.onGuard(guard, listOfNotNull(method, tls.socket?.session?.protocol).joinToString(", "))
+  }
+
+  override fun resetGuard() = run("resetGuard") { guard = Guard(rule = Guard.Rule.TRY) }
+
+  private fun createConnection(): GuardedConnection {
     val jid = JidCreate.entityBareFrom(credentials.jid)
     val config = XMPPTCPConnectionConfiguration.builder()
       .setXmppDomain(jid.asDomainBareJid())
@@ -161,6 +194,8 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       .setSecurityMode(ConnectionConfiguration.SecurityMode.required)
       .setCustomX509TrustManager(trust.manager(jid.domain.toString()))
       .setHostnameVerifier(trust.hostnameVerifier)
+      .setSslContextFactory(tls::context)
+      .apply { for (name in Scram.PLUS_NAMES + Scram.NAMES + SASLMechanism.PLAIN) addEnabledSaslMechanism(name) }
       .setConnectTimeout(20_000)
       .setSendPresence(false)
       .apply {
@@ -168,7 +203,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       }
       .build()
 
-    val c = XMPPTCPConnection(config)
+    val c = GuardedConnection(config, tls)
     c.setUseStreamManagement(true)
     c.setUseStreamManagementResumption(true)
     c.addRequestAckPredicate(ForEveryMessage.INSTANCE)

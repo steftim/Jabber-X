@@ -164,14 +164,14 @@ public class JidController extends EditBaseController<Void> implements SettingsA
       return true;
     }
     if (mode == MODE_LOGIN) {
-      signIn("");
+      signIn("", false);
     } else {
       addContact();
     }
     return true;
   }
 
-  private void signIn (String trustedCertificate) {
+  private void signIn (String trustedCertificate, boolean allowsUnbound) {
     String host = valueOf(serverItem).trim();
     int port = 0;
     // Рівно одна двокрапка: інакше це адреса IPv6 без порту
@@ -186,7 +186,7 @@ public class JidController extends EditBaseController<Void> implements SettingsA
     }
     setHint(defaultHint(), false);
     setInProgress(true);
-    SignIn request = new SignIn(valueOf(jidItem).trim(), valueOf(secondItem), host, port, trustedCertificate);
+    SignIn request = new SignIn(valueOf(jidItem).trim(), valueOf(secondItem), host, port, trustedCertificate, allowsUnbound);
     tdlib.client().send(request, result -> runOnUiThreadOptional(() -> {
       setInProgress(false);
       if (!(result instanceof TdApi.Error)) {
@@ -195,7 +195,9 @@ public class JidController extends EditBaseController<Void> implements SettingsA
       }
       TdApi.Error error = (TdApi.Error) result;
       if (error.code == SignIn.ERROR_CERTIFICATE) {
-        confirmCertificate(error.message);
+        confirmCertificate(error.message, allowsUnbound);
+      } else if (error.code == SignIn.ERROR_BINDING) {
+        openAlert(R.string.XmppBindingTitle, Lang.getString(R.string.XmppBindingText), Lang.getString(R.string.XmppBindingContinue), (dialog, which) -> signIn(trustedCertificate, true), 0);
       } else if (error.code == 401) {
         setHint(Lang.getString(R.string.XmppWrongPassword), true);
       } else {
@@ -204,9 +206,9 @@ public class JidController extends EditBaseController<Void> implements SettingsA
     }));
   }
 
-  private void confirmCertificate (String fingerprint) {
+  private void confirmCertificate (String fingerprint, boolean allowsUnbound) {
     openAlert(R.string.XmppCertificateTitle, Lang.getString(R.string.XmppCertificateText, fingerprint.replaceAll("(.{4})", "$1 ").trim()),
-      Lang.getString(R.string.XmppCertificateTrust), (dialog, which) -> signIn(fingerprint), 0);
+      Lang.getString(R.string.XmppCertificateTrust), (dialog, which) -> signIn(fingerprint, allowsUnbound), 0);
   }
 
   /** Без цього дозволу Android у режимі сну забирає мережу, і повідомлення приходять із запізненням. */

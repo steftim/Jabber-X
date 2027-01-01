@@ -694,7 +694,7 @@
   <string name="XmppCertificateTitle">Невідомий сертифікат</string>
   <string name="XmppCertificateTrust">Довіряти</string>
   <string name="XmppContactName">Ім\'я (необов\'язково)</string>
-  <string name="XmppPrivacy">Контакти, аватар і шифрування</string>
+  <string name="XmppPrivacy">Обліковий запис, контакти, шифрування</string>
   <string name="XmppEncryption">Шифрування</string>
   <string name="XmppEncryptionOn">Увімкнено</string>
   <string name="XmppEncryptionOff">Вимкнено</string>
@@ -2384,4 +2384,14 @@
   <string name="DeleteCallHistoryConfirm">**Увага!**\n\nВидалити **всю** історію дзвінків? Повідомлення про дзвінки зникнуть і з чатів.\n\nЦю дію не можна скасувати.</string>
   <string name="DeleteCallHistory">Видалити історію дзвінків</string>
   <string name="DeleteCallHistoryForEveryone">Видалити для всіх</string>
+  <string name="XmppBindingTitle">Не вдалося перевірити з'єднання</string>
+  <string name="XmppBindingText">Сервер знову відхилив пароль. Якщо ви певні, що він правильний, то між вами й сервером шифруванням займається хтось інший: або проксі самого сервера, або той, хто перехоплює з'єднання.\n\nМожна ввійти без цієї перевірки.</string>
+  <string name="XmppBindingContinue">Усе одно ввійти</string>
+  <string name="XmppSignIn">Захист входу</string>
+  <string name="XmppSignInProtected">Увімкнено: %1$s</string>
+  <string name="XmppSignInOpen">Немає: %1$s</string>
+  <string name="XmppSignInLost">Захист зник</string>
+  <string name="XmppSignInInfo">Захищений вхід означає, що сервер перевіряє пароль, не бачачи його. Якщо назва закінчується на «PLUS», вхід ще й прив'язано саме до цього з'єднання, тож ним не скористається ніхто посередині. Якщо захист один раз спрацював, без нього застосунок уже не ввійде.</string>
+  <string name="XmppSignInLostInfo">Сервер більше не пропонує захисту, який був раніше. Можливо, хтось перехоплює з'єднання, тому застосунок не з'єднується. Продовжуйте, лише якщо знаєте, що налаштування сервера змінили.</string>
+  <string name="XmppSignInAllow">Дозволити</string>
 </resources>

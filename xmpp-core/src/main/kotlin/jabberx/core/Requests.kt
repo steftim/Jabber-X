@@ -13,6 +13,8 @@ class SignIn(
   @JvmField val port: Int,
   /** SHA-256 сертифіката, який користувач явно підтвердив, або порожній рядок. */
   @JvmField val trustedCertificate: String,
+  /** Людина погодилась увійти без прив'язки до з'єднання після [ERROR_BINDING]. */
+  @JvmField val allowsUnbound: Boolean = false,
 ) : TdApi.Function<TdApi.Ok>() {
   override fun getConstructor() = 0x6a780001
   override fun toString() = "SignIn { jid = $jid }"
@@ -20,6 +22,8 @@ class SignIn(
   companion object {
     /** У тексті помилки: відбиток SHA-256 сертифіката. */
     const val ERROR_CERTIFICATE = 495
+    /** Сервер удруге відхилив той самий пароль, і причиною може бути посередник у з'єднанні. */
+    const val ERROR_BINDING = 496
   }
 }
 
@@ -145,9 +149,18 @@ class GetXmppSettings : TdApi.Function<XmppSettings>() {
 }
 
 class XmppSettings(@JvmField val encryptByDefault: Boolean, /** Аватар видно не лише контактам. */ @JvmField val isAvatarOpen: Boolean,
-  /** Контакти без повідомлень теж є в списку чатів. */ @JvmField val showsContacts: Boolean) : TdApi.Object() {
+  /** Контакти без повідомлень теж є в списку чатів. */ @JvmField val showsContacts: Boolean,
+  /** Спосіб останнього входу; порожньо: ще невідомий. */ @JvmField val signInMethod: String,
+  /** Сервер не бачить пароля, і вимагатиметься те саме надалі. */ @JvmField val isSignInProtected: Boolean,
+  /** Захист зник, і застосунок чекає на рішення: [AllowUnprotectedSignIn]. */ @JvmField val isProtectionLost: Boolean) : TdApi.Object() {
   override fun getConstructor() = 0x6a78000b
   override fun toString() = "XmppSettings { encryptByDefault = $encryptByDefault, isAvatarOpen = $isAvatarOpen }"
+}
+
+/** Увійти, навіть якщо захисту, який був раніше, більше немає. */
+class AllowUnprotectedSignIn : TdApi.Function<TdApi.Ok>() {
+  override fun getConstructor() = 0x6a78001e
+  override fun toString() = "AllowUnprotectedSignIn { }"
 }
 
 class SetEncryptByDefault(@JvmField val isEnabled: Boolean) : TdApi.Function<TdApi.Ok>() {

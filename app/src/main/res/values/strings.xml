@@ -1563,7 +1563,7 @@
   <string name="XmppCertificateTrust">Trust</string>
   <string name="XmppContactName">Name (optional)</string>
   <string name="XmppContactHint">The contact will be asked to share the online status with you. You can write a message right away.\n\nThe address of a group works here too: you will join it.</string>
-  <string name="XmppPrivacy">Contacts, avatar and encryption</string>
+  <string name="XmppPrivacy">Account, contacts and encryption</string>
   <string name="XmppShowContacts">Show contacts as chats</string>
   <string name="XmppShowContactsInfo">Contacts you have no messages with are also in the list of chats. New contacts appear there on their own.</string>
   <string name="XmppContactsFound_one">%1$s contact from the server is not in the list of chats. Show it there?</string>
@@ -6247,4 +6247,14 @@
   <string name="error_PASSKEY_ORIGIN_MISMATCH">This build of JabberX can\'t use passkeys.</string>
   <string name="error_PASSKEY_CREDENTIAL_NOT_FOUND">This passkey was deleted from your account.</string>
 
+  <string name="XmppBindingTitle">Connection can\'t be verified</string>
+  <string name="XmppBindingText">The server refused the password again. If you are sure it is right, something between you and the server may be handling the encryption: either a proxy of the server itself, or somebody intercepting the connection.\n\nYou can sign in without this check.</string>
+  <string name="XmppBindingContinue">Sign in anyway</string>
+  <string name="XmppSignIn">Sign-in protection</string>
+  <string name="XmppSignInProtected">On: %1$s</string>
+  <string name="XmppSignInOpen">Off: %1$s</string>
+  <string name="XmppSignInLost">The protection is gone</string>
+  <string name="XmppSignInInfo">When protected, the server checks the password without seeing it. If its name ends with “PLUS”, the sign-in is also tied to this very connection, so nobody in between can use it. Once it has worked, the app will not sign in without it.</string>
+  <string name="XmppSignInLostInfo">The server no longer offers the protection it had before. Somebody may be intercepting the connection, so the app stays offline. Continue only if you know that the settings of the server were changed.</string>
+  <string name="XmppSignInAllow">Allow</string>
 </resources>

@@ -25,6 +25,8 @@ class Session(receiver: Receiver) {
   private var mediaDirectory: File? = null
   private var account: Account? = null
   private var login: Transport? = null
+  /** Адреса й пароль, які сервер щойно відхилив. */
+  private var refused: Pair<String, String>? = null
   private val reportedAsMissing = HashSet<String>()
 
   private val isClosed: Boolean
@@ -155,7 +157,8 @@ class Session(receiver: Receiver) {
     }
     val port = if (query.port in 1..65535) query.port else 5222
     val resource = "jabberX-" + UUID.randomUUID().toString().take(8)
-    val credentials = Credentials(jid, query.password, query.host.trim(), port, query.trustedCertificate, resource)
+    val credentials = Credentials(jid, query.password, query.host.trim(), port, query.trustedCertificate, resource, Guard(rule = if (query.allowsUnbound) Guard.Rule.TRY else Guard.Rule.NEW))
+    val attempt = query.jid to query.password
     val relay = EventRelay()
     val transport = Core.transportFactory.create(credentials, relay)
     login = transport
@@ -182,6 +185,9 @@ class Session(receiver: Receiver) {
           reply.receive(when (failure) {
             is ConnectFailure.BadCredentials -> TdApi.Error(401, "Wrong address or password")
             is ConnectFailure.UntrustedCertificate -> TdApi.Error(SignIn.ERROR_CERTIFICATE, failure.sha256)
+            // Хибний пароль імовірніший, тож про посередника йдеться, лише коли людина в паролі впевнена
+            is ConnectFailure.BindingRefused -> if (attempt == refused) TdApi.Error(SignIn.ERROR_BINDING, "") else TdApi.Error(401, "Wrong address or password").also { refused = attempt }
+            is ConnectFailure.Unprotected -> TdApi.Error(503, "The server doesn’t offer a protected sign-in")
             is ConnectFailure.Other -> TdApi.Error(503, failure.message)
             null -> TdApi.Error(503, "Connection closed")
           })

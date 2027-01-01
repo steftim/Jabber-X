@@ -97,6 +97,9 @@ public class EncryptionController extends RecyclerViewController<Long> implement
           view.getToggler().setRadioEnabled(settings != null && settings.isAvatarOpen, isUpdate);
         } else if (id == R.id.btn_showContacts) {
           view.getToggler().setRadioEnabled(settings != null && settings.showsContacts, isUpdate);
+        } else if (id == R.id.btn_signInProtection) {
+          view.setData(settings == null || settings.signInMethod.isEmpty() ? Lang.getString(R.string.LoadingInformation) :
+            Lang.getString(settings.isProtectionLost ? R.string.XmppSignInLost : settings.isSignInProtected ? R.string.XmppSignInProtected : R.string.XmppSignInOpen, settings.signInMethod));
         } else if (id == R.id.btn_omemoKey) {
           EncryptionKey key = (EncryptionKey) item.getData();
           view.setData(key.fingerprint.isEmpty() ? Lang.getString(R.string.XmppKeyUnknown) : format(key));
@@ -196,6 +199,10 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     List<ListItem> items = new ArrayList<>();
     items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
     if (chatId() == 0) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_signInProtection, R.drawable.baseline_lock_24, R.string.XmppSignIn));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, settings != null && settings.isProtectionLost ? R.string.XmppSignInLostInfo : R.string.XmppSignInInfo));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_showContacts, 0, R.string.XmppShowContacts));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
@@ -655,6 +662,13 @@ public class EncryptionController extends RecyclerViewController<Long> implement
       pickBackup();
     } else if (id == R.id.btn_backupExport) {
       askBackupExport();
+    } else if (id == R.id.btn_signInProtection) {
+      if (settings != null && settings.isProtectionLost) {
+        openAlert(R.string.XmppSignIn, Lang.getString(R.string.XmppSignInLostInfo), Lang.getString(R.string.XmppSignInAllow), (dialog, which) -> {
+          change(new jabberx.core.AllowUnprotectedSignIn());
+          navigateBack();
+        }, 0);
+      }
     } else if (id == R.id.btn_showContacts) {
       change(new SetShowContacts(adapter.toggleView(v)));
     } else if (id == R.id.btn_omemoKey) {

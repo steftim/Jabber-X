@@ -4,12 +4,17 @@ class RosterItem(val jid: String, val name: String, val subscribed: Boolean)
 
 class Credentials(
   val jid: String, val password: String, val host: String, val port: Int, val certificate: String, val resource: String,
+  val guard: Guard = Guard(),
 )
 
 sealed interface ConnectFailure {
   /** Сервер відхилив ім'я або пароль: повторювати немає сенсу. */
   object BadCredentials : ConnectFailure
   class UntrustedCertificate(val sha256: String) : ConnectFailure
+  /** Раніше сервер умів захистити вхід, а тепер ні: можливо, хтось стоїть посередині. */
+  object Unprotected : ConnectFailure
+  /** Вхід із прив'язкою до з'єднання відхилено: або хибний пароль, або посередник. */
+  object BindingRefused : ConnectFailure
   class Other(val message: String) : ConnectFailure
 }
 
@@ -168,6 +173,8 @@ enum class ArchiveFailure {
 interface TransportListener {
   fun onOnline(resumed: Boolean)
   fun onOffline(failure: ConnectFailure?)
+  /** Вхід відбувся. [guard]: чого вимагати надалі; [method]: яким способом увійшли. */
+  fun onGuard(guard: Guard, method: String)
   fun onRoster(items: List<RosterItem>)
   fun onPresence(jid: String, online: Boolean)
   /** Присутність людини з підписом OpenPGP (XEP-0027). [status]: підписаний текст. */
@@ -204,6 +211,8 @@ interface TransportListener {
 /** З'єднання з XMPP-сервером. Методи не блокують. */
 interface Transport {
   fun connect()
+  /** Людина погодилась увійти, навіть якщо колишнього захисту немає. */
+  fun resetGuard()
   fun sendMessage(message: Outgoing)
   fun sendDelivered(to: String, stanzaId: String)
   fun sendDisplayed(to: String, stanzaId: String, isRoom: Boolean = false)

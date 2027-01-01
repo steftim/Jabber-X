@@ -95,3 +95,4 @@ Only the owner can manage this channel|Керувати цим каналом м
 The owner has not approved the subscription yet|Власник ще не схвалив підписку
 The post no longer exists|Цього допису вже немає
 News feeds have no photo|Стрічки новин не мають фото
+The server of %s no longer protects the sign-in the way it did before. Somebody may be intercepting the connection, so the app stays offline. If the settings of the server were changed on purpose, allow it in “Privacy and Security”.|Сервер облікового запису %s більше не захищає вхід так, як раніше. Можливо, хтось перехоплює з'єднання, тому застосунок не з'єднується. Якщо налаштування сервера змінили навмисно, дозвольте це в розділі «Приватність і безпека».

@@ -50,7 +50,10 @@ class AccountTest {
     val sent = CopyOnWriteArrayList<Triple<String, String, String>>()
     val approved = CopyOnWriteArrayList<String>()
     val added = CopyOnWriteArrayList<String>()
+    override fun resetGuard() { isProtected = true }
     override fun connect() = when {
+      !isProtected -> listener.onOffline(ConnectFailure.Unprotected)
+      credentials.password == "bound" && credentials.guard.rule == Guard.Rule.NEW -> listener.onOffline(ConnectFailure.BindingRefused)
       credentials.password != "secret" -> listener.onOffline(ConnectFailure.BadCredentials)
       credentials.certificate != "good" -> listener.onOffline(ConnectFailure.UntrustedCertificate("good"))
       else -> listener.onOnline(false)
@@ -266,6 +269,7 @@ class AccountTest {
 
   private inline fun <reified T> seen() = updates.filterIsInstance<T>()
   /** Без шифрування: більшість перевірок стосується не його, а ключів у співрозмовників там немає. */
+  @Volatile private var isProtected = true
   private fun signIn(password: String = "secret", certificate: String = "good") =
     signInEncrypted(password, certificate).also { request(SetEncryptByDefault(false)) }
   private fun signInEncrypted(password: String = "secret", certificate: String = "good") =
@@ -349,6 +353,17 @@ class AccountTest {
   }
   private fun usePq(chatId: Long) = request(SetChatEncryption(chatId, ChatEncryption.POST_QUANTUM))
   private fun lastOf(o: Outgoing?) = o!!.sealed!!.scheme
+
+  @Test fun lostProtectionNeedsConsent() {
+    // Про посередника йдеться лише після другої відмови з тим самим паролем
+    assertEquals(401, (signInEncrypted("bound") as TdApi.Error).code); assertEquals(SignIn.ERROR_BINDING, (signInEncrypted("bound") as TdApi.Error).code)
+    signIn(); transport.listener.onGuard(Guard(true, Guard.Rule.REQUIRED), "SCRAM-SHA-256-PLUS"); settle()
+    val s = request(GetXmppSettings()) as XmppSettings; assertEquals("SCRAM-SHA-256-PLUS", s.signInMethod); assertTrue(s.isSignInProtected); assertFalse(s.isProtectionLost)
+    request(TdApi.Close()); isProtected = false; open()
+    assertEquals(Guard(true, Guard.Rule.REQUIRED), transport.credentials.guard)
+    assertTrue((request(GetXmppSettings()) as XmppSettings).isProtectionLost); assertTrue(seen<TdApi.UpdateServiceNotification>().isNotEmpty())
+    request(AllowUnprotectedSignIn()); assertFalse((request(GetXmppSettings()) as XmppSettings).isProtectionLost)
+  }
 
   @Test fun blockedListLivesOnServer() {
     signIn(); roster(BOB); val c = chat(BOB); val sender = TdApi.MessageSenderUser(c.id)

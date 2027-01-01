@@ -138,7 +138,7 @@ class Account(
   // З'єднання
 
   private fun credentials(a: AccountRow) =
-    Credentials(a.jid, Core.vault.decrypt(a.password), a.host, a.port, a.certificate, a.resource)
+    Credentials(a.jid, Core.vault.decrypt(a.password), a.host, a.port, a.certificate, a.resource, Guard.parse(store.option(GUARD)))
 
   private fun connect() {
     if (isClosed || isConnected || isConnecting || !hasNetwork) return
@@ -214,12 +214,21 @@ class Account(
         report("password", "The server rejected the password for ${row.jid}. Log out and log in again with the new password.")
         reconnectLater(300.0)
       }
+      is ConnectFailure.Unprotected -> {
+        report("guard", "The server of ${row.jid} no longer protects the sign-in the way it did before. Somebody may be intercepting the connection, so the app stays offline. If the settings of the server were changed on purpose, allow it in “Privacy and Security”.")
+        reconnectLater(300.0)
+      }
       is ConnectFailure.UntrustedCertificate -> {
         report(failure.sha256, "The certificate of ${row.jid.substringAfter('@')} has changed and is not trusted, so the app stays offline. New fingerprint (SHA-256):\n${failure.sha256}")
         reconnectLater(300.0)
       }
       else -> reconnectLater()
     }
+  }
+
+  override fun onGuard(guard: Guard, method: String) {
+    store.setOption(GUARD, guard.toString())
+    store.setOption(SIGN_IN_METHOD, method)
   }
 
   private fun report(key: String, text: String) {
@@ -2168,7 +2177,8 @@ class Account(
       else if (key == null) invalid("You have no OpenPGP key yet")
       else TdApi.Messages(1, arrayOf(send(q.chatId, PgpCrypto.publicText(key).trim())))
     }
-    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true", showsContacts == true)
+    is GetXmppSettings -> XmppSettings(encryptsByDefault, store.option(AVATAR_OPEN) == "true", showsContacts == true, store.option(SIGN_IN_METHOD).orEmpty(), Guard.parse(store.option(GUARD)).let { it.isScram || it.rule == Guard.Rule.REQUIRED }, reportedProblem == "guard")
+    is AllowUnprotectedSignIn -> { transport?.resetGuard(); store.setOption(GUARD, Guard(rule = Guard.Rule.TRY).toString()); attempt = 0; connect(); TdApi.Ok() }
     is SetShowContacts -> { showContacts(q.isEnabled); TdApi.Ok() }
     is SetEncryptByDefault -> { encryptsByDefault = q.isEnabled; knownChats.toList().forEach(::showEncryption); flushPending(); TdApi.Ok() }
     is TdApi.GetScopeNotificationSettings -> scopeSettings(q.scope)
@@ -2350,6 +2360,8 @@ class Account(
     private const val READ_AGAIN = "read_again"
     private const val SHOW_CONTACTS = "show_contacts"
     private const val AVATAR_OPEN = "avatar_open"
+    private const val GUARD = "guard"
+    private const val SIGN_IN_METHOD = "sign_in_method"
     private const val ARCHIVE_LAST = "archive_last"
     private const val ARCHIVE_TIME = "archive_time"
     private const val BACKFILL_BEFORE = "backfill_before"
