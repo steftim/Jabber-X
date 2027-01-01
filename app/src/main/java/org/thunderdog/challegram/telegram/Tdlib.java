@@ -12414,7 +12414,8 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   public CharSequence getGifRestrictionText (TdApi.Chat chat) {
-    return buildRestrictionText(chat, RightId.SEND_OTHER_MESSAGES, R.string.ChatDisabledGifs, R.string.ChatRestrictedGifs, R.string.ChatRestrictedGifsUntil);
+    // In XMPP a GIF is a picture like any other, while stickers and dice do not exist
+    return buildRestrictionText(chat, RightId.SEND_PHOTOS, R.string.ChatDisabledGifs, R.string.ChatRestrictedGifs, R.string.ChatRestrictedGifsUntil);
   }
 
   public CharSequence getStickerRestrictionText (TdApi.Chat chat) {

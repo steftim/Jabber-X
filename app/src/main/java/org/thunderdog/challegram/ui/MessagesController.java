@@ -9286,7 +9286,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
   private int[] getCombineModes (List<String> files, @Nullable List<String> fileNames) {
     boolean allowAudio = tdlib.getRestrictionStatus(chat, RightId.SEND_AUDIO) == null;
     boolean allowVideos = tdlib.getRestrictionStatus(chat, RightId.SEND_VIDEOS) == null;
-    boolean allowGifs = tdlib.getRestrictionStatus(chat, RightId.SEND_OTHER_MESSAGES) == null;
+    boolean allowGifs = tdlib.getRestrictionStatus(chat, RightId.SEND_PHOTOS) == null;
     int[] combineModes = new int[files.size()];
     for (int i = 0; i < combineModes.length; i++) {
       String path = files.get(i);
@@ -9403,7 +9403,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private boolean sendAnimation (View view, TdApi.Animation animation, boolean allowReply) {
-    return sendContent(view, RightId.SEND_OTHER_MESSAGES, R.string.ChatDisabledGifs, R.string.ChatRestrictedGifs, R.string.ChatRestrictedGifsUntil, allowReply, Td.newSendOptions(), () -> TD.toInputMessageContent(animation));
+    return sendContent(view, RightId.SEND_PHOTOS, R.string.ChatDisabledGifs, R.string.ChatRestrictedGifs, R.string.ChatRestrictedGifsUntil, allowReply, Td.newSendOptions(), () -> TD.toInputMessageContent(animation));
   }
 
   private void sendDice (View view, String emoji) {
@@ -10615,7 +10615,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
     boolean allowAudio = tdlib.getRestrictionStatus(chat, RightId.SEND_AUDIO) == null;
     boolean allowDocs = tdlib.getRestrictionStatus(chat, RightId.SEND_DOCS) == null;
     boolean allowVideos = tdlib.getRestrictionStatus(chat, RightId.SEND_VIDEOS) == null;
-    boolean allowGifs = tdlib.getRestrictionStatus(chat, RightId.SEND_OTHER_MESSAGES) == null;
+    boolean allowGifs = tdlib.getRestrictionStatus(chat, RightId.SEND_PHOTOS) == null;
     boolean isSingleMessageOnly = isSingleMessageOnly(initialSendOptions);
     boolean needsReading = filesBeingRead > 0 || TD.needsReading(paths, fileNames);
     Runnable createFunctions = () -> {
