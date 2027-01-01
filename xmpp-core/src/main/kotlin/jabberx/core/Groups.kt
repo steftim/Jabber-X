@@ -45,6 +45,8 @@ internal class Groups(private val a: Account) {
   private class Creation(val title: String, val invited: List<PeerRow>, val description: String = "", val isListed: Boolean = false)
 
   private val live = HashMap<Long, Live>()
+  /** Коли з'явилися останні запрошення через сервери кімнат. */
+  private val invitedAt = ArrayList<Long>()
   private fun live(id: Long) = live.getOrPut(id, ::Live)
 
   /** Відомо, хто і на яких умовах читає кімнату. */
@@ -527,12 +529,12 @@ internal class Groups(private val a: Account) {
     if (target == a.me.jid) return
     // Запрошення не повинне затирати наявний особистий чат чи власний запис (SEC-12)
     if (store.peer(target)?.let { !it.isRoom && (it.inRoster || store.lastMessage(it.id) != null || it.id == a.me.id) } == true) return
-    if (!isDirect) return offer(target, from, reason, password)
+    if (!isDirect) return offer(target, from, reason.take(MAX_REASON), password)
     val inviter = a.peerFor(from.ifEmpty { return })
     if (inviter.isRoom || a.isBlocked(inviter) || idOf(target)?.let { store.room(it)!!.wanted } == true) return
     if (!inviter.inRoster) {
       // Незнайомець не повинен мати змоги додати до кімнати без згоди
-      val text = "$from invites you to the ${if (isChannelAddress(target)) "channel" else "group"} $target." + (if (reason.isEmpty()) "" else "\n$reason") + "\nTo join, add this address."
+      val text = "$from invites you to the ${if (isChannelAddress(target)) "channel" else "group"} $target." + (if (reason.isEmpty()) "" else "\n${reason.take(MAX_REASON)}") + "\nTo join, add this address."
       return a.addIncomingText(from, text)
     }
     val id = register(target, "", password)
@@ -547,12 +549,17 @@ internal class Groups(private val a: Account) {
   private fun offer(room: String, from: String, reason: String, password: String) {
     val who = if (from == room) "" else from.removePrefix("$room/")
     if (a.isBlocked(room) || from.isNotEmpty() && a.isBlocked(from) || idOf(room)?.let { store.room(it)!!.wanted } == true) return
+    // Одного запрошення досить: текст і ім'я можна міняти без кінця (SEC-27)
+    val last = idOf(room)?.let(store::lastMessage)
+    if (last != null && last.service && INVITATIONS.any(last.text::startsWith)) return
+    val now = System.currentTimeMillis()
+    invitedAt.removeAll { now - it !in 0..INVITATIONS_MILLIS }
+    if (invitedAt.size >= MAX_INVITATIONS) return
+    invitedAt += now
     val id = place(PublicRoom(room, ""))
-    val text = (if (who.isEmpty()) "You are invited here" else "The server of this chat says that $who invites you here") + (if (reason.isEmpty()) "" else ": $reason")
-    // Повторювати те саме можна без кінця
-    if (store.lastMessage(id)?.text == text) return
+    val text = (if (who.isEmpty()) INVITATIONS[0] else "${INVITATIONS[1]}$who invites you here") + (if (reason.isEmpty()) "" else ": $reason")
     if (password.isNotEmpty()) store.setRoomPassword(id, password)
-    a.addService(id, text, notify = true)
+    a.addService(id, text, notify = invitedAt.size <= LOUD_INVITATIONS)
   }
 
   /** Створює запис кімнати й чат, але ще не приєднується. */
@@ -922,9 +929,15 @@ internal class Groups(private val a: Account) {
   fun administrators(id: Long) = TdApi.ChatAdministrators(members(id).filter { isLeading(id, it) }
     .map { TdApi.ChatAdministrator(it.peer.id, "", it.rank == Rank.OWNER, it.rank == Rank.ADMIN) }.toTypedArray())
 
-  private companion object {
-    val SERVER = Regex("[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+")
+  internal companion object {
+    private const val MAX_REASON = 200
+    private const val INVITATIONS_MILLIS = 3600_000L
+    /** Стільки нових чатів за годину можуть створити запрошення від серверів кімнат і стільки з них сповіщають. */
+    const val MAX_INVITATIONS = 20
+    private const val LOUD_INVITATIONS = 5
+    private val INVITATIONS = listOf("You are invited here", "The server of this chat says that ")
+    private val SERVER = Regex("[\\p{L}\\p{N}-]+(\\.[\\p{L}\\p{N}-]+)+")
     /** Більше знайденого людина все одно уточнить. */
-    const val FOUND = 30
+    private const val FOUND = 30
   }
 }

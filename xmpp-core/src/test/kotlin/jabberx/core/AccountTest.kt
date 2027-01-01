@@ -1840,13 +1840,21 @@ class AccountTest {
     assertEquals("Повтор", 1, (request(TdApi.GetChatHistory(c.id, 0, 0, 50, false)) as TdApi.Messages).messages.size)
     assertTrue(seen<TdApi.UpdateNotificationGroup>().isNotEmpty())
     invite("$room/боб")
-    val last = (request(TdApi.GetChat(c.id)) as TdApi.Chat).lastMessage!!.content as TdApi.MessageCustomServiceAction
-    assertEquals("The server of this chat says that боб invites you here: заходь", last.text)
+    assertEquals("Інше ім'я нічого не додає", 1, (request(TdApi.GetChatHistory(c.id, 0, 0, 50, false)) as TdApi.Messages).messages.size)
     request(TdApi.JoinChat(c.id)); settle()
     assertEquals(1, transport.joins.size)
     invite("mallory@example.org")
     assertEquals(1, transport.joins.size)
     assertNull("Підроблене ім'я не створює чату", updates.filterIsInstance<TdApi.UpdateNewChat>().find { it.chat.title == "mallory" })
+  }
+
+  @Test fun floodOfInvitationsIsLimited() {
+    signIn(); roster(BOB); settle()
+    val before = seen<TdApi.UpdateNewChat>().size
+    repeat(60) { transport.listener.onInvitation("r$it@rooms.example.org", "$it@example.org", "я".repeat(5000), "", isDirect = false) }; settle()
+    val chats = seen<TdApi.UpdateNewChat>().drop(before); assertEquals(Groups.MAX_INVITATIONS, chats.size)
+    val text = ((request(TdApi.GetChat(chats.first().chat.id)) as TdApi.Chat).lastMessage!!.content as TdApi.MessageCustomServiceAction).text
+    assertTrue(text.length < 400)
   }
 
   @Test fun authorOfOldMessageIsNotWhoeverHasTheNickNow() {
