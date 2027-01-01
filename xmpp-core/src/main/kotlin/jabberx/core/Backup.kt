@@ -42,10 +42,22 @@ internal object Backup {
   class Header(val version: Int, val jid: String, val millis: Long, val iv: ByteArray, val salt: ByteArray)
   class Session(val jid: String, val device: Int, val record: ByteArray)
   /** Ключі пристрою, з якого зроблено копію. */
-  class Keys(val device: Int, val identity: ByteArray, val preKeys: Map<Int, ByteArray>, val signed: Map<Int, ByteArray>, val sessions: List<Session>)
+  class Keys(val device: Int, val identity: ByteArray, val preKeys: Map<Int, ByteArray>, val signed: Map<Int, ByteArray>, val sessions: List<Session>) {
+    fun records() = preKeys.map { Record(device, Store.OldKind.PRE, "", it.key, it.value) } + signed.map { Record(device, Store.OldKind.SIGNED, "", it.key, it.value) } +
+      sessions.map { Record(device, Store.OldKind.SESSION, it.jid, it.device, it.record) } + Record(device, Store.OldKind.IDENTITY, "", 0, identity)
+  }
+  /** Окремий запис ключів: PQ-OMEMO2 або пристрою, ключі якого раніше перенесено сюди. */
+  class Record(val device: Int, val kind: Store.OldKind, val name: String, val id: Int, val data: ByteArray)
   /** Усе, крім самих повідомлень. */
-  class Contents(val header: Header, val keys: Keys?, /** Адреси чатів та чи є вони групами. */ val chats: Map<String, Pair<String, Boolean>>)
+  class Contents(val header: Header, val keys: Keys?, /** Адреси чатів та чи є вони групами. */ val chats: Map<String, Pair<String, Boolean>>,
+    val records: List<Record> = emptyList(), /** Закритий ключ OpenPGP. */ val pgp: ByteArray? = null)
 
+  /** Таблиці, яких інші клієнти не мають. monocles їх пропускає, Conversations через них відкидає всю копію. */
+  const val KEYS = "jabberx_keys"
+  const val PGP = "jabberx_pgp"
+  /** Розмір, ширина, висота й тривалість файлу; так само лише для нас. */
+  const val FILE = "jabberx_file"
+  private val KNOWN = setOf("accounts", "conversations", "messages", "prekeys", "signed_prekeys", "sessions", "identities")
   private const val RECOVERY_KEY = 1
 
   private const val LEGACY = 2
@@ -101,20 +113,30 @@ internal object Backup {
     val preKeys = HashMap<Int, ByteArray>()
     val signed = HashMap<Int, ByteArray>()
     val sessions = ArrayList<Session>()
+    val records = ArrayList<Record>()
+    var pgp: ByteArray? = null
     var identity: ByteArray? = null
     var device = 0
     rows(file, key) { table, row ->
       fun blob() = Base64.decode(row.getValue("key"), Base64.DEFAULT)
+      fun post(kind: Store.OldKind, name: String = "", column: String = "id") { records += Record(device, kind, name, if (column.isEmpty()) 0 else row.getValue(column)!!.toInt(), blob()) }
       when (table) {
         "accounts" -> device = row["keys"]?.let { JSONObject(it).optString("axolotl_reg_id") }?.toIntOrNull() ?: 0
         "conversations" -> row["contactJid"]?.let { chats[row.getValue("uuid")!!] = it to (row["mode"] == "1") }
         "prekeys" -> preKeys[row.getValue("id")!!.toInt()] = blob()
         "signed_prekeys" -> signed[row.getValue("id")!!.toInt()] = blob()
         "sessions" -> sessions += Session(row.getValue("name")!!, row.getValue("device_id")!!.toInt(), blob())
-        "identities" -> if (row["ownkey"] == "1") identity = blob()
+        // monocles має два власні ключі: назва другого, для PQ-OMEMO2, містить нульовий символ
+        "identities" -> if (row["ownkey"] == "1") { if ('\u0000' in row["name"].orEmpty()) post(Store.OldKind.PQ_IDENTITY, column = "") else identity = blob() }
+        "omemo2_prekeys" -> post(Store.OldKind.PQ_PRE)
+        "omemo2_signed_prekeys" -> post(Store.OldKind.PQ_SIGNED)
+        "kyber_prekeys" -> post(Store.OldKind.PQ_KEM)
+        "omemo2_sessions" -> post(Store.OldKind.PQ_SESSION, row.getValue("name")!!, "device_id")
+        KEYS -> Store.OldKind.entries.firstOrNull { it.name == row["kind"] }?.let { records += Record(row.getValue("device")!!.toInt(), it, row["name"].orEmpty(), row.getValue("id")!!.toInt(), blob()) }
+        PGP -> pgp = blob()
       }
     }
-    return Opened(file, key, Contents(header, identity?.takeIf { device > 0 }?.let { Keys(device, it, preKeys, signed, sessions) }, chats))
+    return Opened(file, key, Contents(header, identity?.takeIf { device > 0 }?.let { Keys(device, it, preKeys, signed, sessions) }, chats, records.filter { it.device > 0 }, pgp))
   }
 
   /** Читає файл до кінця: лише тоді відомо, що його не змінювали. */
@@ -160,20 +182,25 @@ internal object Backup {
     }
   }
 
-  /** [write] отримує назву таблиці та рядок. */
-  fun save(file: File, jid: String, passphrase: String, write: ((String, Map<String, Any?>) -> Unit) -> Unit) {
+  /**
+   * [write] отримує назву таблиці та рядок. [isForConversations]: давніший формат без нічого зайвого, інших
+   * Conversations не читає. Його ключ виведено слабше, тому звичайна копія новіша.
+   */
+  fun save(file: File, jid: String, passphrase: String, isForConversations: Boolean, write: ((String, Map<String, Any?>) -> Unit) -> Unit) {
+    val version = if (isForConversations) LEGACY else ARGON
     val random = SecureRandom()
     val iv = ByteArray(12).also(random::nextBytes)
     val salt = ByteArray(16).also(random::nextBytes)
     file.outputStream().buffered().use { out ->
       DataOutputStream(out).apply {
-        writeInt(ARGON); writeUTF(APP); writeUTF(jid); writeLong(System.currentTimeMillis()); write(iv); write(salt); flush()
+        writeInt(version); writeUTF(APP); writeUTF(jid); writeLong(System.currentTimeMillis()); write(iv); write(salt); flush()
       }
-      JsonWriter(GZIPOutputStream(CipherOutputStream(out, cipher(true, key(ARGON, passphrase, salt, jid), iv))).bufferedWriter()).use { json ->
+      JsonWriter(GZIPOutputStream(CipherOutputStream(out, cipher(true, key(version, passphrase, salt, jid), iv))).bufferedWriter()).use { json ->
         json.beginArray()
         write { table, row ->
+          if (isForConversations && table !in KNOWN) return@write
           json.beginObject().name("table").value(table).name("values").beginObject()
-          for ((name, value) in row) json.name(name).value(value?.toString())
+          for ((name, value) in row) if (!isForConversations || name != FILE) json.name(name).value(value?.toString())
           json.endObject().endObject()
         }
         json.endArray()
@@ -193,16 +220,16 @@ internal object Backup {
     val isMine = when (row["status"]) { "0" -> false; "2", "7", "8" -> true; else -> return null }
     val type = row["type"]?.toIntOrNull() ?: 0
     if (type !in 0..2 || row["deleted"] == "1") return null
-    val mode = when (row["encryption"]?.toIntOrNull() ?: 0) { 0 -> Omemo.OFF; 3 -> Omemo.PGP; 1, 2, 4, 6, 7 -> return null; else -> Omemo.ON }
+    val mode = when (row["encryption"]?.toIntOrNull() ?: 0) { 0 -> Omemo.OFF; 3 -> Omemo.PGP; 5 -> Omemo.ON; 8 -> Omemo.PQ; else -> return null }
     val body = row["body"].orEmpty()
     // Після посилання йдуть розмір і тривалість: url|size|width|height|seconds
-    val parts = body.trim().split('|')
+    val parts = (row[FILE]?.let { "${body.trim()}|$it" } ?: body.trim()).split('|')
     val link = parts[0].takeIf { (type != 0 || row["oob"] == "1" || SealedFile.isLink(it)) && LINK.matches(it) && (!SealedFile.isLink(it) || SealedFile.parse(it) != null) }
     if (link == null && (type != 0 || body.isBlank())) return null
     val file = link?.let {
       val name = Media.nameOf(it.substringBefore('#'))
       fun number(i: Int) = parts.getOrNull(i)?.toLongOrNull()?.coerceAtLeast(0) ?: 0L
-      Attachment(it, name, SyncFunctions.mimeType(name), number(1), number(2).toInt(), number(3).toInt(), number(4) * 1000)
+      Attachment(it, name, SyncFunctions.mimeType(if ('.' in name) name else row["relativeFilePath"]?.substringAfterLast('/') ?: name), number(1), number(2).toInt(), number(3).toInt(), number(4) * 1000)
     }
     val id = row["remoteMsgId"]?.ifEmpty { null } ?: if (isMine) row["uuid"].orEmpty() else ""
     val from = row["counterpart"].orEmpty()

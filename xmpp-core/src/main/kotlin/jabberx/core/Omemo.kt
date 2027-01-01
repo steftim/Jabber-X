@@ -17,6 +17,7 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
   private val isPq = scheme == Scheme.PQ
   val keys: KeyRing by lazy { if (isPq) PqKeys(store, me) else OmemoKeys(store) }
   /** Автора засвідчує лише PQ-OMEMO2. */
+  val publicKey get() = keys.publicKey
   override val signer get() = if (isPq) keys.publicKey.joinToString("") { "%02x".format(it) } else ""
   private val isAvailable get() = !isPq || PqNative.isAvailable
 
@@ -256,30 +257,40 @@ internal class Omemo(a: Account, private val scheme: Scheme) : Encryption(a) {
 
   // Ключі з резервних копій
 
-  private val old by lazy { store.oldDevices().associateWithTo(HashMap()) { OldKeys(store, it) } }
+  private var old: Map<Int, OldRing>? = null
+  private fun old() = old ?: (if (!isAvailable) emptyMap() else store.oldDevices(isPq).associateWith { if (isPq) OldPqKeys(store, it, keys as PqKeys) else OldKeys(store, it) }).also { old = it }
   /** Відкрите старими ключами, доки повідомлення не збережено. */
   private val revealed = HashMap<String, Opened.Text>()
-  private fun idOf(s: Sealed) = Base64.encodeToString(s.iv, Base64.NO_WRAP) + s.device
+  private fun idOf(s: Sealed) = Base64.encodeToString(s.pq?.commit ?: s.iv, Base64.NO_WRAP) + s.device
+  private fun Sealed.isForUs() = keys.any { it.device == this@Omemo.keys.device && (!isPq || Address.normalize(it.jid) == me) }
 
-  fun addOld(k: Backup.Keys): Boolean {
-    if (isPq || k.device == keys.device) return false
-    val added = store.transaction { store.setOldKeys(k); OldKeys(store, k.device) }
-    old[k.device] = added
+  /** Запам'ятовує ключі інших пристроїв; false, якщо таких немає. */
+  fun addOld(list: List<Backup.Record>): Boolean {
+    val kind = if (isPq) Store.OldKind.PQ_IDENTITY else Store.OldKind.IDENTITY
+    val devices = list.filter { it.kind == kind && it.device != keys.device }.map { it.device }.toSet()
+    if (devices.isEmpty() || !isAvailable) return false
+    store.transaction {
+      store.setOldKeys(list.filter { it.kind.isPq == isPq && it.device in devices })
+      // Пошкоджена особистість кине виняток уже тут
+      old = null
+      old()
+    }
     return true
   }
-
-  fun copyOfKeys() = (keys as OmemoKeys).copy()
 
   /** Відкриває призначене лише старим пристроям, від давніх до нових: інакше сеанс випередив би сам себе. */
   fun reveal(list: List<ChatMessage>) {
     revealed.clear()
-    if (isPq || old.isEmpty()) return
+    val old = old()
+    if (old.isEmpty()) return
     for (m in list) {
       val s = m.sealed ?: continue
-      if (s.scheme != scheme || s.payload == null || s.keys.any { it.device == keys.device }) continue
+      if (s.scheme != scheme || s.payload == null || s.isForUs()) continue
       val ring = s.keys.firstNotNullOfOrNull { old[it.device] } ?: continue
-      val jid = senderOf(m)?.jid ?: continue
-      (ring.open(jid, s) as? Opened.Text)?.let { revealed[idOf(s)] = it }
+      val (_, jid, outgoing) = senderOf(m) ?: continue
+      val result = ring.open(jid ?: continue, if (outgoing || m.isRoom) m.peer else me, s, m.millis)
+      if (result is Opened.Text) revealed[idOf(s)] = result
+      else if (result is Opened.Unreadable) Log.w(TAG, "$scheme: ключі копії не відкрили повідомлення від $jid/${s.device}: ${result.reason}")
     }
   }
 

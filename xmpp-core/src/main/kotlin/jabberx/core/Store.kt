@@ -606,17 +606,25 @@ class Store(private val file: File) {
   fun addSignedKey(id: Int, record: ByteArray, millis: Long) = run("INSERT OR REPLACE INTO omemo_signed VALUES(?,?,?)", id, record, millis)
   fun removeSignedKey(id: Int) = run("DELETE FROM omemo_signed WHERE id=?", id)
 
-  enum class OldKind { IDENTITY, PRE, SIGNED, SESSION }
-  fun oldDevices() = list("SELECT DISTINCT device FROM omemo_old") { it.getInt(0) }
+  /** Порядок змінювати не можна: у базі лежать номери. PQ_PEER: відкритий ключ пристрою співрозмовника. */
+  enum class OldKind { IDENTITY, PRE, SIGNED, SESSION, PQ_IDENTITY, PQ_PRE, PQ_SIGNED, PQ_KEM, PQ_SESSION, PQ_PEER;
+    val isPq get() = this >= PQ_IDENTITY
+  }
+  fun oldDevices(isPq: Boolean) = list("SELECT device FROM omemo_old WHERE kind=?", (if (isPq) OldKind.PQ_IDENTITY else OldKind.IDENTITY).ordinal) { it.getInt(0) }
   fun oldKey(device: Int, kind: OldKind, name: String, id: Int) = blob("SELECT record FROM omemo_old WHERE device=? AND kind=? AND name=? AND id=?", device, kind.ordinal, name, id)
   fun setOldKey(device: Int, kind: OldKind, name: String, id: Int, record: ByteArray) = run("INSERT OR REPLACE INTO omemo_old VALUES(?,?,?,?,?)", device, kind.ordinal, name, id, record)
-  internal fun setOldKeys(k: Backup.Keys) = transaction {
-    run("DELETE FROM omemo_old WHERE device=?", k.device)
-    setOldKey(k.device, OldKind.IDENTITY, "", 0, k.identity)
-    k.preKeys.forEach { (id, record) -> setOldKey(k.device, OldKind.PRE, "", id, record) }
-    k.signed.forEach { (id, record) -> setOldKey(k.device, OldKind.SIGNED, "", id, record) }
-    k.sessions.forEach { setOldKey(k.device, OldKind.SESSION, it.jid, it.device, it.record) }
+  internal fun oldRecords() = list("SELECT device,kind,name,id,record FROM omemo_old") { Backup.Record(it.getInt(0), OldKind.entries[it.getInt(1)], it.getString(2), it.getInt(3), it.getBlob(4)) }
+  /** Замінює все, що було від цих пристроїв. */
+  internal fun setOldKeys(list: List<Backup.Record>) = transaction {
+    for ((device, isPq) in list.map { it.device to it.kind.isPq }.distinct())
+      run("DELETE FROM omemo_old WHERE device=? AND kind${if (isPq) ">=" else "<"}?", device, OldKind.PQ_IDENTITY.ordinal)
+    for (r in list) setOldKey(r.device, r.kind, r.name, r.id, r.data)
   }
+  /** Ключі PQ-OMEMO2 цього пристрою, крім самої особистості. */
+  internal fun pqRecords(device: Int) =
+    list("SELECT id,kind,record FROM pq_keys WHERE used=0") { Backup.Record(device, when (PqKind.valueOf(it.getString(1))) { PqKind.PRE -> OldKind.PQ_PRE; PqKind.SIGNED -> OldKind.PQ_SIGNED; else -> OldKind.PQ_KEM }, "", it.getInt(0), it.getBlob(2)) } +
+      list("SELECT jid,device,record FROM pq_sessions") { Backup.Record(device, OldKind.PQ_SESSION, it.getString(0), it.getInt(1), it.getBlob(2)) } +
+      list("SELECT jid,device,identity FROM pq_devices WHERE identity IS NOT NULL") { Backup.Record(device, OldKind.PQ_PEER, it.getString(0), it.getInt(1), it.getBlob(2)) }
   internal fun omemoSessions() = list("SELECT jid,device,record FROM omemo_sessions") { Backup.Session(it.getString(0), it.getInt(1), it.getBlob(2)) }
 
   /** Сеанси й пристрої одного виду шифрування. */
@@ -627,6 +635,7 @@ class Store(private val file: File) {
     fun removeSession(jid: String, device: Int) = run("DELETE FROM ${prefix}_sessions WHERE jid=? AND device=?", jid, device)
     private fun deviceOf(c: Cursor) = DeviceRow(c.getString(0), c.getInt(1), if (c.isNull(2)) null else c.getBlob(2), KeyTrust.entries[c.getInt(3)], c.getInt(4) != 0, c.getLong(5))
     fun devices(jid: String) = list("SELECT $columns FROM ${prefix}_devices WHERE jid=? ORDER BY seen DESC, device", jid, map = ::deviceOf)
+    fun allDevices() = list("SELECT $columns FROM ${prefix}_devices", map = ::deviceOf)
     fun device(jid: String, device: Int) = one("SELECT $columns FROM ${prefix}_devices WHERE jid=? AND device=?", jid, device, map = ::deviceOf)
     fun setDevice(d: DeviceRow) = db.insertWithOnConflict("${prefix}_devices", null, ContentValues().apply {
       put("jid", d.jid); put("device", d.device); put("identity", d.identity); put("trust", d.trust.ordinal); put("active", d.isActive.int); put("seen", d.seen)

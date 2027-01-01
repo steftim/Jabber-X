@@ -204,7 +204,9 @@ class ImportBackup(@JvmField val path: String, @JvmField val passphrase: String)
 }
 
 /** Записує історію й ключі OMEMO цього пристрою у файл [path]. */
-class ExportBackup(@JvmField val path: String, @JvmField val passphrase: String) : TdApi.Function<BackupResult>() {
+class ExportBackup(@JvmField val path: String, @JvmField val passphrase: String,
+  /** Інакше копію прочитають лише JabberX і monocles, зате в ній є й ключі PQ-OMEMO2 та OpenPGP. */
+  @JvmField val isForConversations: Boolean = false) : TdApi.Function<BackupResult>() {
   override fun getConstructor() = 0x6a78001b
   override fun toString() = "ExportBackup { }"
 }

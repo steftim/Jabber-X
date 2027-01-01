@@ -52,6 +52,9 @@ internal class Pgp(a: Account) : Encryption(a) {
     a.flushPending()
   }
 
+  /** Ключ із резервної копії; власного не замінює. */
+  fun restore(data: ByteArray) = (own == null && !store.hasPgpSecret()).also { if (it) setOwn(PgpCrypto.importKey(data, "")) }
+
   fun delete() {
     store.setPgpSecret(null)
     loaded = true
@@ -175,6 +178,9 @@ internal class Pgp(a: Account) : Encryption(a) {
   }
 
   // Отримання
+
+  /** Ключ могли додати вже після повідомлення. */
+  override fun isRevealed(m: ChatMessage) = own != null
 
   override fun open(m: ChatMessage, peer: PeerRow?, jid: String?, outgoing: Boolean, isHistory: Boolean): ChatMessage? {
     fun problem(text: String) = if (m.replaces.isEmpty()) m.copy(body = text) else null

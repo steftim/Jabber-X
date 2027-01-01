@@ -7,10 +7,25 @@ import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import kotlin.math.abs
 
+/** Те, чим відкривають повідомлення: ключі цього пристрою або взяті з резервної копії. */
+internal interface PqRing {
+  val identity: ByteArray
+  val device: Int
+  fun session(jid: String, device: Int): ByteArray?
+  fun setSession(jid: String, device: Int, record: ByteArray)
+  /** KEM означає обидва види ключів ML-KEM. */
+  fun key(id: Int, kind: Store.PqKind): ByteArray?
+  /** Одноразовий ключ більше не потрібен. */
+  fun use(id: Int)
+  /** Ключ особистості пристрою співрозмовника; порожній, якщо невідомий, але сеансу й так можна вірити. */
+  fun peer(jid: String, device: Int): ByteArray?
+  fun remember(jid: String, device: Int, identity: ByteArray)
+}
+
 /** Ключі та сеанси PQ-OMEMO2. Від звичайного OMEMO повністю відокремлені: інший номер пристрою, інші таблиці. Викликається в [CoreThread]. */
-internal class PqKeys(private val store: Store, private val me: String) : KeyRing {
+internal class PqKeys(private val store: Store, private val me: String) : KeyRing, PqRing {
   private val table = store.pq
-  private val identity: ByteArray
+  override val identity: ByteArray
   private val pqIdentity: ByteArray
   private val pqPublic: ByteArray
   override val publicKey: ByteArray
@@ -113,8 +128,19 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
   private fun number(b: ByteArray) = if (b.isEmpty()) null else ByteBuffer.wrap(b).int
 
   /** Без винятків: викликається всередині ширшої транзакції. У базі щось змінюється лише після успіху. */
-  override fun open(jid: String, address: String, s: Sealed, millis: Long): Opened {
-    val mine = s.keys.filter { it.device == device && Address.normalize(it.jid) == me }.take(MAX_ATTEMPTS)
+  override fun open(jid: String, address: String, s: Sealed, millis: Long) = open(this, jid, address, s, millis)
+
+  override fun session(jid: String, device: Int) = table.session(jid, device)
+  override fun setSession(jid: String, device: Int, record: ByteArray) { table.setSession(jid, device, record) }
+  override fun key(id: Int, kind: Store.PqKind) = if (kind == Store.PqKind.KEM) store.pqKey(id, kind, Store.PqKind.LAST) else store.pqKey(id, kind)
+  override fun use(id: Int) { store.usePqKey(id) }
+  override fun peer(jid: String, device: Int) = table.device(jid, device)?.identity
+  override fun remember(jid: String, device: Int, identity: ByteArray) { table.remember(jid, device, identity) }
+  /** Копія для [Backup]. */
+  fun copy() = store.pqRecords(device) + Backup.Record(device, Store.OldKind.PQ_IDENTITY, "", 0, identity)
+
+  fun open(ring: PqRing, jid: String, address: String, s: Sealed, millis: Long): Opened {
+    val mine = s.keys.filter { it.device == ring.device && Address.normalize(it.jid) == me }.take(MAX_ATTEMPTS)
     val payload = s.payload
     if (mine.isEmpty()) return if (payload == null) Opened.Empty else Opened.Unreadable(false, "not for this device")
     val first = mine.filter { it.isPreKey }.mapNotNull { k -> try { k to PqNative.inspect(k.data) } catch (_: IllegalStateException) { null } }.toMap()
@@ -126,9 +152,9 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
       val info = first[key]
       if (key.isPreKey && info == null) continue
       val result = try {
-        PqNative.decrypt(identity, me, device, jid, s.device, table.session(jid, s.device), key.data, key.isPreKey,
-          info?.let { number(it[1]) }?.let { store.pqKey(it, Store.PqKind.PRE) }, info?.let { store.pqKey(number(it[2])!!, Store.PqKind.SIGNED) },
-          info?.let { store.pqKey(number(it[3])!!, Store.PqKind.KEM, Store.PqKind.LAST) })
+        PqNative.decrypt(ring.identity, me, ring.device, jid, s.device, ring.session(jid, s.device), key.data, key.isPreKey,
+          info?.let { number(it[1]) }?.let { ring.key(it, Store.PqKind.PRE) }, info?.let { ring.key(number(it[2])!!, Store.PqKind.SIGNED) },
+          info?.let { ring.key(number(it[3])!!, Store.PqKind.KEM) })
       } catch (e: IllegalStateException) {
         failure = e.message.orEmpty()
         if (failure.startsWith("duplicate")) return Opened.Duplicate
@@ -139,13 +165,13 @@ internal class PqKeys(private val store: Store, private val me: String) : KeyRin
         if (isNew[0].toInt() == 1) {
           // Довготривалий ключ не стирається, тож повтор того самого початку впізнаємо самі
           if (!store.addPqStart(number(info[3])!!, number(info[2])!!, info[4])) return Opened.Duplicate
-          number(info[1])?.let { store.usePqKey(it) }
-          store.usePqKey(number(info[3])!!)
+          number(info[1])?.let(ring::use)
+          ring.use(number(info[3])!!)
         }
-        table.remember(jid, s.device, info[0])
+        ring.remember(jid, s.device, info[0])
       }
-      table.setSession(jid, s.device, session)
-      val identity = info?.get(0) ?: table.device(jid, s.device)?.identity ?: return Opened.Unreadable(true, "unknown identity")
+      ring.setSession(jid, s.device, session)
+      val identity = info?.get(0) ?: ring.peer(jid, s.device) ?: return Opened.Unreadable(true, "unknown identity")
       if (payload == null) return Opened.Empty
       val envelope = try {
         Envelope.read(PqPayload.open(secret, PqPayload.binding(jid, address, s.device), payload, s.pq!!.commit))

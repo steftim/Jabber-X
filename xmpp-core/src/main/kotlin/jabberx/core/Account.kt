@@ -1001,6 +1001,7 @@ class Account(
     revealed.clear()
     store.transaction {
       omemo.reveal(list)
+      pq.reveal(list)
       for (raw in if (isHistory) list.asReversed() else list) {
         val m = if (raw.sealed == null) raw else stack(raw.sealed.scheme.mode).open(raw, isHistory) ?: continue
         if (m.deliveredId.isNotEmpty() || m.displayedId.isNotEmpty()) marks += m
@@ -1369,14 +1370,15 @@ class Account(
         if (batch.size >= 500) flush()
       }
       flush()
-      val hasKeys = contents.keys != null && inCore {
-        omemo.addOld(contents.keys).also {
-          // В архіві лежить зашифрованим те, що надійшло після копії, і те, чого старий пристрій не встиг отримати до неї
-          if (it) {
-            store.setOption(READ_AGAIN, (minOf(contents.header.millis, store.firstWithText(Omemo.UNREADABLE) ?: Long.MAX_VALUE) - CLOCK_ERROR).toString())
-            if (isSynced) readAgain()
-          }
-        }
+      val hasKeys = inCore {
+        val records = contents.records + contents.keys?.records().orEmpty()
+        // Кожен вид ключів додається окремо
+        val added = listOf(omemo, pq).map { it.addOld(records) }.any { it }
+        val isPgpAdded = contents.pgp?.let(pgp::restore) == true
+        // В архіві лежить зашифрованим те, що надійшло після копії, і те, чого старий пристрій не встиг отримати до неї
+        if (added) readAgain(minOf(contents.header.millis, store.firstWithText(Omemo.UNREADABLE) ?: Long.MAX_VALUE))
+        if (isPgpAdded) store.firstWithText(Pgp.NO_KEY)?.let(::readAgain)
+        added || isPgpAdded
       }
       BackupResult(count, hasKeys, missing.size)
     } catch (e: Throwable) {
@@ -1387,27 +1389,48 @@ class Account(
   }
 
   private fun exportBackup(q: ExportBackup, reply: (TdApi.Object) -> Unit) {
-    val keys = store.transaction { omemo.copyOfKeys() }
+    val keys = store.transaction { OmemoKeys(store).copy() }
+    val records = store.transaction { store.oldRecords() + if (PqNative.isAvailable) PqKeys(store, me.jid).copy() else emptyList() }
+    val devices = store.omemo.allDevices().filter { it.identity != null }
+    val pqDevices = if (q.isForConversations) emptyList() else store.pq.allDevices().filter { it.identity != null }
+    fun DeviceRow.hex() = PgpCrypto.hex(identity!!)
+    // Який саме пристрій це надіслав, не збережено. Позначити повідомлення довіреним чесно, лише якщо людина довіряє їм усім
+    val trusted = devices.groupBy { it.jid }.filterValues { list -> list.all { it.isUsable } }.mapValues { (_, list) -> list.maxBy { it.seen }.hex() } +
+      (me.jid to PgpCrypto.hex(omemo.publicKey))
+    val secret = pgp.own?.pgpSecretKeyRing?.encoded
+    // Копії кількох облікових записів можуть опинитися в одній базі
+    fun unique(name: String) = UUID.nameUUIDFromBytes("${me.jid}/$name".toByteArray()).toString()
+    val account = unique("")
     val chats = store.chats().map { store.peer(it.id)!! }.filter { it.kind != Store.OCCUPANT && !Address.isFeed(it.jid) }
     files.work {
       var count = 0
       val result = try {
-        Backup.save(File(q.path), me.jid, q.passphrase) { write ->
-          write("accounts", mapOf("uuid" to "a", "username" to Address.local(me.jid), "server" to me.jid.substringAfter('@'), "keys" to JSONObject().put("axolotl_reg_id", keys.device.toString())))
+        Backup.save(File(q.path), me.jid, q.passphrase, q.isForConversations) { write ->
+          write("accounts", mapOf("uuid" to account, "username" to Address.local(me.jid), "server" to me.jid.substringAfter('@'),
+            // За збігом із паролем копії інші клієнти перевіряють, чи вона справжня
+            "password" to q.passphrase, "options" to 0, "keys" to JSONObject().put("axolotl_reg_id", keys.device.toString())))
           for (peer in chats) {
-            val uuid = "c${peer.id}"
-            write("conversations", mapOf("uuid" to uuid, "accountUuid" to "a", "contactJid" to peer.jid, "mode" to if (peer.isRoom) 1 else 0))
+            val uuid = unique("c${peer.id}")
+            val first = inCore { store.messagesAfter(peer.id, 0, 1) }.firstOrNull() ?: continue
+            write("conversations", mapOf("uuid" to uuid, "accountUuid" to account, "contactJid" to peer.jid, "created" to (first.id shr 20), "status" to 0, "mode" to if (peer.isRoom) 1 else 0, "attributes" to "{}"))
             var last = 0L
             while (true) {
-              val page = inCore { store.messagesAfter(peer.id, last, 500).map { it to backupRow(peer, it, uuid) } }
+              val page = inCore { store.messagesAfter(peer.id, last, 500).map { it to backupRow(peer, it, uuid, unique("m${peer.id}-${it.id}"), q.isForConversations, trusted) } }
               last = page.lastOrNull()?.first?.id ?: break
               for ((_, row) in page) if (row != null) { write("messages", row); count++ }
             }
           }
-          for ((id, record) in keys.preKeys) write("prekeys", mapOf("account" to "a", "id" to id, "key" to Backup.encode(record)))
-          for ((id, record) in keys.signed) write("signed_prekeys", mapOf("account" to "a", "id" to id, "key" to Backup.encode(record)))
-          for (s in keys.sessions) write("sessions", mapOf("account" to "a", "name" to s.jid, "device_id" to s.device, "key" to Backup.encode(s.record)))
-          write("identities", mapOf("account" to "a", "name" to me.jid, "ownkey" to 1, "key" to Backup.encode(keys.identity)))
+          for ((id, record) in keys.preKeys) write("prekeys", mapOf("account" to account, "id" to id, "key" to Backup.encode(record)))
+          for ((id, record) in keys.signed) write("signed_prekeys", mapOf("account" to account, "id" to id, "key" to Backup.encode(record)))
+          for (s in keys.sessions) write("sessions", mapOf("account" to account, "name" to s.jid, "device_id" to s.device, "key" to Backup.encode(s.record)))
+          write("identities", mapOf("account" to account, "name" to me.jid, "ownkey" to 1, "fingerprint" to PgpCrypto.hex(omemo.publicKey), "trust" to "VERIFIED", "active" to 1, "key" to Backup.encode(keys.identity)))
+          // Без них інший клієнт довірився б і тим ключам, які людина відхилила
+          for (d in devices + pqDevices) write("identities", mapOf("account" to account, "name" to d.jid, "ownkey" to 0, "fingerprint" to d.hex(),
+            "trust" to when (d.trust) { KeyTrust.UNDECIDED -> "UNDECIDED"; KeyTrust.TRUSTED -> "TRUSTED"; KeyTrust.VERIFIED -> "VERIFIED"; KeyTrust.DISTRUSTED -> "UNTRUSTED" },
+            "active" to if (d.isActive) 1 else 0, "last_activation" to d.seen, "key" to Backup.encode(d.identity!!)))
+          for (d in pqDevices) inCore { store.pin(d.jid, d.identity!!) }?.let { write("omemo2_pq_identities", mapOf("account" to account, "name" to d.jid, "fingerprint" to d.hex(), "pq_key" to Backup.encode(it))) }
+          for (k in records) write(Backup.KEYS, mapOf("device" to k.device, "kind" to k.kind.name, "name" to k.name, "id" to k.id, "key" to Backup.encode(k.data)))
+          if (secret != null) write(Backup.PGP, mapOf("key" to Backup.encode(secret)))
         }
         BackupResult(count, true, 0)
       } catch (e: Throwable) {
@@ -1420,17 +1443,18 @@ class Account(
   }
 
   /** null для того, що нікому не потрібне: ненадісланого, службового, непрочитного. */
-  private fun backupRow(peer: PeerRow, m: MessageRow, chat: String): Map<String, Any?>? {
+  private fun backupRow(peer: PeerRow, m: MessageRow, chat: String, uuid: String, isForConversations: Boolean, trusted: Map<String, String>): Map<String, Any?>? {
     if (m.service || m.state != Store.DONE || m.text in Pgp.PROBLEMS) return null
     val file = m.media?.let { store.file(it.file) }
     if (m.media != null && file?.url.isNullOrEmpty()) return null
     val author = if (peer.isRoom && !m.outgoing) store.peer(m.sender) ?: return null else null
-    return mapOf("uuid" to "m${peer.id}-${m.id}", "conversationUuid" to chat, "timeSent" to (m.id shr 20),
+    return mapOf("uuid" to uuid, "conversationUuid" to chat, "timeSent" to (m.id shr 20),
       "counterpart" to if (author == null) peer.jid else if (author.kind == Store.OCCUPANT) author.jid else "${peer.jid}/${author.nick.ifEmpty { Address.local(author.jid) }}",
       "trueCounterpart" to author?.jid?.takeIf { author.kind == Store.PERSON },
-      "body" to if (file == null) m.text else "${file.url}|${file.size}|${m.media.width}|${m.media.height}|${m.media.seconds}",
-      "encryption" to when (m.encryption) { Omemo.OFF -> 0; Omemo.PGP -> 3; else -> 5 }, "status" to if (m.outgoing) 2 else 0,
-      "type" to if (file == null) 0 else 2, "remoteMsgId" to m.stanzaId, "serverMsgId" to m.archiveId)
+      "body" to if (file == null) m.text else file.url, Backup.FILE to file?.let { "${it.size}|${m.media!!.width}|${m.media.height}|${m.media.seconds}" }, "oob" to if (file == null) 0 else 1,
+      "encryption" to when (m.encryption) { Omemo.OFF -> 0; Omemo.PGP -> 3; Omemo.PQ -> if (isForConversations) 5 else 8; else -> 5 }, "status" to if (m.outgoing) 2 else 0,
+      "axolotl_fingerprint" to if (m.encryption == Omemo.ON || m.encryption == Omemo.PQ && isForConversations) trusted[if (m.outgoing) me.jid else author?.jid ?: peer.jid] else m.signer.ifEmpty { null },
+      "type" to 0, "read" to 1, "edited" to "[]", "readByMarkers" to "[]", "remoteMsgId" to m.stanzaId, "serverMsgId" to m.archiveId)
   }
 
   /** Виконує [block] у потоці ядра й чекає на нього. */
@@ -1441,6 +1465,12 @@ class Account(
   }
 
   private var isReadingAgain = false
+
+  private fun readAgain(since: Long) {
+    val old = store.option(READ_AGAIN)?.toLongOrNull() ?: Long.MAX_VALUE
+    store.setOption(READ_AGAIN, minOf(old, since - CLOCK_ERROR).toString())
+    if (isSynced) readAgain()
+  }
 
   /** Переглядає архів від часу резервної копії, від давніх до нових: ключі з неї могли відкрити раніше непрочитне. */
   private fun readAgain() {
@@ -1959,7 +1989,7 @@ class Account(
     }
     is SetKeyTrust -> if (stack(q.mode).setTrust(q.jid, q.device, q.trust)) TdApi.Ok() else notFound
     is CreatePgpKey -> pgpRequest { pgp.create(); TdApi.Ok() }
-    is ImportPgpKey -> pgpRequest { pgp.import(q.data, q.passphrase); TdApi.Ok() }
+    is ImportPgpKey -> pgpRequest { pgp.import(q.data, q.passphrase); store.firstWithText(Pgp.NO_KEY)?.let(::readAgain); TdApi.Ok() }
     is ExportPgpKey -> pgp.own?.let { key -> pgpRequest { TdApi.Text(if (q.passphrase.isEmpty()) PgpCrypto.publicText(key) else PgpCrypto.exportKey(key, q.passphrase)) } } ?: notFound
     is DeletePgpKey -> { pgp.delete(); TdApi.Ok() }
     is AddPgpKey -> {

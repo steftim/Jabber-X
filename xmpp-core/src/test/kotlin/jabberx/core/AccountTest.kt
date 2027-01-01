@@ -314,6 +314,7 @@ class AccountTest {
 
   /** Те саме з PQ-OMEMO2: увесь вміст лежить у конверті. */
   private inner class PqDevice(val jid: String, name: String = jid) {
+    init { assertTrue(PqNative.isAvailable) }
     val store = Store(File(directory, "pq-$name.db"))
     val keys = PqKeys(store, jid)
     fun publish() = apply {
@@ -2153,6 +2154,38 @@ class AccountTest {
     assertEquals("щойно ще", old.keys.open(BOB, bob.keys.seal("щойно ще".toByteArray(), listOf(ME to old.keys.device))).let { (it as Opened.Text).text })
   }
 
+  /** Перекладає записи, зроблені нашою копією, у назви monocles. */
+  private fun monoclesRows(d: PqDevice) = d.keys.copy().mapNotNull { r ->
+    fun row(table: String, vararg v: Pair<String, Any?>) = table to (v.toMap() + ("account" to "a") + ("key" to Backup.encode(r.data)))
+    when (r.kind) {
+      Store.OldKind.PQ_IDENTITY -> row("identities", "name" to "$ME\u0000omemo2-own", "ownkey" to 1)
+      Store.OldKind.PQ_PRE -> row("omemo2_prekeys", "id" to r.id); Store.OldKind.PQ_SIGNED -> row("omemo2_signed_prekeys", "id" to r.id)
+      Store.OldKind.PQ_KEM -> row("kyber_prekeys", "id" to r.id); Store.OldKind.PQ_SESSION -> row("omemo2_sessions", "name" to r.name, "device_id" to r.id)
+      else -> null
+    }
+  }
+
+  @Test fun monoclesBackupBringsPostQuantumKeys() {
+    val old = PqDevice(ME, "old").publish(); val classic = Device(ME, "classic"); classic.keys.refill(); val bob = PqDevice(BOB).publish()
+    // Перше monocles встиг прочитати, решту надіслано після копії
+    val first = bob.say("давнє", "a", "1").copy(millis = clock()); old.keys.open(BOB, ME, first.sealed!!, first.millis)
+    val file = File(directory, "m.ceb"); val copy = classic.keys.copy()
+    Backup.save(file, ME, "пароль", false) { write ->
+      write("accounts", mapOf("uuid" to "a", "username" to "alice", "keys" to "{\"axolotl_reg_id\":\"${old.keys.device}\"}"))
+      write("conversations", mapOf("uuid" to "c", "contactJid" to BOB, "mode" to 0))
+      write("messages", mapOf("uuid" to "u", "conversationUuid" to "c", "type" to 0, "encryption" to 8, "status" to 0, "remoteMsgId" to "a", "serverMsgId" to "1", "timeSent" to first.millis, "body" to "давнє"))
+      write("identities", mapOf("name" to ME, "ownkey" to 1, "key" to Backup.encode(copy.identity)))
+      monoclesRows(old).forEach { (table, row) -> write(table, row) }
+    }
+    put(first); put(bob.say("після копії", "b", "2").copy(millis = clock()))
+    // Особистість звичайного OMEMO не сплутано з постквантовою
+    assertArrayEquals(copy.identity, Backup.open(file, "пароль", ME).contents.keys!!.identity)
+    signInEncrypted(); roster(BOB); val c = chat(BOB)
+    assertTrue((request(ImportBackup(file.path, "пароль")) as BackupResult).hasKeys)
+    eventually("відкрито ключами з копії") { history(c.id).firstOrNull() == "після копії" }
+    assertEquals(listOf("після копії", "давнє"), history(c.id).filter { it != Omemo.UNREADABLE })
+  }
+
   @Test fun recoveryKeyOpensBackup() {
     // Ключ і файл за тим самим правилом, що й у monocles: HKDF-SHA256 із сіллю файлу й адресою
     val secret = ByteArray(32) { (it * 7).toByte() }; val salt = ByteArray(16) { 3 }; val iv = ByteArray(12) { 4 }
@@ -2165,6 +2198,26 @@ class AccountTest {
     val text = PgpCrypto.hex(secret)
     assertNull(Backup.open(file, text.chunked(4).joinToString(" ").uppercase(), ME).contents.keys)
     for (wrong in listOf("пароль", text.drop(1), "0$text".take(64))) try { Backup.open(file, wrong, ME); fail() } catch (_: Backup.WrongPassphrase) { }
+  }
+
+  @Test fun fullCopyKeepsEveryKey() {
+    val bob = PqDevice(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
+    request(CreatePgpKey()); val fingerprint = encryption(0).keys.first { it.mode == ChatEncryption.OPENPGP }.fingerprint
+    transport.listener.onMessage(bob.say("постквантове", "a", "1")); settle()
+    val full = File(directory, "full.ceb"); val plain = File(directory, "plain.ceb")
+    request(ExportBackup(full.path, "довгий пароль")); request(ExportBackup(plain.path, "довгий пароль", true))
+    // Для Conversations: давніший формат без невідомих йому таблиць
+    assertEquals(2, Backup.header(plain).version); assertEquals(4, Backup.header(full).version)
+    Backup.open(plain, "довгий пароль", ME).contents.let { assertNotNull(it.keys); assertTrue(it.records.isEmpty()); assertNull(it.pgp) }
+    // Новий вхід: те, що надійшло після копії старому пристрою, відкривають ключі з неї
+    val late = bob.say("пізніше", "b", "2")
+    request(TdApi.LogOut()); settle(); open(); put(late)
+    signInEncrypted(); roster(BOB); val d = chat(BOB)
+    val result = request(ImportBackup(full.path, "довгий пароль")) as BackupResult
+    assertTrue(result.hasKeys)
+    eventually("відкрито") { history(d.id).firstOrNull() == "пізніше" }
+    assertTrue("постквантове" in history(d.id))
+    assertEquals(fingerprint, encryption(0).keys.first { it.mode == ChatEncryption.OPENPGP }.fingerprint)
   }
 
   @Test fun foreignOrDamagedBackupIsRefused() {
@@ -2190,8 +2243,8 @@ class AccountTest {
     assertTrue(keys.sessions.any { it.jid == BOB && it.device == bob.keys.device }); assertTrue(keys.preKeys.isNotEmpty())
     // Копією користується вже інший пристрій: новий вхід має власні ключі
     val later = bob.send("після виходу", "b", "2", millis = clock())
-    val fresh = Store(File(directory, "fresh.db")); fresh.setOldKeys(keys)
-    assertEquals("після виходу", (OldKeys(fresh, keys.device).open(BOB, later.sealed!!) as Opened.Text).text)
+    val fresh = Store(File(directory, "fresh.db")); fresh.setOldKeys(keys.records())
+    assertEquals("після виходу", (OldKeys(fresh, keys.device).open(BOB, ME, later.sealed!!, later.millis) as Opened.Text).text)
     try { Backup.open(out, "інший", ME); fail() } catch (_: Backup.WrongPassphrase) { }
   }
 

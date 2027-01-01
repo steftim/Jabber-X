@@ -419,25 +419,35 @@ public class EncryptionController extends RecyclerViewController<Long> implement
     }
   }
 
+  /** Conversations відкидає копію, у якій є щось незнайоме, тож для нього вона окрема. */
   private void askBackupExport () {
-    askPassphrase(R.string.XmppBackupNewPassword, (inputView, result) -> {
+    showOptions(Lang.getString(R.string.XmppBackupKinds), new int[] {R.id.btn_backupFull, R.id.btn_backupConversations},
+      new String[] {Lang.getString(R.string.XmppBackupFull), Lang.getString(R.string.XmppBackupConversations)}, null,
+      new int[] {R.drawable.baseline_lock_24, R.drawable.baseline_share_24}, (itemView, id) -> {
+        askBackupExport(id == R.id.btn_backupConversations);
+        return true;
+      });
+  }
+
+  private void askBackupExport (boolean isForConversations) {
+    askPassphrase(R.string.XmppBackupNewPassword, R.string.XmppBackupNewPasswordHint, (inputView, result) -> {
       if (result.length() < MIN_PASSWORD) {
         UI.showToast(R.string.XmppPgpBackupShort, android.widget.Toast.LENGTH_SHORT);
         return false;
       }
       Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "jabberx.ceb");
-      openDocument(intent, Intents.ACTIVITY_RESULT_KEY_SAVE, uri -> exportBackup(uri, result));
+        .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, isForConversations ? "jabberx-conversations.ceb" : "jabberx.ceb");
+      openDocument(intent, Intents.ACTIVITY_RESULT_KEY_SAVE, uri -> exportBackup(uri, result, isForConversations));
       return true;
     });
   }
 
-  private void exportBackup (Uri uri, String password) {
+  private void exportBackup (Uri uri, String password, boolean isForConversations) {
     if (!startBackup()) {
       return;
     }
     UI.showToast(R.string.XmppBackupSaving, android.widget.Toast.LENGTH_LONG);
-    tdlib.send(new ExportBackup(backupFile().getPath(), password), (result, error) -> Background.instance().post(() -> {
+    tdlib.send(new ExportBackup(backupFile().getPath(), password, isForConversations), (result, error) -> Background.instance().post(() -> {
       if (error != null) {
         finishBackup();
         UI.showError(error);

@@ -157,6 +157,8 @@
   <item type="id" name="btn_showContacts" />
   <item type="id" name="btn_backupImport" />
   <item type="id" name="btn_backupExport" />
+  <item type="id" name="btn_backupFull" />
+  <item type="id" name="btn_backupConversations" />
   <item type="id" name="btn_keyVerify" />
   <item type="id" name="btn_keyTrust" />
   <item type="id" name="btn_keyDistrust" />

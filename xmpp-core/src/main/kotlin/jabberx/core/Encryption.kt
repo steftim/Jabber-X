@@ -59,7 +59,7 @@ internal abstract class Encryption(protected val a: Account) {
     if (peer != null) {
       val known = store.same(peer.id, outgoing, m)
       // Прочитати те, що раніше не вдалося, можуть ключі з резервної копії
-      if (known != null && !(known.text == Omemo.UNREADABLE && isRevealed(m))) return if (m.replaces.isEmpty()) m.copy(body = Omemo.UNREADABLE) else null
+      if (known != null && !((known.text == Omemo.UNREADABLE || known.text == Pgp.NO_KEY) && isRevealed(m))) return if (m.replaces.isEmpty()) m.copy(body = Omemo.UNREADABLE) else null
       if (m.replaces.isNotEmpty() && store.isAlias(peer.id, m.stanzaId, m.archiveId)) return null
     }
     return open(m, peer, jid, outgoing, isHistory)
