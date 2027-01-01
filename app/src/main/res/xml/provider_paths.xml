@@ -3,6 +3,7 @@
   <files-path name="logs" path="logs/" />
   <files-path name="vcf" path="vcf/" />
   <files-path name="media" path="media/" />
+  <files-path name="updates" path="updates/" />
   <external-path name="files" path="." />
   <external-path name="miui" path="MIUI/ringtone/" />
   <files-path name="ringtones" path="ringtones/" />

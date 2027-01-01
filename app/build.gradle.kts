@@ -615,7 +615,6 @@ android {
         }
 
         buildConfigBool("CALLS_AVAILABLE", !variant.isLegacy)
-        buildConfigBool("IN_APP_UPDATES_AVAILABLE", false)
         // The encoder was in tgcalls, which is not built: calls use WebRTC from Maven
         buildConfigBool("VP9_ENCODER_AVAILABLE", false)
 
@@ -875,6 +874,7 @@ android {
         }
       }.toString()
 
+      var releaseFileSuffix = ""
       variant.outputs.forEach { output ->
         baseVersionCode = output.versionCode.get()
 
@@ -902,6 +902,10 @@ android {
 
         val cleanVersionName = (config.versionName?.let { "$it$flavorVersionNameSuffix$abiSuffix$buildTypeSuffix" } ?: modifiedVersionName).replace(Regex("-arm(?=-|$)"), "")
 
+        if (config.versionName != null && !variant.debuggable) {
+          releaseFileSuffix = "$flavorVersionNameSuffix$abiSuffix.apk".replace(Regex("-arm(?=-|$)"), "")
+        }
+
         val fileName = "${config.outputFileNamePrefix}-${cleanVersionName}"
         if (output is VariantOutputImpl) {
           output.outputFileName.set("$fileName.apk")
@@ -916,6 +920,10 @@ android {
         ))
         put("ORIGINAL_VERSION_CODE", BuildConfigField(
           "int", baseVersionCode, null
+        ))
+        // How the names of files in releases end for this build; empty if it isn't made from a tag
+        put("RELEASE_FILE_SUFFIX", BuildConfigField(
+          "String", "\"$releaseFileSuffix\"", null
         ))
         put("ORIGINAL_VERSION_NAME", BuildConfigField(
           "String", "\"${config.versionName ?: "$baseVersionName.$baseVersionCode"}\"", null

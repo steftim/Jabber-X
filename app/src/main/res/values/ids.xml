@@ -1531,4 +1531,5 @@
   <item type="id" name="btn_clearDownloads" />
   <item type="id" name="btn_removeFromDownloads" />
   <item type="id" name="controller_downloads" />
+  <item type="id" name="btn_releaseNotes" />
 </resources>

@@ -12,47 +12,52 @@
  */
 package org.thunderdog.challegram.util;
 
-import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
-import android.content.IntentSender;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.net.ConnectivityManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.widget.Toast;
 
 import androidx.annotation.IntDef;
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.BaseActivity;
 import org.thunderdog.challegram.BuildConfig;
 import org.thunderdog.challegram.Log;
 import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.U;
 import org.thunderdog.challegram.core.Lang;
-import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.navigation.ViewController;
-import org.thunderdog.challegram.telegram.AuthorizationListener;
-import org.thunderdog.challegram.telegram.ConnectionListener;
-import org.thunderdog.challegram.telegram.FileUpdateListener;
-import org.thunderdog.challegram.telegram.Tdlib;
-import org.thunderdog.challegram.telegram.TdlibContext;
-import org.thunderdog.challegram.tool.Intents;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.unsorted.AppContext;
 import org.thunderdog.challegram.unsorted.Settings;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
+import jabberx.core.Release;
+import jabberx.core.Releases;
 import me.vkryl.android.AppInstallationUtil;
-import me.vkryl.core.StringUtils;
-import me.vkryl.core.lambda.RunnableBool;
 import me.vkryl.core.reference.ReferenceList;
-import tgx.td.Td;
 
-public class AppUpdater implements
-  FileUpdateListener,
-  ConnectionListener,
-  AuthorizationListener {
+/**
+ * Updates from the releases on GitHub. Nothing is asked from GitHub in builds not made from a tag:
+ * they are signed with another key and can't be updated to a release.
+ */
+public class AppUpdater {
   public interface Listener {
     void onAppUpdateStateChanged (@State int state, @State int oldState, boolean isApk);
     default void onAppUpdateDownloadProgress (long bytesDownloaded, long totalBytesToDownload) { }
@@ -64,8 +69,7 @@ public class AppUpdater implements
     State.CHECKING,
     State.AVAILABLE,
     State.DOWNLOADING,
-    State.READY_TO_INSTALL,
-    State.INSTALLING
+    State.READY_TO_INSTALL
   })
   public @interface State {
     int NONE = 0; // No info whether there's an update
@@ -73,33 +77,23 @@ public class AppUpdater implements
     int AVAILABLE = 2; // Available, but doing nothing
     int DOWNLOADING = 3; // Downloading an update
     int READY_TO_INSTALL = 4; // Update is downloaded and is ready to be installed
-    int INSTALLING = 5;
   }
 
-  @Retention(RetentionPolicy.SOURCE)
-  @IntDef({
-    FlowType.NONE,
-    FlowType.TELEGRAM_CHANNEL
-  })
-  public @interface FlowType {
-    int
-      NONE = 0,
-      TELEGRAM_CHANNEL = 1;
-  }
+  private static final long CHECK_INTERVAL_MS = TimeUnit.DAYS.toMillis(1);
+  private static final long RETRY_INTERVAL_MS = TimeUnit.MINUTES.toMillis(15);
+  private static final long PROGRESS_INTERVAL_MS = 200;
+
+  // One thread for all activities, so that they never write to the same file together
+  private static final ExecutorService executor = Executors.newSingleThreadExecutor(r -> new Thread(r, "AppUpdater"));
+  private static @Nullable Releases releases;
+  private static long lastAttemptTime;
 
   private final BaseActivity context;
   private final ReferenceList<Listener> listeners;
 
   private boolean updateOffered;
-
-  private long bytesDownloaded, totalBytesToDownload;
-  @Nullable
-  private String displayVersion, commit;
-  @FlowType
-  private int flowType;
-
-  private Tdlib telegramChannelTdlib;
-  private Tdlib.UpdateFileInfo telegramChannelFile;
+  private long bytesDownloaded, lastProgressTime;
+  private @Nullable Release release;
 
   @State
   private int state = State.NONE;
@@ -109,28 +103,27 @@ public class AppUpdater implements
     this.listeners = new ReferenceList<>();
   }
 
+  public static boolean isAvailable () {
+    return !BuildConfig.RELEASE_FILE_SUFFIX.isEmpty() && Releases.addressOf(BuildConfig.DOWNLOAD_URL) != null;
+  }
+
+  private static synchronized Releases releases () {
+    if (releases == null) {
+      // Installers before Android 7 can't read content:// links
+      File parent = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ? AppContext.get().getExternalFilesDir(null) : null;
+      File directory = new File(parent != null ? parent : AppContext.get().getFilesDir(), "updates");
+      releases = new Releases(Releases.addressOf(BuildConfig.DOWNLOAD_URL), BuildConfig.RELEASE_FILE_SUFFIX, directory);
+    }
+    return releases;
+  }
+
   @State
   public int state () {
     return state;
   }
 
-  @FlowType
-  public int flowType () {
-    return flowType;
-  }
-
   public long totalBytesToDownload () {
-    return totalBytesToDownload;
-  }
-
-  @Nullable
-  public String displayVersion () {
-    return displayVersion;
-  }
-
-  @Nullable
-  public String commit () {
-    return commit;
+    return release != null ? release.getSize() : 0;
   }
 
   public long bytesDownloaded () {
@@ -146,11 +139,72 @@ public class AppUpdater implements
   }
 
   public void checkForUpdates () {
-    if (state == State.NONE) {
-      checkForTelegramChannelUpdates();
-    } else if (state == State.AVAILABLE) {
+    checkForUpdates(false);
+  }
+
+  public void checkForUpdates (boolean byUser) {
+    if (!isAvailable()) {
+      return;
+    }
+    if (!byUser && Settings.instance().getAutoUpdateMode() == Settings.AUTO_UPDATE_MODE_NEVER) {
+      return;
+    }
+    if (state == State.AVAILABLE) {
       offerUpdate();
     }
+    if (state != State.NONE) {
+      return;
+    }
+    final Releases releases = releases();
+    if (!byUser) {
+      long sinceCheck = System.currentTimeMillis() - Settings.instance().getLastUpdateCheckTime();
+      boolean isRecent = sinceCheck >= 0 && sinceCheck < CHECK_INTERVAL_MS && !releases.hasFiles();
+      boolean isRetry = lastAttemptTime != 0 && SystemClock.elapsedRealtime() - lastAttemptTime < RETRY_INTERVAL_MS;
+      if (isRecent || isRetry) {
+        return;
+      }
+    }
+    lastAttemptTime = SystemClock.elapsedRealtime();
+    setState(State.CHECKING);
+    executor.execute(() -> {
+      try {
+        Release found = releases.newer(BuildConfig.ORIGINAL_VERSION_NAME);
+        // Also deletes the file of the version that has just been installed
+        releases.clean(found);
+        boolean isReady = found != null && releases.isReady(found);
+        long downloaded = found != null ? releases.downloaded(found) : 0;
+        UI.post(() -> {
+          Settings.instance().setLastUpdateCheckTime(System.currentTimeMillis());
+          this.release = found;
+          this.bytesDownloaded = downloaded;
+          if (found == null) {
+            setState(State.NONE);
+            if (byUser) {
+              UI.showToast(R.string.NoAppUpdates, Toast.LENGTH_SHORT);
+            }
+          } else if (isReady) {
+            setState(State.READY_TO_INSTALL);
+          } else {
+            setState(State.AVAILABLE);
+            if (!byUser) { // Otherwise the button to download it is before the eyes
+              offerUpdate();
+            }
+          }
+        });
+      } catch (IOException | RuntimeException e) {
+        Log.w("Unable to check for updates", e);
+        UI.post(() -> {
+          setState(State.NONE);
+          if (byUser) {
+            UI.showToast(Lang.getString(R.string.AppUpdateCheckFailed, describe(e)), Toast.LENGTH_LONG);
+          }
+        });
+      }
+    });
+  }
+
+  private static String describe (Exception e) {
+    return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
   }
 
   public static AppInstallationUtil.PublicMarketUrls publicMarketUrls () {
@@ -174,83 +228,42 @@ public class AppUpdater implements
       final int oldState = this.state;
       this.state = state;
       for (Listener listener : listeners) {
-        listener.onAppUpdateStateChanged(state, oldState, flowType == FlowType.TELEGRAM_CHANNEL);
+        listener.onAppUpdateStateChanged(state, oldState, true);
       }
     }
   }
 
-  private void checkForTelegramChannelUpdates () {
-    if (!BuildConfig.IN_APP_UPDATES_AVAILABLE) {
-      // The channel belongs to another app
+  private void offerUpdate () {
+    final Release release = this.release;
+    if (updateOffered || release == null) {
       return;
     }
-    setState(State.CHECKING);
-    Tdlib tdlib = context.hasTdlib() ? context.currentTdlib() : null;
-    if (tdlib == null || tdlib.context().inRecoveryMode() || !tdlib.isAuthorized()) {
-      onUpdateUnavailable();
-      return;
-    }
-    if (BuildConfig.EXPERIMENTAL || (!AppInstallationUtil.allowInAppTelegramUpdates(AppContext.get()) && !tdlib.hasUrgentInAppUpdate())) {
-      onUpdateUnavailable();
-      return;
-    }
-    tdlib.findUpdateFile(updateFile -> {
-      RunnableBool act = updateFileLoadedAndExists -> tdlib.ui().post(() -> {
-        if (updateFile != null) {
-          this.telegramChannelTdlib = tdlib;
-          this.telegramChannelFile = updateFile;
-          TdApi.File file = updateFile.document.document;
-          tdlib.listeners().addFileListener(file.id, this);
-          tdlib.listeners().addAuthorizationChangeListener(this);
-          onUpdateAvailable(FlowType.TELEGRAM_CHANNEL,
-            file.local.downloadedSize,
-            file.expectedSize,
-            updateFile.version,
-            updateFile.commit,
-            updateFileLoadedAndExists
-          );
-        } else {
-          onUpdateUnavailable();
-        }
-      });
-      if (updateFile != null) {
-        tdlib.files().isFileLoadedAndExists(updateFile.document.document, act);
-      } else {
-        act.runWithBool(false);
-      }
-    });
-  }
-
-  private boolean offerTelegramChannelUpdate () {
     switch (Settings.instance().getAutoUpdateMode()) {
       case Settings.AUTO_UPDATE_MODE_PROMPT: {
         ViewController<?> c = context.navigation().getCurrentStackItem();
-        if (c != null && c.isFocused()) {
-          final long bytesToDownload = totalBytesToDownload() - bytesDownloaded();
-          final String displayVersion = displayVersion();
-          final String commit = commit();
-          ViewController.Options.Builder b = new ViewController.Options.Builder()
-            .info(Lang.getMarkdownString(c,
-              !StringUtils.isEmpty(displayVersion) ? R.string.AppUpdateAvailableVersionPrompt : R.string.AppUpdateAvailablePrompt,
-              (target, argStart, argEnd, argIndex, needFakeBold) -> argIndex != 1 ? Lang.boldCreator().onCreateSpan(target, argStart, argEnd, argIndex, needFakeBold) : null,
-              Strings.buildSize(bytesToDownload), displayVersion
-            ))
-            .item(new ViewController.OptionItem(R.id.btn_update, Lang.getString(R.string.DownloadUpdate), ViewController.OptionColor.BLUE, R.drawable.baseline_system_update_24));
-          final String changesUrl = commit != null && !BuildConfig.COMMIT.equals(commit) ? BuildConfig.REMOTE_URL + "/compare/" + BuildConfig.COMMIT + "..." + commit : null;
-          if (changesUrl != null) {
-            b.item(new ViewController.OptionItem(R.id.btn_sourceCode, Lang.getString(R.string.UpdateSourceChanges), ViewController.OptionColor.NORMAL, R.drawable.baseline_code_24));
-          }
-          b.cancelItem();
-          c.showOptions(b.build(), (optionItemView, id) -> {
-            if (id == R.id.btn_update) {
-              downloadUpdate();
-            } else if (id == R.id.btn_sourceCode) {
-              UI.openUrl(changesUrl);
-            }
-            return true;
-          });
-          return true;
+        if (c == null || !c.isFocused()) {
+          // The next time the app is opened
+          return;
         }
+        updateOffered = true;
+        ViewController.Options.Builder b = new ViewController.Options.Builder()
+          .info(Lang.getMarkdownString(c,
+            R.string.AppUpdateAvailableVersionPrompt,
+            (target, argStart, argEnd, argIndex, needFakeBold) -> argIndex != 1 ? Lang.boldCreator().onCreateSpan(target, argStart, argEnd, argIndex, needFakeBold) : null,
+            Strings.buildSize(release.getSize() - bytesDownloaded), release.getVersion()
+          ))
+          .item(new ViewController.OptionItem(R.id.btn_update, Lang.getString(R.string.DownloadUpdate), ViewController.OptionColor.BLUE, R.drawable.baseline_system_update_24))
+          .item(new ViewController.OptionItem(R.id.btn_releaseNotes, Lang.getString(R.string.AppUpdateChanges), ViewController.OptionColor.NORMAL, R.drawable.baseline_info_24))
+          .cancelItem();
+        c.showOptions(b.build(), (optionItemView, id) -> {
+          if (id == R.id.btn_update) {
+            downloadUpdate();
+          } else if (id == R.id.btn_releaseNotes) {
+            updateOffered = false; // Asks again after the person has read them
+            UI.openUrl(release.getPage());
+          }
+          return true;
+        });
         break;
       }
       case Settings.AUTO_UPDATE_MODE_ALWAYS: {
@@ -258,11 +271,9 @@ public class AppUpdater implements
         break;
       }
       case Settings.AUTO_UPDATE_MODE_WIFI_ONLY: {
-        if (telegramChannelTdlib.networkType() instanceof TdApi.NetworkTypeWiFi) {
+        ConnectivityManager manager = (ConnectivityManager) AppContext.get().getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (manager != null && !manager.isActiveNetworkMetered()) {
           downloadUpdate();
-        } else {
-          telegramChannelTdlib.listeners().subscribeToConnectivityUpdates(this);
-          return true;
         }
         break;
       }
@@ -270,146 +281,97 @@ public class AppUpdater implements
         break;
       }
     }
-    return false;
-  }
-
-  @Override
-  public void onConnectionTypeChanged (TdApi.NetworkType type) {
-    if (type instanceof TdApi.NetworkTypeWiFi) {
-      telegramChannelTdlib.listeners().unsubscribeFromConnectivityUpdates(this);
-      checkForUpdates();
-    }
-  }
-
-  @Override
-  public void onAuthorizationStateChanged (TdApi.AuthorizationState authorizationState) {
-    if (authorizationState.getConstructor() != TdApi.AuthorizationStateClosed.CONSTRUCTOR) {
-      return;
-    }
-    final Tdlib tdlib = telegramChannelTdlib;
-    tdlib.ui().post(() -> {
-      if (telegramChannelTdlib != tdlib || telegramChannelFile == null) {
-        return;
-      }
-      // Ids of files are valid only until TDLib closes
-      tdlib.listeners().removeAuthorizationChangeListener(this);
-      tdlib.listeners().removeFileListener(telegramChannelFile.document.document.id, this);
-      if (state != State.READY_TO_INSTALL) {
-        telegramChannelFile = null;
-        onUpdateUnavailable();
-      }
-    });
-  }
-
-  @Override
-  public void onUpdateFile (TdApi.UpdateFile updateFile) {
-    telegramChannelTdlib.ui().post(() -> {
-      if (telegramChannelFile == null) {
-        return;
-      }
-      TdApi.File currentFile = telegramChannelFile.document.document;
-      String uniqueId = updateFile.file.remote.uniqueId;
-      if (updateFile.file.id == currentFile.id &&
-        StringUtils.equalsOrBothEmpty(uniqueId, currentFile.remote.uniqueId)) {
-        Td.copyTo(updateFile.file, currentFile);
-        if (TD.isFileLoadedAndExists(updateFile.file)) {
-          onUpdateAvailable(FlowType.TELEGRAM_CHANNEL, updateFile.file.local.downloadedSize, updateFile.file.expectedSize, telegramChannelFile.version, telegramChannelFile.commit, true);
-        } else if (TD.isFileLoading(updateFile.file)) {
-          onUpdateDownloading();
-          onUpdateDownloadProgress(updateFile.file.local.downloadedSize, updateFile.file.expectedSize);
-        } else {
-          onUpdateDownloadCanceled();
-        }
-      } else {
-        telegramChannelTdlib.listeners().removeFileListener(updateFile.file.id, this);
-      }
-    });
-  }
-
-  private void onUpdateAvailable (@FlowType int flowType, long bytesDownloaded, long totalBytesToDownload, @Nullable String displayVersion, @Nullable String commit, boolean readyToInstall) {
-    this.flowType = flowType;
-    this.bytesDownloaded = bytesDownloaded;
-    this.totalBytesToDownload = totalBytesToDownload;
-    this.displayVersion = displayVersion;
-    this.commit = commit;
-    if (readyToInstall) {
-      setState(State.READY_TO_INSTALL);
-    } else {
-      setState(State.AVAILABLE);
-      offerUpdate();
-    }
-  }
-
-  public void offerUpdate () {
-    if (!updateOffered) {
-      switch (flowType) {
-        case FlowType.NONE:
-          // Do nothing.
-          break;
-        
-        case FlowType.TELEGRAM_CHANNEL: {
-          updateOffered = offerTelegramChannelUpdate();
-          break;
-        }
-      }
-    }
   }
 
   public void downloadUpdate () {
-    if (state != State.AVAILABLE) {
+    final Release release = this.release;
+    if (state != State.AVAILABLE || release == null) {
       return;
     }
-    switch (flowType) {
-      case FlowType.NONE:
-        // Do nothing.
-        break;
-      
-      case FlowType.TELEGRAM_CHANNEL: {
-        // TODO add tdlib reference & show progress
-        telegramChannelTdlib.files().downloadFile(telegramChannelFile.document.document);
-        break;
+    setState(State.DOWNLOADING);
+    final Releases releases = releases();
+    executor.execute(() -> {
+      try {
+        releases.download(release, (done, total) -> {
+          long now = SystemClock.elapsedRealtime();
+          if (now - lastProgressTime >= PROGRESS_INTERVAL_MS) {
+            lastProgressTime = now;
+            UI.post(() -> onDownloadProgress(done, total));
+          }
+        });
+        if (!canReplaceThisApp(releases.file(release))) {
+          releases.clean(null);
+          UI.post(() -> {
+            UI.showToast(R.string.AppUpdateUnsuitable, Toast.LENGTH_LONG);
+            updateOffered = true;
+            bytesDownloaded = 0;
+            setState(State.AVAILABLE);
+          });
+          return;
+        }
+        UI.post(() -> setState(State.READY_TO_INSTALL));
+      } catch (Exception e) {
+        Log.w("Unable to download the update", e);
+        long downloaded = releases.downloaded(release);
+        UI.post(() -> {
+          UI.showToast(Lang.getString(R.string.AppUpdateDownloadFailed, describe(e)), Toast.LENGTH_LONG);
+          bytesDownloaded = downloaded;
+          setState(State.AVAILABLE);
+        });
       }
-    }
+    });
   }
 
-  private void onUpdateDownloadProgress (long bytesDownloaded, long totalBytesToDownload) {
+  private void onDownloadProgress (long bytesDownloaded, long totalBytesToDownload) {
+    if (state != State.DOWNLOADING) {
+      return;
+    }
     this.bytesDownloaded = bytesDownloaded;
-    this.totalBytesToDownload = totalBytesToDownload;
     for (Listener listener : listeners) {
       listener.onAppUpdateDownloadProgress(bytesDownloaded, totalBytesToDownload);
     }
   }
 
-  public void installUpdate () {
-    if (state != State.READY_TO_INSTALL) {
-      return;
+  // The system checks the same and more, but doesn't explain what is wrong
+  @SuppressWarnings("deprecation")
+  private static boolean canReplaceThisApp (File file) {
+    PackageManager manager = AppContext.get().getPackageManager();
+    PackageInfo update = manager.getPackageArchiveInfo(file.getPath(), PackageManager.GET_SIGNATURES);
+    if (update == null || !BuildConfig.APPLICATION_ID.equals(update.packageName)) {
+      return false;
     }
-    switch (flowType) {
-      case FlowType.NONE:
-        // Do nothing.
-        break;
-      case FlowType.TELEGRAM_CHANNEL: {
-        // TODO guide on how to allow installing APKs
-        UI.openFile(new TdlibContext(context, telegramChannelTdlib), telegramChannelFile.document.fileName, new File(telegramChannelFile.document.document.local.path), telegramChannelFile.document.mimeType, 0);
-        break;
+    try {
+      PackageInfo installed = manager.getPackageInfo(BuildConfig.APPLICATION_ID, PackageManager.GET_SIGNATURES);
+      if (update.versionCode <= installed.versionCode) {
+        return false;
       }
-      
+      Signature[] expected = installed.signatures, actual = update.signatures;
+      // Some versions of Android don't tell signatures of files
+      return expected == null || actual == null || actual.length == 0 ||
+        new HashSet<>(Arrays.asList(expected)).equals(new HashSet<>(Arrays.asList(actual)));
+    } catch (PackageManager.NameNotFoundException e) {
+      return false;
     }
   }
 
-  private void onUpdateDownloading () {
-    if (state != State.AVAILABLE)
+  public void installUpdate () {
+    final Release release = this.release;
+    if (state != State.READY_TO_INSTALL || release == null) {
       return;
-    setState(State.DOWNLOADING);
-  }
-
-  private void onUpdateDownloadCanceled () {
-    if (state != State.DOWNLOADING && state != State.READY_TO_INSTALL)
+    }
+    Uri uri = U.contentUriFromFile(releases().file(release));
+    if (uri == null) {
       return;
-    setState(State.AVAILABLE);
-  }
-
-  private void onUpdateUnavailable () {
-    setState(State.NONE);
+    }
+    // Explains by itself how to allow installing apps if it isn't allowed yet
+    Intent intent = new Intent(Intent.ACTION_VIEW)
+      .setDataAndType(uri, "application/vnd.android.package-archive")
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try {
+      context.startActivity(intent);
+    } catch (RuntimeException e) {
+      Log.w("Unable to install the update", e);
+      UI.showToast(R.string.NoAppToOpen, Toast.LENGTH_SHORT);
+    }
   }
 }

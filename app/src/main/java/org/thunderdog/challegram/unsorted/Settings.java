@@ -220,6 +220,7 @@ public class Settings {
   private static final String KEY_EMOJI_MODE = "settings_emoji";
   private static final String KEY_REACTION_AVATARS_MODE = "settings_reaction_avatars";
   private static final String KEY_AUTO_UPDATE_MODE = "settings_auto_update";
+  private static final String KEY_LAST_UPDATE_CHECK = "last_update_check";
   private static final String KEY_INCOGNITO = "settings_incognito";
   private static final String KEY_NIGHT_MODE = "settings_night_mode";
   private static final String KEY_VIDEO_LIMIT = "settings_video_limit";
@@ -2936,6 +2937,14 @@ public class Settings {
   public void setReactionAvatarsMode (int mode) {
     this._reactionAvatarsMode = mode;
     putInt(KEY_REACTION_AVATARS_MODE, mode);
+  }
+
+  public long getLastUpdateCheckTime () {
+    return pmc.getLong(KEY_LAST_UPDATE_CHECK, 0);
+  }
+
+  public void setLastUpdateCheckTime (long time) {
+    putLong(KEY_LAST_UPDATE_CHECK, time);
   }
 
   public int getAutoUpdateMode () {

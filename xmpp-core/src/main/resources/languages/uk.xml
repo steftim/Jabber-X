@@ -2434,4 +2434,24 @@
   <string name="ClearDownloadsHint">Самі файли залишаться на пристрої.</string>
   <string name="UnlockToAct">Нічого не зроблено: спершу розблокуйте застосунок</string>
   <string name="SavedGifsHint">Збережених GIF ще немає.\nВідкрийте GIF у чаті й виберіть у меню «Зберегти GIF»: він лишиться тут, на цьому пристрої.</string>
+  <string name="AppUpdatesInfo">Версія %1$s. Нові версії надходять із GitHub, без сервісів Google. Раз на добу застосунок питає про них GitHub, і той бачить вашу IP-адресу.</string>
+  <string name="NoAppUpdates">У вас найновіша версія</string>
+  <string name="AppUpdateCheckFailed">Не вдалося перевірити оновлення: %1$s</string>
+  <string name="AppUpdateDownloadFailed">Не вдалося завантажити оновлення: %1$s</string>
+  <string name="AppUpdateUnsuitable">Це оновлення не може замінити встановлений застосунок</string>
+  <string name="AppUpdateChanges">Що нового</string>
+  <string name="AppUpdateReady">JabberX готовий до оновлення.</string>
+  <string name="AppUpdateInstall">Оновити</string>
+  <string name="AppUpdates">Оновлення застосунку</string>
+  <string name="AutoUpdate">Оновлювати автоматично</string>
+  <string name="AutoUpdateNever">Ніколи</string>
+  <string name="AutoUpdateAlways">Завжди</string>
+  <string name="AutoUpdateWiFi">Через Wi-Fi</string>
+  <string name="AutoUpdatePrompt">Запитувати</string>
+  <string name="CheckForUpdates">Перевірити оновлення</string>
+  <string name="InstallUpdate">Установити оновлення</string>
+  <string name="CheckingForUpdates">Пошук оновлень…</string>
+  <string name="DownloadUpdateSize">Завантажити оновлення (%1$s)</string>
+  <string name="DownloadUpdate">Завантажити оновлення</string>
+  <string name="AppUpdateAvailableVersionPrompt">Є нова версія **JabberX**: `%2$s`. Завантажити? (%1$s)</string>
 </resources>

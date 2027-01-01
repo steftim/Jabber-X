@@ -502,6 +502,17 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
         }
       });
     } else if (mode == MODE_INTERFACE_OPTIONS) {
+      if (AppUpdater.isAvailable()) {
+        items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.AppUpdates));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+        items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT_WITH_TOGGLER, R.id.btn_updateAutomatically, 0, R.string.AutoUpdate));
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
+        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_checkUpdates, 0, R.string.CheckForUpdates));
+        items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getString(R.string.AppUpdatesInfo, BuildConfig.ORIGINAL_VERSION_NAME), false));
+        context().appUpdater().addListener(this);
+        items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      }
       items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_autoplayGIFs, 0, R.string.AutoplayGifs));
       if (Config.IN_APP_BROWSER_AVAILABLE) {
         items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
@@ -760,15 +771,6 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
 
   private static ListItem newScheduleLocationItem () {
     return new ListItem(ListItem.TYPE_SETTING, R.id.btn_autoNightModeScheduled_location);
-  }
-
-  private static List<ListItem> newAutoUpdateConfigurationItems () {
-    return Arrays.asList(
-      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
-      new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_toggleNewSetting, 0, R.string.InstallBetas).setLongId(Settings.SETTING_FLAG_DOWNLOAD_BETAS),
-      new ListItem(ListItem.TYPE_SEPARATOR_FULL),
-      new ListItem(ListItem.TYPE_SETTING, R.id.btn_checkUpdates, 0, R.string.CheckForUpdates)
-    );
   }
 
   @Override
@@ -1184,7 +1186,7 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
     } else if (viewId == R.id.btn_checkUpdates) {
       switch (context().appUpdater().state()) {
         case AppUpdater.State.NONE: {
-          context().appUpdater().checkForUpdates();
+          context().appUpdater().checkForUpdates(true);
           break;
         }
         case AppUpdater.State.CHECKING:
@@ -1313,7 +1315,6 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
     }).setAllowResize(false).setIntDelegate((id, result) -> {
       int newAutoUpdateMode = Settings.instance().getAutoUpdateMode();
       int autoUpdateResultId = result.get(R.id.btn_updateAutomatically);
-      boolean shouldChangeUi = (newAutoUpdateMode == Settings.AUTO_UPDATE_MODE_NEVER && autoUpdateResultId != R.id.btn_updateAutomaticallyNever) || (newAutoUpdateMode != Settings.AUTO_UPDATE_MODE_NEVER && autoUpdateResultId == R.id.btn_updateAutomaticallyNever);
       if (autoUpdateResultId == R.id.btn_updateAutomaticallyAlways) {
         newAutoUpdateMode = Settings.AUTO_UPDATE_MODE_ALWAYS;
       } else if (autoUpdateResultId == R.id.btn_updateAutomaticallyWiFi) {
@@ -1326,14 +1327,7 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
       Settings.instance().setAutoUpdateMode(newAutoUpdateMode);
       adapter.updateValuedSettingById(R.id.btn_updateAutomatically);
 
-      int index = adapter.indexOfViewById(R.id.btn_updateAutomatically);
-      if (shouldChangeUi && index != -1) {
-        if (newAutoUpdateMode == Settings.AUTO_UPDATE_MODE_NEVER) {
-          adapter.removeRange(index + 1, 4);
-        } else {
-          adapter.addItems(index + 1, newAutoUpdateConfigurationItems().toArray(new ListItem[0]));
-        }
-      }
+      context().appUpdater().checkForUpdates();
     }));
   }
 
