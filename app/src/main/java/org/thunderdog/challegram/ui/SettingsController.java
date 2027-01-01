@@ -1119,57 +1119,40 @@ public class SettingsController extends ViewController<Void> implements
     tdlib.ui().openUrl(this, url, new TdlibUi.UrlOpenParameters().disableInstantView());
   }
 
-  @Retention(RetentionPolicy.SOURCE)
-  @IntDef({
-    SourceCodeType.JABBERX,
-    SourceCodeType.TDLIB,
-    SourceCodeType.TGCALLS,
-    SourceCodeType.WEBRTC,
-    SourceCodeType.FFMPEG,
-    SourceCodeType.WEBP,
-    SourceCodeType.OPENSSL
-  })
-  private @interface SourceCodeType {
-    int JABBERX = 0, TDLIB = 1, TGCALLS = 2, WEBRTC = 3, FFMPEG = 4, WEBP = 5, OPENSSL = 6;
+  /** Лише те, що справді є в застосунку: дзвінків і TDLib тут немає. */
+  private void showSourceCode () {
+    AppBuildInfo build = Settings.instance().getCurrentBuildInformation();
+    Options.Builder b = new Options.Builder();
+    List<String> urls = new ArrayList<>();
+    SpannableStringBuilder hint = new SpannableStringBuilder(Lang.getMarkdownString(this, R.string.OpenSourceGuide));
+    if (!build.getPullRequests().isEmpty()) {
+      hint.append("\n\n").append(Lang.pluralBold(R.string.PullRequestsInfo, build.getPullRequests().size()));
+    }
+    b.info(hint);
+    addSource(b, urls, BuildConfig.PROJECT_NAME, build.getCommit(), build.commitUrl(), R.drawable.jabberx_logo_24);
+    addSource(b, urls, "Smack " + BuildConfig.SMACK_VERSION, null, "https://github.com/igniterealtime/Smack/tree/" + BuildConfig.SMACK_VERSION, R.drawable.baseline_forum_24);
+    addSource(b, urls, "libsignal " + BuildConfig.SIGNAL_PROTOCOL_VERSION, null, "https://github.com/signalapp/libsignal-protocol-java", R.drawable.baseline_lock_24);
+    addSource(b, urls, "PQ OMEMO2", BuildConfig.PQ_OMEMO_COMMIT, BuildConfig.PQ_OMEMO_COMMIT_URL, R.drawable.baseline_security_24);
+    addSource(b, urls, "Bouncy Castle " + BuildConfig.BOUNCYCASTLE_VERSION, null, "https://github.com/bcgit/bc-java/tree/r" + BuildConfig.BOUNCYCASTLE_VERSION.replace(".", "rv"), R.drawable.baseline_vpn_key_24);
+    addSource(b, urls, "OpenSSL " + BuildConfig.OPENSSL_VERSION_FULL, BuildConfig.OPENSSL_COMMIT, BuildConfig.OPENSSL_COMMIT_URL, R.drawable.baseline_lock_24);
+    addSource(b, urls, "FFmpeg " + BuildConfig.FFMPEG_VERSION, BuildConfig.FFMPEG_COMMIT, BuildConfig.FFMPEG_COMMIT_URL, R.drawable.baseline_ffmpeg_24);
+    if (BuildConfig.WEBP_ENABLED && N.hasBuiltInWebpSupport()) {
+      addSource(b, urls, "WebP " + BuildConfig.WEBP_VERSION, BuildConfig.WEBP_COMMIT, BuildConfig.WEBP_COMMIT_URL, R.drawable.dotvhs_baseline_webp_24);
+    }
+    for (PullRequest pullRequest : build.getPullRequests()) {
+      addSource(b, urls, Lang.getString(R.string.PullRequestCommit, pullRequest.getId()), pullRequest.getCommit(), pullRequest.getCommitUrl(), R.drawable.templarian_baseline_source_merge_24);
+    }
+    showOptions(b.build(), (view, id) -> {
+      if (id >= 0 && id < urls.size()) {
+        tdlib.ui().openUrl(this, urls.get(id), new TdlibUi.UrlOpenParameters().disableInstantView());
+      }
+      return true;
+    });
   }
 
-  private void viewSourceCode (@SourceCodeType int sourceCodeType) {
-    String url;
-    switch (sourceCodeType) {
-      case SourceCodeType.JABBERX: {
-        AppBuildInfo appBuildInfo = Settings.instance().getCurrentBuildInformation();
-        url = appBuildInfo.commitUrl();
-        break;
-      }
-      case SourceCodeType.TDLIB: {
-        String tdlibCommitHash = Td.tdlibCommitHashFull();
-        url = AppBuildInfo.tdlibCommitUrl(tdlibCommitHash);
-        break;
-      }
-      case SourceCodeType.TGCALLS:
-        url = BuildConfig.TGCALLS_COMMIT_URL;
-        break;
-      case SourceCodeType.WEBRTC:
-        url = BuildConfig.WEBRTC_COMMIT_URL;
-        break;
-      case SourceCodeType.FFMPEG:
-        url = BuildConfig.FFMPEG_COMMIT_URL;
-        break;
-      case SourceCodeType.WEBP:
-        url = BuildConfig.WEBP_COMMIT_URL;
-        break;
-      case SourceCodeType.OPENSSL:
-        url = BuildConfig.OPENSSL_COMMIT_URL;
-        break;
-      default:
-        throw new IllegalArgumentException(Integer.toString(sourceCodeType));
-    }
-    if (!StringUtils.isEmpty(url)) {
-      tdlib.ui().openUrl(this,
-        url,
-        new TdlibUi.UrlOpenParameters().disableInstantView()
-      );
-    }
+  private static void addSource (Options.Builder b, List<String> urls, String name, @Nullable String commit, String url, int icon) {
+    b.item(new OptionItem(urls.size(), commit != null ? Lang.getCharSequence(R.string.format_commit, name, commit) : name, OptionColor.NORMAL, icon));
+    urls.add(url);
   }
 
   @Override
@@ -1210,75 +1193,12 @@ public class SettingsController extends ViewController<Void> implements
     } else if (viewId == R.id.btn_sourceCodeChanges) {// TODO provide an ability to view changes in PRs if they are present in both builds
       AppBuildInfo appBuildInfo = Settings.instance().getCurrentBuildInformation();
       tdlib.ui().openUrl(this, appBuildInfo.changesUrlFrom(previousBuildInfo), new TdlibUi.UrlOpenParameters().disableInstantView());
-    } else if (viewId == R.id.btn_tdlib) {
-      viewSourceCode(SourceCodeType.TDLIB);
     } else if (viewId == R.id.btn_sourceCode) {
-      AppBuildInfo appBuildInfo = Settings.instance().getCurrentBuildInformation();
       PullRequest specificPullRequest = (PullRequest) ((ListItem) v.getTag()).getData();
       if (specificPullRequest != null) {
         tdlib.ui().openUrl(this, specificPullRequest.getCommitUrl(), new TdlibUi.UrlOpenParameters().disableInstantView());
-      } else if (!appBuildInfo.getPullRequests().isEmpty() || appBuildInfo.getTdlibCommitFull() != null) {
-        Options.Builder b = new Options.Builder();
-        SpannableStringBuilder hint = new SpannableStringBuilder(Lang.getMarkdownString(this, R.string.OpenSourceGuide));
-        if (!appBuildInfo.getPullRequests().isEmpty()) {
-          hint.append("\n\n");
-          hint.append(Lang.pluralBold(R.string.PullRequestsInfo, appBuildInfo.getPullRequests().size()));
-        }
-        b.info(hint);
-        b.item(new OptionItem(R.id.btn_sourceCode, Lang.getCharSequence(R.string.format_commit, BuildConfig.PROJECT_NAME, appBuildInfo.getCommit()), OptionColor.NORMAL, R.drawable.jabberx_logo_24));
-        if (appBuildInfo.getTdlibCommitFull() != null) {
-          b.item(new OptionItem(R.id.btn_tdlib, Lang.getCharSequence(R.string.format_commit, "TDLib " + Td.tdlibVersion(), Td.tdlibCommitHash()), OptionColor.NORMAL, R.drawable.baseline_tdlib_24));
-        }
-        b.item(new OptionItem(R.id.btn_openssl, Lang.getCharSequence(R.string.format_commit, "OpenSSL " + BuildConfig.OPENSSL_VERSION_FULL, BuildConfig.OPENSSL_COMMIT), OptionColor.NORMAL, R.drawable.baseline_lock_24));
-        b.item(new OptionItem(R.id.btn_tgcalls, Lang.getCharSequence(R.string.format_commit, "tgcalls", BuildConfig.TGCALLS_COMMIT), OptionColor.NORMAL, R.drawable.baseline_phone_in_talk_24));
-        b.item(new OptionItem(R.id.btn_webrtc, Lang.getCharSequence(R.string.format_commit, "WebRTC", BuildConfig.WEBRTC_COMMIT), OptionColor.NORMAL, R.drawable.baseline_webrtc_24));
-        b.item(new OptionItem(
-          R.id.btn_ffmpeg,
-          Lang.getCharSequence(
-            R.string.format_commit,
-            "FFmpeg " + BuildConfig.FFMPEG_VERSION,
-            BuildConfig.FFMPEG_COMMIT
-          ),
-          OptionColor.NORMAL,
-          R.drawable.baseline_ffmpeg_24
-        ));
-        if (BuildConfig.WEBP_ENABLED && N.hasBuiltInWebpSupport()) {
-          b.item(new OptionItem(
-            R.id.btn_webp,
-            Lang.getCharSequence(
-              R.string.format_commit,
-              "WebP " + BuildConfig.WEBP_VERSION,
-              BuildConfig.WEBP_COMMIT
-            ),
-            OptionColor.NORMAL,
-            R.drawable.dotvhs_baseline_webp_24
-          ));
-        }
-        int i = 0;
-        for (PullRequest pullRequest : appBuildInfo.getPullRequests()) {
-          b.item(new OptionItem(i++, Lang.getString(R.string.format_commit, Lang.getString(R.string.PullRequestCommit, pullRequest.getId()), pullRequest.getCommit()), OptionColor.NORMAL, R.drawable.templarian_baseline_source_merge_24));
-        }
-        showOptions(b.build(), (view, id) -> {
-          if (id == R.id.btn_sourceCode) {
-            viewSourceCode(SourceCodeType.JABBERX);
-          } else if (id == R.id.btn_tdlib) {
-            viewSourceCode(SourceCodeType.TDLIB);
-          } else if (id == R.id.btn_openssl) {
-            viewSourceCode(SourceCodeType.OPENSSL);
-          } else if (id == R.id.btn_webrtc) {
-            viewSourceCode(SourceCodeType.WEBRTC);
-          } else if (id == R.id.btn_ffmpeg) {
-            viewSourceCode(SourceCodeType.FFMPEG);
-          } else if (id == R.id.btn_webp) {
-            viewSourceCode(SourceCodeType.WEBP);
-          } else if (id == R.id.btn_tgcalls) {
-            viewSourceCode(SourceCodeType.TGCALLS);
-          } else if (id >= 0 && id < appBuildInfo.getPullRequests().size()) {
-            PullRequest pullRequest = appBuildInfo.getPullRequests().get(id);
-            tdlib.ui().openUrl(this, pullRequest.getCommitUrl(), new TdlibUi.UrlOpenParameters().disableInstantView());
-          }
-          return true;
-        });
+      } else {
+        showSourceCode();
       }
     } else if (viewId == R.id.btn_copyDebug) {
       copyReportDetails();

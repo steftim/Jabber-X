@@ -181,7 +181,7 @@ public class SettingsBugController extends RecyclerViewController<SettingsBugCon
       case Section.PUSH:
         return Lang.getString(R.string.PushServices);
       case Section.TDLIB:
-        return "TDLib " + getTdlibVersionSignature(false);
+        return "XMPP " + getTdlibVersionSignature(false);
       case Section.ERROR:
         return Lang.getString(R.string.LaunchTitle);
       case Section.EXPERIMENTS:

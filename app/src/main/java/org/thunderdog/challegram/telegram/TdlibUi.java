@@ -7831,7 +7831,7 @@ public class TdlibUi extends Handler {
   }
 
   public static CharSequence getTdlibVersionSignature () {
-    return Lang.getStringSecure(R.string.format_commit, Lang.codeCreator(), Td.tdlibVersion(), Td.tdlibCommitHash());
+    return Td.tdlibVersion();
   }
 
   // Telegram Premium

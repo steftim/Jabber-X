@@ -521,6 +521,17 @@ android {
       config.pullRequests.joinToString(", ") { "\"${it.author}\"" }
     }}")
 
+    // Libraries of the XMPP core
+
+    buildConfigString("SMACK_VERSION", libs.versions.smack.get())
+    buildConfigString("SIGNAL_PROTOCOL_VERSION", libs.versions.signal.protocol.get())
+    buildConfigString("BOUNCYCASTLE_VERSION", libs.versions.bouncycastle.get())
+    val pqGit = providers.of(GitInformationSource::class) {
+      parameters.module = layout.projectDirectory.dir("../xmpp-core/pq/libsignal")
+    }.get()
+    buildConfigString("PQ_OMEMO_COMMIT", pqGit.commitHashShort)
+    buildConfigString("PQ_OMEMO_COMMIT_URL", pqGit.commitUrl)
+
     // OpenSSL version
 
     val openSslGit = providers.of(GitInformationSource::class) {

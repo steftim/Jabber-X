@@ -17,16 +17,16 @@ configurations.configureEach {
 dependencies {
     implementation(libs.androidx.annotation)
     // XMPP
-    val smack = "4.5.0"
+    val smack = libs.versions.smack.get()
     implementation("org.igniterealtime.smack:smack-android-extensions:$smack")
     implementation("org.igniterealtime.smack:smack-tcp:$smack")
     implementation("org.igniterealtime.smack:smack-experimental:$smack")
     // Подвійний храповик для OMEMO: чиста Java, той самий код, що й у Conversations
-    implementation("org.whispersystems:signal-protocol-java:2.8.1")
+    implementation("org.whispersystems:signal-protocol-java:${libs.versions.signal.protocol.get()}")
     // Потокове шифрування файлів: системний AES-GCM тримає в пам'яті весь файл
-    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("org.bouncycastle:bcprov-jdk18on:${libs.versions.bouncycastle.get()}")
     // OpenPGP: лише формат і шифри, ключі зберігає ядро
-    implementation("org.bouncycastle:bcpg-jdk18on:1.87")
+    implementation("org.bouncycastle:bcpg-jdk18on:${libs.versions.bouncycastle.get()}")
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.16")

@@ -1,7 +1,6 @@
 package tgx.gradle.data
 
 import java.net.URI
-import java.util.*
 
 data class GitInformation(
   val commitHashShort: String,
@@ -10,12 +9,9 @@ data class GitInformation(
   val remoteUrl: String,
   val commitAuthor: String
 ) {
-  init {
-    if (URI.create(remoteUrl).host != "github.com") {
-      // This requirement is only for commitUrl
-      error("Unfortunately, currently you must host your code on GitHub")
-    }
+  val commitUrl: String = when (val host = URI.create(remoteUrl).host) {
+    "github.com" -> "$remoteUrl/tree/$commitHashLong"
+    "codeberg.org" -> "$remoteUrl/src/commit/$commitHashLong"
+    else -> error("Links to commits are not known for $host")
   }
-  val commitUrl: String =
-    String.format(Locale.ENGLISH, $$"%1$s/tree/%3$s", remoteUrl, commitHashShort, commitHashLong)
 }

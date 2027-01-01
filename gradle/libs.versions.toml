@@ -5,6 +5,11 @@ kotlin = "2.5.0"
 ksp = "2.3.16"
 desugaring = "2.1.5"
 
+# The XMPP core; shown in the list of source code of the app
+smack = "4.5.0"
+signal-protocol = "2.8.1"
+bouncycastle = "1.87"
+
 jgit = "8.0.0.202612020050-r"
 
 kotlinx-coroutines = "1.11.0"
