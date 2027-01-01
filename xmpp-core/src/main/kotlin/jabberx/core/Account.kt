@@ -1477,7 +1477,7 @@ class Account(
     val since = store.option(READ_AGAIN)?.toLongOrNull() ?: return
     if (isReadingAgain || !isConnected) return
     isReadingAgain = true
-    val rooms = store.rooms().filter { it.wanted && it.hasArchive }.map { store.peer(it.id)!!.jid }
+    val rooms = store.rooms().filter { it.wanted && it.hasArchive }.map { store.peer(it.id)!!.jid }.filterNot(Address::isFeed)
     var isComplete = true
     fun read(sources: List<String?>, after: String?) {
       val room = sources.firstOrNull()
