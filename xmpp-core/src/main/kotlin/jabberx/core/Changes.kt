@@ -41,9 +41,12 @@ internal class Changes(private val a: Account) {
 
   /** Повідомлення PQ-OMEMO2 змінює лише власник того самого ключа, інакше підмінити його міг би сервер. */
   private fun isSignedFor(m: MessageRow, encryption: Int, signer: String) = m.encryption != Omemo.PQ || encryption == Omemo.PQ && signer == m.signer
-  /** Те саме для тексту. Відкрите виправлення не може перезаписати зашифроване повідомлення (SEC-09). */
+  /**
+   * Те саме для тексту. Зашифроване повідомлення виправляють лише тим самим видом шифрування (SEC-09) або PQ-OMEMO2, де
+   * автора засвідчено завжди. OpenPGP без підпису міг би написати й сервер (SEC-25).
+   */
   private fun isEditSafe(m: MessageRow, encryption: Int, signer: String) =
-    isSignedFor(m, encryption, signer) && (m.encryption == Omemo.OFF || encryption != Omemo.OFF) &&
+    isSignedFor(m, encryption, signer) && (m.encryption == Omemo.OFF || encryption == m.encryption || encryption == Omemo.PQ) &&
       (m.encryption != Omemo.PGP || m.signer.isEmpty() || encryption == Omemo.PGP && signer == m.signer)
   private fun isReactionSafe(target: MessageRow?, encryption: Int) = target?.encryption != Omemo.PQ || encryption == Omemo.PQ
 

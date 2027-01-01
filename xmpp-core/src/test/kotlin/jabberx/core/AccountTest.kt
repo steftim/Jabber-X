@@ -911,6 +911,17 @@ class AccountTest {
     assertTrue(request(AddPgpKey(c.id, "дурниця".toByteArray())) is TdApi.Error); assertTrue(request(AddPgpKey(chat(ROOM).id, bob.public.toByteArray())) is TdApi.Error)
   }
 
+  @Test fun openPgpDoesNotEditOmemo() {
+    val device = Device(BOB).publish(); val bob = PgpPerson(BOB); signInEncrypted(); roster(BOB); val c = chat(BOB); request(CreatePgpKey())
+    act(device.send("справжнє", "o1")); assertEquals("справжнє", history(c.id).first())
+    val fake = ChatMessage(BOB, false, "x1", "", "", System.currentTimeMillis(), replaces = "o1",
+      sealed = Sealed(0, emptyList(), ByteArray(0), PgpCrypto.sealText("підробка", listOf(bob.mine()), bob.key).toByteArray(), isPgp = true))
+    act(fake); assertTrue("справжнє" in history(c.id))
+    // Виправлення, яке випередило саме повідомлення
+    act(fake.copy(stanzaId = "x2", replaces = "o2")); act(device.send("друге", "o2")); assertTrue("друге" in history(c.id))
+    act(device.send("виправлене", replaces = "o1")); assertTrue("виправлене" in history(c.id)); assertFalse("справжнє" in history(c.id))
+  }
+
   @Test fun openPgpKeyMovesBetweenDevices() {
     val bob = PgpPerson(BOB); signInEncrypted(); val c = chat(BOB); request(CreatePgpKey()); val mine = PgpCrypto.fingerprint(bob.mine())
     val text = (request(ExportPgpKey("пароль")) as TdApi.Text).text; assertTrue("PRIVATE KEY" in text)
