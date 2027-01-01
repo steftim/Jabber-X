@@ -270,8 +270,8 @@
   <string name="xSec_other">%1$s sec</string>
   <string name="xUsers_one">%1$s user</string>
   <string name="xUsers_other">%1$s users</string>
-  <string name="xSenders_one">%1$s sender</string>
-  <string name="xSenders_other">%1$s senders</string>
+  <string name="xSenders_one">%1$s person</string>
+  <string name="xSenders_other">%1$s people</string>
   <string name="xSessions_one">%1$s session</string>
   <string name="xSessions_other">%1$s sessions</string>
   <string name="xMonths_one">%1$s month</string>
@@ -1024,7 +1024,7 @@
   <string name="NoRestrictions">No restrictions</string>
   <string name="Save">Save</string>
   <string name="PrivacyTitle">Privacy</string>
-  <string name="BlockedSenders">Blocked Chats</string>
+  <string name="BlockedSenders">Blocked people</string>
   <string name="LastSeen">Last Seen &amp; Online</string>
   <string name="GroupsAndChannels">Groups and Channels</string>
   <string name="SecurityTitle">Security</string>

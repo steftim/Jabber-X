@@ -150,6 +150,8 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
 
       items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.PrivacyTitle));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_blockedSenders, R.drawable.baseline_remove_circle_24, R.string.BlockedSenders));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_incognitoMode, 0, R.string.IncognitoKeyboard));
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.IncognitoKeyboardInfo));
@@ -162,6 +164,7 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
     tdlib.contacts().addStatusListener(this);
 
     tdlib.listeners().subscribeForGlobalUpdates(this);
+    loadBlockedSenders();
   }
 
   @Override
@@ -479,11 +482,15 @@ public class SettingsPrivacyController extends RecyclerViewController<SettingsPr
   public void onChatBlockListChanged (long chatId, @Nullable TdApi.BlockList blockList) {
     runOnUiThread(() -> {
       if (!isDestroyed()) {
-        tdlib.send(new TdApi.GetBlockedMessageSenders(new TdApi.BlockListMain(), 0, 1), blockedSenders -> runOnUiThreadOptional(() ->
-          setBlockedSenders(blockedSenders)
-        ), null /*ignored*/);
+        loadBlockedSenders();
       }
     }, 350l);
+  }
+
+  private void loadBlockedSenders () {
+    tdlib.send(new TdApi.GetBlockedMessageSenders(new TdApi.BlockListMain(), 0, 1), blockedSenders -> runOnUiThreadOptional(() ->
+      setBlockedSenders(blockedSenders)
+    ), null /*ignored*/);
   }
 
   // Sessions

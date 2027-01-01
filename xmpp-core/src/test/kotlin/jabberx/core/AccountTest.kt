@@ -134,6 +134,7 @@ class AccountTest {
     override fun publishRoomAvatar(room: String, image: ByteArray?, done: (String?) -> Unit) = done(null)
     override fun addContact(jid: String, name: String) { added.add(jid) }
     override fun removeContact(jid: String) {}
+    override fun setBlocked(jid: String, blocked: Boolean, done: (String?) -> Unit) = done(if ("refused" in jid) "The server doesn’t support blocking" else null)
     override fun approveSubscription(jid: String) { approved.add(jid) }
     override fun setActive(active: Boolean) {}
     @Volatile var signature: String? = null
@@ -348,6 +349,23 @@ class AccountTest {
   }
   private fun usePq(chatId: Long) = request(SetChatEncryption(chatId, ChatEncryption.POST_QUANTUM))
   private fun lastOf(o: Outgoing?) = o!!.sealed!!.scheme
+
+  @Test fun blockedListLivesOnServer() {
+    signIn(); roster(BOB); val c = chat(BOB); val sender = TdApi.MessageSenderUser(c.id)
+    fun isBlocked(id: Long = c.id) = (request(TdApi.GetChat(id)) as TdApi.Chat).blockList is TdApi.BlockListMain
+    fun list() = (request(TdApi.GetBlockedMessageSenders(TdApi.BlockListMain(), 0, 20)) as TdApi.MessageSenders).senders.map { ((request(TdApi.GetUserFullInfo((it as TdApi.MessageSenderUser).userId)) as TdApi.UserFullInfo).bio!!.text) }
+    assertFalse(isBlocked()); assertEquals(emptyList<String>(), list())
+    assertTrue(request(TdApi.SetMessageSenderBlockList(sender, TdApi.BlockListMain())) is TdApi.Ok)
+    assertTrue(isBlocked()); assertEquals(listOf(BOB), list()); assertTrue(seen<TdApi.UpdateChatBlockList>().last().blockList is TdApi.BlockListMain)
+    // Інший пристрій зняв блокування й заблокував цілий сервер
+    transport.listener.onBlocked(setOf("spam.example")); settle()
+    assertFalse(isBlocked()); assertNull(seen<TdApi.UpdateChatBlockList>().last().blockList); assertEquals(listOf("spam.example"), list())
+    val spammer = chat("anyone@spam.example"); assertTrue(isBlocked(spammer.id))
+    assertTrue(request(TdApi.SetMessageSenderBlockList(TdApi.MessageSenderUser(spammer.id), null)) is TdApi.Error)
+    val refused = chat("refused@example.org"); assertTrue(request(TdApi.SetMessageSenderBlockList(TdApi.MessageSenderUser(refused.id), TdApi.BlockListMain())) is TdApi.Error); assertFalse(isBlocked(refused.id))
+    // Без зв'язку список лишається відомим
+    request(TdApi.Close()); open(); assertTrue(isBlocked(spammer.id))
+  }
 
   @Test fun postQuantumChatHidesEverything() {
     val bob = PqDevice(BOB).publish(); Device(BOB).publish(); signInEncrypted(); roster(BOB); val c = chat(BOB); usePq(c.id)
@@ -2059,7 +2077,7 @@ class AccountTest {
     repeat(2) { transport.listener.onSubscriptionRequest("eve@example.org") }; settle()
     assertEquals(1, seen<TdApi.UpdateNewMessage>().size)
     val eve = seen<TdApi.UpdateNewChat>().last().chat
-    assertTrue(eve.actionBar is TdApi.ChatActionBarAddContact)
+    assertTrue(eve.actionBar is TdApi.ChatActionBarReportAddBlock)
     assertEquals("Без згоди користувача дозвіл не дається", 0, transport.approved.size)
     request(TdApi.AddContact(eve.id, TdApi.ImportedContact("", "Eve", "", null), false))
     assertEquals(listOf("eve@example.org"), transport.approved.toList())
@@ -2068,7 +2086,7 @@ class AccountTest {
     assertEquals(2, (request(TdApi.GetContacts()) as TdApi.Users).totalCount)
     transport.listener.onRoster(listOf(RosterItem("bob@example.org", "Боб", true))); settle()
     assertEquals(1, (request(TdApi.GetContacts()) as TdApi.Users).totalCount)
-    assertTrue(seen<TdApi.UpdateChatActionBar>().last().actionBar is TdApi.ChatActionBarAddContact)
+    assertTrue(seen<TdApi.UpdateChatActionBar>().last().actionBar is TdApi.ChatActionBarReportAddBlock)
   }
 
   @Test fun everythingSurvivesRestart() {

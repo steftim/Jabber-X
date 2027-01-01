@@ -91,8 +91,7 @@ public class SettingsBlockedController extends RecyclerViewController<TdApi.Bloc
   private void blockContact () {
     ContactsController c = new ContactsController(context, tdlib);
     c.setArguments(new ContactsController.Args(this));
-    c.setAllowBots(true);
-    c.setAllowChats(true, false);
+    // Only people can be blocked: groups are left instead
     navigateTo(c);
   }
 

@@ -196,6 +196,11 @@ class Store(private val file: File) {
       execSQL("CREATE TABLE readers(chat_id INTEGER NOT NULL, sender INTEGER NOT NULL, upto INTEGER NOT NULL, millis INTEGER NOT NULL, PRIMARY KEY(chat_id, sender, upto)) WITHOUT ROWID")
       version = 12
     }
+    if (version < 13) inTransaction {
+      // Список веде сервер; копія потрібна, поки зв'язку немає
+      execSQL("CREATE TABLE blocked(jid TEXT PRIMARY KEY) WITHOUT ROWID")
+      version = 13
+    }
   }
 
   private inline fun <T> SQLiteDatabase.inTransaction(block: () -> T): T {
@@ -282,6 +287,12 @@ class Store(private val file: File) {
   fun setName(id: Long, name: String) = run("UPDATE peers SET name=? WHERE id=?", name, id)
   fun setNick(id: Long, nick: String) = run("UPDATE peers SET nick=? WHERE id=?", nick, id)
   fun setAvatar(id: Long, avatar: String) = run("UPDATE peers SET avatar=? WHERE id=?", avatar, id)
+
+  fun blocked() = list("SELECT jid FROM blocked ORDER BY jid") { it.getString(0) }
+  fun setBlocked(jids: Set<String>) = transaction {
+    run("DELETE FROM blocked")
+    for (jid in jids) run("INSERT INTO blocked VALUES(?)", jid)
+  }
 
   // Кімнати
 

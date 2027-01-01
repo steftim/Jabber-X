@@ -644,6 +644,11 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       strings.append(R.string.AddContact);
     }
 
+    if (chat != null) {
+      ids.append(R.id.more_btn_block);
+      strings.append(tdlib.chatFullyBlocked(chat.id) ? R.string.Unblock : R.string.BlockContact);
+    }
+
     if (mode == Mode.SECRET) {
       ids.append(R.id.more_btn_cloudChat);
       strings.append(R.string.OpenCloudChat);

@@ -393,6 +393,45 @@ class Account(
     store.setAsksSubscription(peer.id, false)
   }
 
+  /** Заблоковані адреси; домен блокує всіх на ньому. */
+  private var blocked: Set<String> = store.blocked().toSet()
+
+  private fun isBlocked(p: PeerRow) = !p.isRoom && (p.jid in blocked || p.jid.substringBefore('/').substringAfter('@') in blocked)
+
+  private fun blockList(p: PeerRow) = if (isBlocked(p)) TdApi.BlockListMain() else null
+
+  override fun onBlocked(jids: Set<String>) {
+    if (jids == blocked) return
+    val people = store.peers().filterNot { it.isRoom }
+    val before = people.filter(::isBlocked).mapTo(HashSet()) { it.id }
+    store.setBlocked(jids)
+    blocked = jids
+    for (p in people) if (isBlocked(p) != p.id in before) {
+      if (p.id in knownUsers) emit(TdApi.UpdateUserFullInfo(p.id, fullInfo(p)))
+      if (p.id in knownChats) {
+        emit(TdApi.UpdateChatBlockList(p.id, blockList(p)))
+        emit(TdApi.UpdateChatActionBar(p.id, actionBar(p)))
+      }
+    }
+  }
+
+  private fun setBlocked(q: TdApi.SetMessageSenderBlockList, reply: (TdApi.Object) -> Unit) {
+    val peer = (q.senderId as? TdApi.MessageSenderUser)?.let { store.peer(it.userId) }
+    val block = q.blockList is TdApi.BlockListMain
+    val domain = peer?.jid.orEmpty().substringBefore('/').substringAfter('@')
+    when {
+      peer == null || peer.id == me.id -> reply(invalid("Not supported"))
+      !isConnected -> reply(invalid("No connection"))
+      !block && peer.jid != domain && domain in blocked -> reply(invalid("Everyone from $domain is blocked"))
+      isBlocked(peer) == block -> reply(TdApi.Ok())
+      else -> transport!!.setBlocked(peer.jid, block, later { error ->
+        // Сервер повідомить і сам, але не завжди раніше, ніж інтерфейс спитає
+        if (error == null) onBlocked(if (block) blocked + peer.jid else blocked - peer.jid)
+        reply(if (error == null) TdApi.Ok() else invalid(error))
+      })
+    }
+  }
+
   private fun addContact(peer: PeerRow, name: String) {
     store.setRoster(peer.id, name, true, peer.subscribed)
     onPeerChanged(peer)
@@ -404,7 +443,7 @@ class Account(
 
   // Чати
 
-  private fun actionBar(p: PeerRow) = if (p.inRoster || p.id == me.id || p.kind != Store.PERSON) null else TdApi.ChatActionBarAddContact()
+  private fun actionBar(p: PeerRow) = if (p.inRoster || p.id == me.id || p.kind != Store.PERSON || isBlocked(p)) null else TdApi.ChatActionBarReportAddBlock(false, null)
 
   private fun position(c: ChatRow, last: MessageRow? = store.lastMessage(c.id)): TdApi.ChatPosition {
     val order = when {
@@ -445,6 +484,7 @@ class Account(
       availableReactions = TdApi.ChatAvailableReactionsAll(Emojis.active.size)
       videoChat = TdApi.VideoChat(0, false, null)
       actionBar = actionBar(peer)
+      blockList = blockList(peer)
       draftMessage = draft(c)
       clientData = ""
     }
@@ -1827,6 +1867,7 @@ class Account(
     }
     when (q) {
       is TdApi.GetChatHistory -> history(q, reply)
+      is TdApi.SetMessageSenderBlockList -> setBlocked(q, reply)
       is OpenJid -> openJid(q, reply)
       is TdApi.SearchPublicChats -> groups.search(q.query.orEmpty()) { ids -> reply(TdApi.Chats(ids.size, ids.toLongArray())) }
       is TdApi.CreateNewBasicGroupChat -> groups.create(q.title.trim(), q.userIds) { id, error ->
@@ -1955,6 +1996,9 @@ class Account(
       addContact(it, "${q.contact.firstName} ${q.contact.lastName}".trim())
       TdApi.Ok()
     } ?: notFound
+    is TdApi.GetBlockedMessageSenders -> (if (q.blockList is TdApi.BlockListMain) store.blocked() else emptyList()).let { all ->
+      TdApi.MessageSenders(all.size, all.drop(q.offset).take(q.limit.coerceIn(0, 100)).map { TdApi.MessageSenderUser(peerFor(it).id) }.toTypedArray())
+    }
     is TdApi.RemoveContacts -> {
       q.userIds.toList().mapNotNull(store::peer).forEach { transport?.removeContact(it.jid) }
       TdApi.Ok()
@@ -2204,6 +2248,7 @@ class Account(
 
   private fun fullInfo(p: PeerRow) = TdApi.UserFullInfo().apply {
     bio = plain(p.jid)
+    blockList = blockList(p)
     canBeCalled = p.inRoster && p.kind == Store.PERSON && p.id != me.id
     photo = chatPhoto(p)
     giftSettings = TdApi.GiftSettings(false, TdApi.AcceptedGiftTypes(false, false, false, false, false))

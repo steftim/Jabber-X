@@ -23,6 +23,7 @@ import org.jivesoftware.smack.sasl.SASLErrorException
 import org.jivesoftware.smack.sm.predicates.ForEveryMessage
 import org.jivesoftware.smack.tcp.XMPPTCPConnection
 import org.jivesoftware.smack.tcp.XMPPTCPConnectionConfiguration
+import org.jivesoftware.smackx.blocking.BlockingCommandManager
 import org.jivesoftware.smackx.carbons.packet.Carbon
 import org.jivesoftware.smackx.carbons.packet.CarbonExtension
 import org.jivesoftware.smackx.chat_markers.element.ChatMarkersElements
@@ -224,6 +225,11 @@ class SmackTransport(private val credentials: Credentials, private val listener:
       if (PqNative.isAvailable) addFeature("${PqXml.DEVICES}+notify")
     }
     listenForCalls(c)
+    BlockingCommandManager.getInstanceFor(c).apply {
+      addJidsBlockedListener { publishBlocked() }
+      addJidsUnblockedListener { publishBlocked() }
+      addAllJidsUnblockedListener { publishBlocked() }
+    }
     c.addConnectionListener(object : ConnectionListener {
       override fun authenticated(connection: XMPPConnection, resumed: Boolean) {
         Log.i(TAG, if (resumed) "З'єднання відновлено" else "Нове з'єднання")
@@ -232,7 +238,7 @@ class SmackTransport(private val credentials: Credentials, private val listener:
         if (!resumed) connection.sendIqRequestAsync(Carbon.Enable())
         // Присутність надсилається останньою: після неї сервер віддає накопичені повідомлення
         if (!resumed) connection.sendStanza(presence().build())
-        if (!resumed) { rooms.loadBookmarks(); feeds.loadBookmarks() }
+        if (!resumed) { rooms.loadBookmarks(); feeds.loadBookmarks(); publishBlocked() }
         listener.onOnline(resumed)
       }
       override fun connectionClosed() { if (!closed && !connecting) listener.onOffline(null) }
@@ -533,6 +539,21 @@ class SmackTransport(private val credentials: Credentials, private val listener:
   override fun removeContact(jid: String) = run("removeContact") {
     roster.getEntry(bare(jid))?.let(roster::removeEntry)
   }
+
+  /** Сервер без XEP-0191 списку не має, тоді лишається те, що знало ядро. */
+  private fun publishBlocked() = ask({
+    val blocking = BlockingCommandManager.getInstanceFor(connection)
+    if (blocking.isSupportedByServer) listener.onBlocked(blocking.blockList.mapTo(HashSet()) { it.toString() })
+  }) {}
+
+  override fun setBlocked(jid: String, blocked: Boolean, done: (String?) -> Unit) = ask({
+    val blocking = BlockingCommandManager.getInstanceFor(connection)
+    if (!blocking.isSupportedByServer) done("The server doesn’t support blocking") else {
+      val list = listOf(JidCreate.from(jid))
+      if (blocked) blocking.blockContacts(list) else blocking.unblockContacts(list)
+      done(null)
+    }
+  }, { done(it) })
 
   override fun approveSubscription(jid: String) = run("approve") {
     connection.sendStanza(connection.stanzaFactory.buildPresenceStanza().to(bare(jid)).ofType(Presence.Type.subscribed).build())

@@ -207,10 +207,10 @@
   <string name="xUsers_few">%1$s користувачі</string>
   <string name="xUsers_many">%1$s користувачів</string>
   <string name="xUsers_other">%1$s користувачі</string>
-  <string name="xSenders_one">%1$s відправник</string>
-  <string name="xSenders_few">%1$s відправники</string>
-  <string name="xSenders_many">%1$s відправників</string>
-  <string name="xSenders_other">%1$s відправники</string>
+  <string name="xSenders_one">%1$s людина</string>
+  <string name="xSenders_few">%1$s людини</string>
+  <string name="xSenders_many">%1$s людей</string>
+  <string name="xSenders_other">%1$s людини</string>
   <string name="xLinks_one">%1$s посилання</string>
   <string name="xLinks_few">%1$s посилання</string>
   <string name="xLinks_many">%1$s посилань</string>

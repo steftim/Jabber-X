@@ -8229,6 +8229,29 @@ public class MessagesController extends ViewController<MessagesController.Argume
     });
   }
 
+  private TopBarView.Item newBlockItem (long chatId) {
+    return new TopBarView.Item(R.id.btn_blockSender, R.string.BlockContact, v -> {
+      showSettings(new SettingsWrapBuilder(R.id.btn_blockSender)
+        .addHeaderItem(new ListItem(ListItem.TYPE_INFO, 0, 0, Lang.getStringBold(R.string.BlockUserConfirm, chat.title), false))
+        .setRawItems(new ListItem[] {
+          new ListItem(ListItem.TYPE_CHECKBOX_OPTION, R.id.btn_removeChatFromList, 0, R.string.DeleteChat, false)
+        })
+        .setIntDelegate((id, result) -> {
+          if (id != R.id.btn_blockSender || chatId != getChatId() || !isFocused()) {
+            return;
+          }
+          boolean deleteChat = result.get(R.id.btn_removeChatFromList) != 0;
+          tdlib.blockSender(tdlib.sender(chatId), new TdApi.BlockListMain(), tdlib.okHandler(() -> {
+            if (deleteChat) {
+              runOnUiThreadOptional(this::deleteAndLeave);
+            }
+          }));
+        })
+        .setSaveStr(R.string.BlockContact)
+        .setSaveColorId(ColorId.textNegative));
+    }).setIsNegative();
+  }
+
   private TopBarView.Item newReportItem (long chatId, boolean isBlock) {
     return new TopBarView.Item(R.id.btn_reportChat, isBlock ? R.string.BlockContact : R.string.ReportSpam, v -> {
       showSettings(new SettingsWrapBuilder(R.id.btn_reportSpam)
@@ -8313,7 +8336,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
         case TdApi.ChatActionBarReportAddBlock.CONSTRUCTOR: {
           TdApi.ChatActionBarReportAddBlock reportAddBlock = (TdApi.ChatActionBarReportAddBlock) actionBar;
-          items.add(newReportItem(chatId, true));
+          items.add(newBlockItem(chatId));
           items.add(newAddContactItem(chatId));
           if (reportAddBlock.canUnarchive) {
             items.add(newUnarchiveItem(chatId));

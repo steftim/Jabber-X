@@ -193,6 +193,8 @@ interface TransportListener {
   fun onAvatar(jid: String, key: String, isVCard: Boolean)
   /** Список пристроїв із шифруванням змінився. */
   fun onDevices(scheme: Scheme, jid: String, devices: List<Int>)
+  /** Повний список заблокованих адрес (XEP-0191): після входу та після кожної зміни з будь-якого пристрою. */
+  fun onBlocked(jids: Set<String>)
   /** Запит сеансу дзвінка. [reply] отримує null або вид помилки. */
   fun onJingle(request: JingleRequest, reply: (String?) -> Unit)
   /** Станза не потрапила до черги з'єднання, її треба надіслати знову. */
@@ -212,6 +214,8 @@ interface Transport {
   fun addContact(jid: String, name: String)
   fun removeContact(jid: String)
   fun approveSubscription(jid: String)
+  /** Блокує адресу на сервері або знімає блокування. [done] отримує null або текст помилки. */
+  fun setBlocked(jid: String, blocked: Boolean, done: (String?) -> Unit)
   fun setActive(active: Boolean)
   /** Підпис OpenPGP, який додається до присутності для контактів; null: прибрати. */
   fun setSigned(signed: String?)
